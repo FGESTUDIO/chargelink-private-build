@@ -59,6 +59,15 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
+    fun prepareForVersion(versionCode: Int) {
+        if (values.getInt(KEY_LAST_VERSION, 0) >= versionCode) return
+        values.edit()
+            .putInt(KEY_LAST_VERSION, versionCode)
+            .remove(KEY_CHARGE_SESSION)
+            .putBoolean(KEY_ALERT_SENT, false)
+            .apply()
+    }
+
     private fun defaultDeviceName(): String {
         val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
         return "$maker ${Build.MODEL}".trim()
@@ -74,5 +83,6 @@ class AppPreferences(context: Context) {
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_CHARGE_SESSION = "charge_session"
         private const val KEY_ALERT_SENT = "alert_sent"
+        private const val KEY_LAST_VERSION = "last_version"
     }
 }

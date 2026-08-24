@@ -69,7 +69,12 @@ class BackendClient(
             .put("threshold", preferences.threshold)
             .put("eventId", sessionId),
         token = preferences.authToken,
-    ) { Unit }
+    ) { json ->
+        val sent = json.optInt("sent", 0)
+        check(sent > 0) {
+            "另一台设备尚未完成推送登记，请在另一台设备打开一次 App"
+        }
+    }
 
     suspend fun roomStatus(preferences: AppPreferences): ApiResult<RoomStatus> = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext ApiResult.Error("尚未设置云端地址")
