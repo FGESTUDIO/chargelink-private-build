@@ -16,22 +16,25 @@ export default {
         return json({ ok: true, service: "charge-link-api" });
       }
       if (request.method === "POST" && url.pathname === "/v1/rooms") {
-        return createRoom(request, env);
+        return await createRoom(request, env);
       }
       if (request.method === "POST" && url.pathname === "/v1/rooms/join") {
-        return joinRoom(request, env);
+        return await joinRoom(request, env);
       }
       if (request.method === "GET" && url.pathname.startsWith("/v1/rooms/")) {
-        return getRoom(request, env, url.pathname.slice("/v1/rooms/".length));
+        return await getRoom(request, env, url.pathname.slice("/v1/rooms/".length));
       }
       if (request.method === "POST" && url.pathname === "/v1/devices/update") {
-        return updateDevice(request, env);
+        return await updateDevice(request, env);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/devices/push-token") {
+        return await registerPushToken(request, env);
       }
       if (request.method === "POST" && url.pathname === "/v1/devices/leave") {
-        return leaveRoom(request, env);
+        return await leaveRoom(request, env);
       }
       if (request.method === "POST" && url.pathname === "/v1/alerts") {
-        return sendAlert(request, env);
+        return await sendAlert(request, env);
       }
 
       return json({ error: "找不到这个接口" }, 404);
@@ -88,7 +91,11 @@ async function getRoom(request, env, rawCode) {
   const room = await loadRoom(env, code);
   await authenticate(request, room);
 
-  const devices = Object.values(room.devices).map(publicDevice);
+  const devices = await Promise.all(
+    Object.values(room.devices).map(async (device) =>
+      publicDevice(device, Boolean(await loadPushToken(env, code, device))),
+    ),
+  );
   return json({ roomCode: code, devices });
 }
 
@@ -98,12 +105,23 @@ async function updateDevice(request, env) {
   const device = await authenticate(request, room, body.deviceId);
 
   device.name = requiredName(body.deviceName);
-  if (body.fcmToken !== undefined) device.fcmToken = requiredToken(body.fcmToken);
+  if (body.fcmToken !== undefined) {
+    await savePushToken(env, room.code, device.id, requiredToken(body.fcmToken));
+  }
   if (body.threshold !== undefined) device.threshold = clampInt(body.threshold, 50, 100);
   if (body.batteryLevel !== undefined) device.batteryLevel = clampInt(body.batteryLevel, 0, 100);
   if (body.charging !== undefined) device.charging = Boolean(body.charging);
   device.lastSeen = Date.now();
   await saveRoom(env, room, ROOM_TTL_SECONDS);
+  return json({ ok: true });
+}
+
+async function registerPushToken(request, env) {
+  const body = await readJson(request);
+  const room = await loadRoom(env, normalizeRoomCode(body.roomCode));
+  const device = await authenticate(request, room, body.deviceId);
+  await savePushToken(env, room.code, device.id, requiredToken(body.fcmToken));
+  console.log({ event: "push_token_registered", deviceId: device.id });
   return json({ ok: true });
 }
 
@@ -113,6 +131,7 @@ async function leaveRoom(request, env) {
   const room = await loadRoom(env, code);
   const device = await authenticate(request, room, body.deviceId);
   delete room.devices[device.id];
+  await env.CHARGE_ROOMS.delete(pushTokenKey(code, device.id));
 
   if (Object.keys(room.devices).length === 0) {
     await env.CHARGE_ROOMS.delete(roomKey(code));
@@ -135,23 +154,29 @@ async function sendAlert(request, env) {
   if (await env.CHARGE_ROOMS.get(eventKey)) {
     return json({ ok: true, duplicate: true, sent: 0 });
   }
-  await env.CHARGE_ROOMS.put(eventKey, "1", { expirationTtl: EVENT_TTL_SECONDS });
-
   source.name = requiredName(body.deviceName);
   source.batteryLevel = clampInt(body.batteryLevel, 0, 100);
   source.charging = true;
   source.lastSeen = Date.now();
-  await saveRoom(env, room, ROOM_TTL_SECONDS);
 
-  const targets = Object.values(room.devices).filter(
-    (device) => device.id !== source.id && typeof device.fcmToken === "string" && device.fcmToken.length > 20,
-  );
-  if (targets.length === 0) return json({ ok: true, sent: 0 });
+  const candidates = Object.values(room.devices).filter((device) => device.id !== source.id);
+  const targets = (
+    await Promise.all(
+      candidates.map(async (device) => ({
+        device,
+        token: await loadPushToken(env, code, device),
+      })),
+    )
+  ).filter((target) => typeof target.token === "string" && target.token.length > 20);
+  if (targets.length === 0) {
+    console.warn({ event: "charge_alert_no_targets", candidateCount: candidates.length });
+    return json({ ok: true, sent: 0, reason: "no_registered_targets" });
+  }
 
   const accessToken = await getGoogleAccessToken(env);
   const results = await Promise.all(
-    targets.map((device) =>
-      sendFcm(env, accessToken, device.fcmToken, {
+    targets.map((target) =>
+      sendFcm(env, accessToken, target.token, {
         type: "charge_threshold",
         sourceDeviceId: source.id,
         sourceDeviceName: source.name,
@@ -162,17 +187,26 @@ async function sendAlert(request, env) {
     ),
   );
 
-  let roomChanged = false;
-  results.forEach((result, index) => {
-    if (result.unregistered) {
-      targets[index].fcmToken = null;
-      roomChanged = true;
-    }
-  });
-  if (roomChanged) await saveRoom(env, room, ROOM_TTL_SECONDS);
+  const invalidTargets = results
+    .map((result, index) => (result.unregistered ? targets[index] : null))
+    .filter(Boolean);
+  await Promise.all(
+    invalidTargets.map((target) => env.CHARGE_ROOMS.delete(pushTokenKey(code, target.device.id))),
+  );
+  if (invalidTargets.length > 0) {
+    console.warn({ event: "push_token_removed", count: invalidTargets.length });
+  }
 
   const sent = results.filter((result) => result.ok).length;
-  if (sent === 0) throw httpError(502, "提醒暂时发送失败，请稍后再试");
+  if (sent === 0) {
+    console.error({
+      event: "charge_alert_failed",
+      failures: results.map((result) => ({ status: result.status, code: result.errorCode })),
+    });
+    throw httpError(502, "提醒发送失败，请检查 Firebase 配置或重新打开接收设备");
+  }
+  await env.CHARGE_ROOMS.put(eventKey, "1", { expirationTtl: EVENT_TTL_SECONDS });
+  console.log({ event: "charge_alert_sent", targetCount: targets.length, sent });
   return json({ ok: true, sent });
 }
 
@@ -205,9 +239,15 @@ async function sendFcm(env, accessToken, targetToken, data) {
   if (response.ok) return { ok: true, unregistered: false };
 
   const errorText = await response.text();
+  let errorCode = "UNKNOWN";
+  try {
+    errorCode = JSON.parse(errorText)?.error?.status || errorCode;
+  } catch {}
   return {
     ok: false,
     unregistered: response.status === 404 || errorText.includes("UNREGISTERED"),
+    status: response.status,
+    errorCode,
   };
 }
 
@@ -302,7 +342,7 @@ function newDevice(id, name, authHash, now) {
   };
 }
 
-function publicDevice(device) {
+function publicDevice(device, pushReady = false) {
   return {
     id: device.id,
     name: device.name,
@@ -310,7 +350,29 @@ function publicDevice(device) {
     batteryLevel: device.batteryLevel,
     charging: device.charging,
     lastSeen: device.lastSeen,
+    pushReady,
   };
+}
+
+async function savePushToken(env, code, deviceId, token) {
+  await env.CHARGE_ROOMS.put(
+    pushTokenKey(code, deviceId),
+    JSON.stringify({ token, updatedAt: Date.now() }),
+    { expirationTtl: ROOM_TTL_SECONDS },
+  );
+}
+
+async function loadPushToken(env, code, device) {
+  const raw = await env.CHARGE_ROOMS.get(pushTokenKey(code, device.id));
+  if (raw) {
+    try {
+      const record = JSON.parse(raw);
+      if (typeof record.token === "string") return record.token;
+    } catch {
+      if (typeof raw === "string") return raw;
+    }
+  }
+  return typeof device.fcmToken === "string" ? device.fcmToken : null;
 }
 
 async function readJson(request) {
@@ -383,6 +445,10 @@ function base64UrlBytes(bytes) {
 
 function roomKey(code) {
   return `room:${code}`;
+}
+
+function pushTokenKey(code, deviceId) {
+  return `push:${code}:${deviceId}`;
 }
 
 function httpError(status, message) {
