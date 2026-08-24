@@ -58,6 +58,41 @@ const alert = await call("/v1/alerts", {
 });
 assert.equal(alert.status, 200);
 assert.equal(alert.body.sent, 0);
+assert.equal(alert.body.reason, "no_registered_targets");
+
+const pushRegistered = await call("/v1/devices/push-token", {
+  token: joined.body.authToken,
+  body: {
+    roomCode: created.body.roomCode,
+    deviceId: "device-2",
+    fcmToken: "test-fcm-token-that-is-long-enough-for-validation",
+  },
+});
+assert.equal(pushRegistered.status, 200);
+
+const roomWithPush = await call(`/v1/rooms/${created.body.roomCode}`, {
+  method: "GET",
+  token: created.body.authToken,
+});
+assert.equal(roomWithPush.status, 200);
+assert.equal(
+  roomWithPush.body.devices.find((device) => device.id === "device-2").pushReady,
+  true,
+);
+
+const configuredTargetAlert = await call("/v1/alerts", {
+  token: created.body.authToken,
+  body: {
+    roomCode: created.body.roomCode,
+    deviceId: "device-1",
+    deviceName: "主手机",
+    batteryLevel: 96,
+    threshold: 95,
+    eventId: "session-2",
+  },
+});
+assert.equal(configuredTargetAlert.status, 500);
+assert.match(configuredTargetAlert.body.error, /Firebase 推送配置/);
 
 const left = await call("/v1/devices/leave", {
   token: joined.body.authToken,
