@@ -16,10 +16,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import my.fgestudio.chargelink.MainActivity
 import my.fgestudio.chargelink.R
-import my.fgestudio.chargelink.data.ApiResult
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
@@ -35,6 +36,7 @@ class BatteryMonitorService : Service() {
     private val backend = BackendClient()
     private var lastSnapshot: BatterySnapshot? = null
     private var statusJob: Job? = null
+    private var reminderJob: Job? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -68,6 +70,7 @@ class BatteryMonitorService : Service() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(batteryReceiver) }
+        reminderJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }
@@ -86,6 +89,8 @@ class BatteryMonitorService : Service() {
             preferences.chargeSessionId = null
             preferences.alertSentForSession = false
             alertInFlight.set(false)
+            reminderJob?.cancel()
+            reminderJob = null
         }
 
         val shouldReport = lastSnapshot != snapshot
@@ -97,24 +102,44 @@ class BatteryMonitorService : Service() {
             }
         }
 
-        if (
-            snapshot.charging &&
+        updateReminderLoop(snapshot)
+    }
+
+    private fun updateReminderLoop(snapshot: BatterySnapshot) {
+        val shouldRemind = snapshot.charging &&
             snapshot.level >= preferences.threshold &&
-            preferences.isPaired &&
-            !preferences.alertSentForSession &&
-            alertInFlight.compareAndSet(false, true)
-        ) {
-            val session = preferences.chargeSessionId ?: UUID.randomUUID().toString().also {
-                preferences.chargeSessionId = it
-            }
-            scope.launch {
-                when (val result = backend.sendThresholdAlert(preferences, snapshot, session)) {
-                    is ApiResult.Success -> {
-                        preferences.alertSentForSession = result.value.sent > 0 || result.value.duplicate
-                    }
-                    is ApiResult.Error -> Unit
+            preferences.isPaired
+
+        if (!shouldRemind) {
+            reminderJob?.cancel()
+            reminderJob = null
+            return
+        }
+        if (reminderJob?.isActive == true) return
+
+        val session = preferences.chargeSessionId ?: UUID.randomUUID().toString().also {
+            preferences.chargeSessionId = it
+        }
+        reminderJob = scope.launch {
+            while (isActive) {
+                val current = BatteryReader.read(this@BatteryMonitorService)
+                if (
+                    !current.charging ||
+                    current.level < preferences.threshold ||
+                    !preferences.isPaired
+                ) {
+                    break
                 }
-                alertInFlight.set(false)
+
+                if (alertInFlight.compareAndSet(false, true)) {
+                    try {
+                        val eventId = "$session:${System.currentTimeMillis()}"
+                        backend.sendThresholdAlert(preferences, current, eventId)
+                    } finally {
+                        alertInFlight.set(false)
+                    }
+                }
+                delay(REMINDER_INTERVAL_MS)
             }
         }
     }
@@ -159,5 +184,6 @@ class BatteryMonitorService : Service() {
 
     companion object {
         private const val MONITOR_NOTIFICATION_ID = 101
+        private const val REMINDER_INTERVAL_MS = 60_000L
     }
 }
