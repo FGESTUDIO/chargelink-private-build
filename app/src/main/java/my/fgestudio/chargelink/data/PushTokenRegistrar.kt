@@ -6,11 +6,14 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import my.fgestudio.chargelink.BuildConfig
+import java.util.concurrent.atomic.AtomicBoolean
 
 object PushTokenRegistrar {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val registrationInFlight = AtomicBoolean(false)
 
     fun refresh(context: Context) {
         if (!BuildConfig.FIREBASE_CONFIGURED || FirebaseApp.getApps(context).isEmpty()) return
@@ -27,8 +30,18 @@ object PushTokenRegistrar {
         val appContext = context.applicationContext
         val preferences = AppPreferences(appContext)
         if (!preferences.isPaired) return
+        if (!registrationInFlight.compareAndSet(false, true)) return
         scope.launch {
-            BackendClient().updateDevice(preferences, fcmToken = token)
+            try {
+                repeat(3) { attempt ->
+                    when (BackendClient().updateDevice(preferences, fcmToken = token)) {
+                        is ApiResult.Success -> return@launch
+                        is ApiResult.Error -> delay((attempt + 1) * 2_000L)
+                    }
+                }
+            } finally {
+                registrationInFlight.set(false)
+            }
         }
     }
 }
