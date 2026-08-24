@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.launch
 import my.fgestudio.chargelink.BuildConfig
 import my.fgestudio.chargelink.data.ApiResult
@@ -133,7 +134,13 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
             when (val result = backend.roomStatus(preferences)) {
                 is ApiResult.Success -> {
                     remoteDevices = result.value.devices.filter { it.id != preferences.deviceId }
-                    if (remoteDevices.isEmpty()) showMessage("等待另一台设备加入")
+                    when {
+                        remoteDevices.isEmpty() -> showMessage("等待另一台设备加入")
+                        remoteDevices.none { it.pushReady } -> showMessage(
+                            "另一台设备尚未完成推送注册，请在另一台设备打开新版 App",
+                            true,
+                        )
+                    }
                 }
                 is ApiResult.Error -> showMessage(result.message, true)
             }
@@ -142,7 +149,17 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
 
     LaunchedEffect(paired) {
         if (paired) {
-            PushTokenRegistrar.refresh(context)
+            PushTokenRegistrar.refresh(context) { result ->
+                when (result) {
+                    is ApiResult.Success -> {
+                        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                            showMessage("本机通知权限未开启，请到系统设置允许通知", true)
+                        }
+                        refreshRoom()
+                    }
+                    is ApiResult.Error -> showMessage("本机推送注册失败：${result.message}", true)
+                }
+            }
             backend.updateDevice(preferences, battery = battery)
             if (monitoring) runCatching { MonitorController.start(context) }
             refreshRoom()
@@ -335,7 +352,18 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
                                     "test-${UUID.randomUUID()}",
                                 )
                             ) {
-                                is ApiResult.Success -> showMessage("测试提醒已发给其他设备")
+                                is ApiResult.Success -> {
+                                    when {
+                                        result.value.sent > 0 -> showMessage(
+                                            "测试提醒已发送给 ${result.value.sent} 台设备",
+                                        )
+                                        result.value.duplicate -> showMessage("本次测试提醒已经发送过")
+                                        else -> showMessage(
+                                            "没有可接收通知的设备，请在另一台设备打开新版 App 并允许通知",
+                                            true,
+                                        )
+                                    }
+                                }
                                 is ApiResult.Error -> showMessage(result.message, true)
                             }
                             busy = false
@@ -595,7 +623,11 @@ private fun RemoteDeviceRow(device: RemoteDevice) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(device.name, color = Ink, fontWeight = FontWeight.SemiBold)
-            Text("$relative · ${if (device.charging) "正在充电" else "未充电"}", color = Muted, fontSize = 12.sp)
+            Text(
+                "$relative · ${if (device.charging) "正在充电" else "未充电"} · ${if (device.pushReady) "推送已就绪" else "推送未注册"}",
+                color = if (device.pushReady) Muted else ErrorRed,
+                fontSize = 12.sp,
+            )
         }
         Text("${device.batteryLevel}%", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
     }

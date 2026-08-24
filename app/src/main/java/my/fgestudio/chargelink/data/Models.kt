@@ -11,6 +11,7 @@ data class RemoteDevice(
     val batteryLevel: Int,
     val charging: Boolean,
     val lastSeen: Long,
+    val pushReady: Boolean,
 )
 
 data class RoomStatus(
@@ -20,6 +21,12 @@ data class RoomStatus(
 data class BatterySnapshot(
     val level: Int,
     val charging: Boolean,
+)
+
+data class AlertResult(
+    val sent: Int,
+    val duplicate: Boolean,
+    val reason: String?,
 )
 
 sealed interface ApiResult<out T> {

@@ -16,8 +16,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import my.fgestudio.chargelink.MainActivity
 import my.fgestudio.chargelink.R
@@ -26,18 +24,17 @@ import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
 import my.fgestudio.chargelink.data.BatterySnapshot
-import my.fgestudio.chargelink.data.PushTokenRegistrar
 import my.fgestudio.chargelink.notifications.NotificationChannels
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 class BatteryMonitorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val alertInFlight = AtomicBoolean(false)
     private lateinit var preferences: AppPreferences
     private val backend = BackendClient()
     private var lastSnapshot: BatterySnapshot? = null
     private var statusJob: Job? = null
-    private var alertRetryJob: Job? = null
-    private var tokenRefreshJob: Job? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -57,12 +54,6 @@ class BatteryMonitorService : Service() {
         } else {
             @Suppress("DEPRECATION")
             registerReceiver(batteryReceiver, filter)
-        }
-        tokenRefreshJob = scope.launch {
-            while (isActive) {
-                PushTokenRegistrar.refresh(this@BatteryMonitorService)
-                delay(TOKEN_REFRESH_INTERVAL_MS)
-            }
         }
     }
 
@@ -94,8 +85,7 @@ class BatteryMonitorService : Service() {
         } else {
             preferences.chargeSessionId = null
             preferences.alertSentForSession = false
-            alertRetryJob?.cancel()
-            alertRetryJob = null
+            alertInFlight.set(false)
         }
 
         val shouldReport = lastSnapshot != snapshot
@@ -111,33 +101,20 @@ class BatteryMonitorService : Service() {
             snapshot.charging &&
             snapshot.level >= preferences.threshold &&
             preferences.isPaired &&
-            !preferences.alertSentForSession
-        ) startAlertRetryLoop()
-    }
-
-    private fun startAlertRetryLoop() {
-        if (alertRetryJob?.isActive == true) return
-        alertRetryJob = scope.launch {
-            try {
-                while (isActive && preferences.monitorEnabled && preferences.isPaired) {
-                    val current = BatteryReader.read(this@BatteryMonitorService)
-                    if (!current.charging || current.level < preferences.threshold) break
-                    if (preferences.alertSentForSession) break
-
-                    val session = preferences.chargeSessionId ?: UUID.randomUUID().toString().also {
-                        preferences.chargeSessionId = it
+            !preferences.alertSentForSession &&
+            alertInFlight.compareAndSet(false, true)
+        ) {
+            val session = preferences.chargeSessionId ?: UUID.randomUUID().toString().also {
+                preferences.chargeSessionId = it
+            }
+            scope.launch {
+                when (val result = backend.sendThresholdAlert(preferences, snapshot, session)) {
+                    is ApiResult.Success -> {
+                        preferences.alertSentForSession = result.value.sent > 0 || result.value.duplicate
                     }
-                    val attemptId = "$session-${UUID.randomUUID()}"
-                    when (backend.sendThresholdAlert(preferences, current, attemptId)) {
-                        is ApiResult.Success -> {
-                            preferences.alertSentForSession = true
-                            break
-                        }
-                        is ApiResult.Error -> delay(ALERT_RETRY_INTERVAL_MS)
-                    }
+                    is ApiResult.Error -> Unit
                 }
-            } finally {
-                alertRetryJob = null
+                alertInFlight.set(false)
             }
         }
     }
@@ -182,7 +159,5 @@ class BatteryMonitorService : Service() {
 
     companion object {
         private const val MONITOR_NOTIFICATION_ID = 101
-        private const val ALERT_RETRY_INTERVAL_MS = 60_000L
-        private const val TOKEN_REFRESH_INTERVAL_MS = 15 * 60_000L
     }
 }
