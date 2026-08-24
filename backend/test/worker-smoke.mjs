@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import worker from "../src/worker.js";
+
+globalThis.crypto ??= webcrypto;
+
+class MemoryKv {
+  values = new Map();
+  async get(key) { return this.values.get(key) ?? null; }
+  async put(key, value) { this.values.set(key, value); }
+  async delete(key) { this.values.delete(key); }
+}
+
+const env = { CHARGE_ROOMS: new MemoryKv() };
+
+async function call(path, { method = "POST", token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body) headers["Content-Type"] = "application/json";
+  const request = new Request(`https://charge-link.test${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const response = await worker.fetch(request, env);
+  return { status: response.status, body: await response.json() };
+}
+
+const created = await call("/v1/rooms", {
+  body: { deviceId: "device-1", deviceName: "主手机" },
+});
+assert.equal(created.status, 201);
+assert.match(created.body.roomCode, /^[23456789A-HJ-NP-Z]{8}$/);
+
+const joined = await call("/v1/rooms/join", {
+  body: { roomCode: created.body.roomCode, deviceId: "device-2", deviceName: "平板" },
+});
+assert.equal(joined.status, 200);
+
+const room = await call(`/v1/rooms/${created.body.roomCode}`, {
+  method: "GET",
+  token: created.body.authToken,
+});
+assert.equal(room.status, 200);
+assert.equal(room.body.devices.length, 2);
+assert.ok(room.body.devices.every((device) => !("authHash" in device)));
+
+const alert = await call("/v1/alerts", {
+  token: created.body.authToken,
+  body: {
+    roomCode: created.body.roomCode,
+    deviceId: "device-1",
+    deviceName: "主手机",
+    batteryLevel: 95,
+    threshold: 95,
+    eventId: "session-1",
+  },
+});
+assert.equal(alert.status, 200);
+assert.equal(alert.body.sent, 0);
+
+const left = await call("/v1/devices/leave", {
+  token: joined.body.authToken,
+  body: { roomCode: created.body.roomCode, deviceId: "device-2" },
+});
+assert.equal(left.status, 200);
+
+const rejoined = await call("/v1/rooms/join", {
+  body: { roomCode: created.body.roomCode, deviceId: "device-3", deviceName: "备用平板" },
+});
+assert.equal(rejoined.status, 200);
+
+console.log("ChargeLink Worker smoke test passed");
