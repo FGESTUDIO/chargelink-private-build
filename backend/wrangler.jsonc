@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "charge-link-api",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-08-23",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "FIREBASE_PROJECT_ID": "chargelink-c4819"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "CHARGE_ROOMS"
+    }
+  ],
+  "secrets": {
+    "required": [
+      "FIREBASE_CLIENT_EMAIL",
+      "FIREBASE_PRIVATE_KEY"
+    ]
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  }
+}
