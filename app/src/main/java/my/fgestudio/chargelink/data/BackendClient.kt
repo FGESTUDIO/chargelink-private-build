@@ -55,11 +55,23 @@ class BackendClient(
         return post("/v1/devices/update", body, preferences.authToken) { Unit }
     }
 
+    suspend fun registerPushToken(
+        preferences: AppPreferences,
+        fcmToken: String,
+    ): ApiResult<Unit> = post(
+        path = "/v1/devices/push-token",
+        body = JSONObject()
+            .put("roomCode", preferences.roomCode)
+            .put("deviceId", preferences.deviceId)
+            .put("fcmToken", fcmToken),
+        token = preferences.authToken,
+    ) { Unit }
+
     suspend fun sendThresholdAlert(
         preferences: AppPreferences,
         battery: BatterySnapshot,
         sessionId: String,
-    ): ApiResult<Unit> = post(
+    ): ApiResult<AlertResult> = post(
         path = "/v1/alerts",
         body = JSONObject()
             .put("roomCode", preferences.roomCode)
@@ -70,10 +82,11 @@ class BackendClient(
             .put("eventId", sessionId),
         token = preferences.authToken,
     ) { json ->
-        val sent = json.optInt("sent", 0)
-        check(sent > 0) {
-            "另一台设备尚未完成推送登记，请在另一台设备打开一次 App"
-        }
+        AlertResult(
+            sent = json.optInt("sent", 0),
+            duplicate = json.optBoolean("duplicate", false),
+            reason = json.optString("reason").takeIf { it.isNotBlank() },
+        )
     }
 
     suspend fun roomStatus(preferences: AppPreferences): ApiResult<RoomStatus> = withContext(Dispatchers.IO) {
@@ -100,6 +113,7 @@ class BackendClient(
                                 batteryLevel = item.optInt("batteryLevel", 0),
                                 charging = item.optBoolean("charging", false),
                                 lastSeen = item.optLong("lastSeen", 0L),
+                                pushReady = item.optBoolean("pushReady", false),
                             ),
                         )
                     }
