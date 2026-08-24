@@ -1,0 +1,641 @@
+package my.fgestudio.chargelink.ui
+
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.text.format.DateUtils
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import my.fgestudio.chargelink.BuildConfig
+import my.fgestudio.chargelink.data.ApiResult
+import my.fgestudio.chargelink.data.AppPreferences
+import my.fgestudio.chargelink.data.BackendClient
+import my.fgestudio.chargelink.data.BatteryReader
+import my.fgestudio.chargelink.data.BatterySnapshot
+import my.fgestudio.chargelink.data.PushTokenRegistrar
+import my.fgestudio.chargelink.data.RemoteDevice
+import my.fgestudio.chargelink.monitor.MonitorController
+import java.util.Locale
+import java.util.UUID
+
+private val Ink = Color(0xFF13201D)
+private val Leaf = Color(0xFF00B96B)
+private val Mint = Color(0xFF19E68C)
+private val Mist = Color(0xFFF3F9F6)
+private val SoftGreen = Color(0xFFE2F8ED)
+private val Muted = Color(0xFF62736D)
+private val ErrorRed = Color(0xFFB3261E)
+
+@Composable
+fun ChargeLinkTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = lightColorScheme(
+            primary = Leaf,
+            onPrimary = Color.White,
+            primaryContainer = SoftGreen,
+            onPrimaryContainer = Ink,
+            background = Mist,
+            onBackground = Ink,
+            surface = Color.White,
+            onSurface = Ink,
+            outline = Color(0xFFD7E3DD),
+            error = ErrorRed,
+        ),
+        content = content,
+    )
+}
+
+@Composable
+fun ChargeLinkScreen(preferences: AppPreferences) {
+    val context = LocalContext.current
+    val backend = remember { BackendClient() }
+    val scope = rememberCoroutineScope()
+    val battery = rememberBatterySnapshot()
+
+    var deviceName by remember { mutableStateOf(preferences.deviceName) }
+    var threshold by remember { mutableStateOf(preferences.threshold) }
+    var monitoring by remember { mutableStateOf(preferences.monitorEnabled) }
+    var paired by remember { mutableStateOf(preferences.isPaired) }
+    var roomCode by remember { mutableStateOf(preferences.roomCode.orEmpty()) }
+    var joinCode by remember { mutableStateOf("") }
+    var remoteDevices by remember { mutableStateOf<List<RemoteDevice>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var messageIsError by remember { mutableStateOf(false) }
+
+    fun showMessage(text: String, error: Boolean = false) {
+        message = text
+        messageIsError = error
+    }
+
+    fun refreshRoom() {
+        if (!preferences.isPaired) return
+        scope.launch {
+            when (val result = backend.roomStatus(preferences)) {
+                is ApiResult.Success -> {
+                    remoteDevices = result.value.devices.filter { it.id != preferences.deviceId }
+                    if (remoteDevices.isEmpty()) showMessage("等待另一台设备加入")
+                }
+                is ApiResult.Error -> showMessage(result.message, true)
+            }
+        }
+    }
+
+    LaunchedEffect(paired) {
+        if (paired) {
+            PushTokenRegistrar.refresh(context)
+            backend.updateDevice(preferences, battery = battery)
+            if (monitoring) runCatching { MonitorController.start(context) }
+            refreshRoom()
+        }
+    }
+
+    Scaffold(containerColor = Mist) { insets ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(insets)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .background(Ink, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("ϟ", color = Mint, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("充电互联", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    Text("两台设备，互相提醒", fontSize = 13.sp, color = Muted)
+                }
+                StatusPill(if (paired) "已连接" else "未配对", paired)
+            }
+
+            BatteryHero(battery = battery, threshold = threshold)
+
+            AnimatedVisibility(message != null) {
+                Surface(
+                    color = if (messageIsError) Color(0xFFFFE9E7) else SoftGreen,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = message.orEmpty(),
+                        color = if (messageIsError) ErrorRed else Color(0xFF11633E),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+
+            SectionCard(title = "提醒设置", subtitle = "达到阈值后，只提醒其他已配对设备") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${threshold}%", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Text("充电提醒阈值", color = Muted, fontSize = 13.sp)
+                    }
+                    Switch(
+                        checked = monitoring,
+                        onCheckedChange = { enabled ->
+                            monitoring = enabled
+                            preferences.monitorEnabled = enabled
+                            if (enabled) {
+                                runCatching { MonitorController.start(context) }
+                                    .onFailure { showMessage("无法启动后台监测：${it.message}", true) }
+                            } else {
+                                MonitorController.stop(context)
+                            }
+                        },
+                    )
+                }
+                Slider(
+                    value = threshold.toFloat(),
+                    onValueChange = { threshold = it.toInt() },
+                    onValueChangeFinished = {
+                        preferences.threshold = threshold
+                        if (paired) scope.launch { backend.updateDevice(preferences, battery = battery) }
+                        if (monitoring) runCatching { MonitorController.start(context) }
+                    },
+                    valueRange = 50f..100f,
+                    steps = 49,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("50%", color = Muted, fontSize = 12.sp)
+                    Text("100%", color = Muted, fontSize = 12.sp)
+                }
+            }
+
+            SectionCard(title = "本机资料", subtitle = "通知里会显示这个设备名称") {
+                OutlinedTextField(
+                    value = deviceName,
+                    onValueChange = { deviceName = it.take(32) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("设备名称") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Button(
+                    onClick = {
+                        val cleaned = deviceName.trim()
+                        if (cleaned.isBlank()) {
+                            showMessage("设备名称不能为空", true)
+                        } else {
+                            preferences.deviceName = cleaned
+                            deviceName = cleaned
+                            if (paired) scope.launch { backend.updateDevice(preferences, battery = battery) }
+                            showMessage("设备名称已保存")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 14.dp),
+                ) {
+                    Text("保存设备名称")
+                }
+            }
+
+            if (!paired) {
+                PairingCard(
+                    cloudReady = backend.isConfigured && BuildConfig.FIREBASE_CONFIGURED,
+                    busy = busy,
+                    joinCode = joinCode,
+                    onJoinCodeChange = { joinCode = it },
+                    onCreate = {
+                        if (deviceName.trim().isEmpty()) {
+                            showMessage("请先填写设备名称", true)
+                        } else {
+                            busy = true
+                            preferences.deviceName = deviceName
+                            scope.launch {
+                                when (val result = backend.createRoom(preferences.deviceId, deviceName)) {
+                                    is ApiResult.Success -> {
+                                        preferences.savePairing(result.value)
+                                        roomCode = result.value.roomCode
+                                        paired = true
+                                        showMessage("配对码已建立，请在另一台设备输入")
+                                    }
+                                    is ApiResult.Error -> showMessage(result.message, true)
+                                }
+                                busy = false
+                            }
+                        }
+                    },
+                    onJoin = {
+                        if (joinCode.length < 6) {
+                            showMessage("请输入完整配对码", true)
+                        } else {
+                            busy = true
+                            preferences.deviceName = deviceName
+                            scope.launch {
+                                when (
+                                    val result = backend.joinRoom(
+                                        joinCode,
+                                        preferences.deviceId,
+                                        deviceName,
+                                    )
+                                ) {
+                                    is ApiResult.Success -> {
+                                        preferences.savePairing(result.value)
+                                        roomCode = result.value.roomCode
+                                        paired = true
+                                        showMessage("配对成功，之后两台设备会互相提醒")
+                                    }
+                                    is ApiResult.Error -> showMessage(result.message, true)
+                                }
+                                busy = false
+                            }
+                        }
+                    },
+                )
+            } else {
+                ConnectedCard(
+                    roomCode = roomCode,
+                    devices = remoteDevices,
+                    busy = busy,
+                    onCopy = {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        clipboard.setPrimaryClip(ClipData.newPlainText("配对码", roomCode))
+                        showMessage("配对码已复制")
+                    },
+                    onRefresh = { refreshRoom() },
+                    onTest = {
+                        busy = true
+                        scope.launch {
+                            when (
+                                val result = backend.sendThresholdAlert(
+                                    preferences,
+                                    battery,
+                                    "test-${UUID.randomUUID()}",
+                                )
+                            ) {
+                                is ApiResult.Success -> showMessage("测试提醒已发给其他设备")
+                                is ApiResult.Error -> showMessage(result.message, true)
+                            }
+                            busy = false
+                        }
+                    },
+                    onLeave = {
+                        busy = true
+                        scope.launch {
+                            when (val result = backend.leaveRoom(preferences)) {
+                                is ApiResult.Success -> {
+                                    preferences.leaveRoom()
+                                    paired = false
+                                    roomCode = ""
+                                    remoteDevices = emptyList()
+                                    showMessage("已解除配对，可以重新建立连接")
+                                }
+                                is ApiResult.Error -> showMessage(result.message, true)
+                            }
+                            busy = false
+                        }
+                    },
+                )
+            }
+
+            Text(
+                text = "说明：此 App 负责提醒，不会直接停止设备充电。若 App 被系统强制停止，需重新打开一次。",
+                color = Muted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BatteryHero(battery: BatterySnapshot, threshold: Int) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Ink),
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BatteryRing(battery.level, battery.charging)
+            Spacer(Modifier.width(20.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (battery.charging) "正在充电" else "目前未充电",
+                    color = if (battery.charging) Mint else Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text("${battery.level}%", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (battery.level >= threshold && battery.charging) "已达到提醒阈值"
+                    else "距离提醒还有 ${(threshold - battery.level).coerceAtLeast(0)}%",
+                    color = Color(0xFFB7CBC3),
+                    fontSize = 13.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryRing(level: Int, charging: Boolean) {
+    Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 10.dp.toPx()
+            val inset = stroke / 2
+            drawArc(
+                color = Color(0xFF2D3B37),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - stroke, size.height - stroke),
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+            drawArc(
+                brush = Brush.sweepGradient(listOf(Color(0xFF69F8BD), Mint, Leaf)),
+                startAngle = -90f,
+                sweepAngle = 360f * level / 100f,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - stroke, size.height - stroke),
+                style = Stroke(stroke, cap = StrokeCap.Round),
+            )
+        }
+        Text(if (charging) "ϟ" else "•", color = if (charging) Mint else Color.White, fontSize = 34.sp)
+    }
+}
+
+@Composable
+private fun SectionCard(
+    title: String,
+    subtitle: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text(subtitle, fontSize = 13.sp, color = Muted)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun PairingCard(
+    cloudReady: Boolean,
+    busy: Boolean,
+    joinCode: String,
+    onJoinCodeChange: (String) -> Unit,
+    onCreate: () -> Unit,
+    onJoin: () -> Unit,
+) {
+    SectionCard("连接另一台设备", "两台设备都安装本 App 后，只需配对一次") {
+        if (!cloudReady) {
+            Surface(color = Color(0xFFFFF3D8), shape = RoundedCornerShape(12.dp)) {
+                Text(
+                    "开发版尚未连接 Firebase 与 Cloudflare，完成 SETUP_CN.md 后即可配对。",
+                    color = Color(0xFF735B16),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
+        Button(
+            onClick = onCreate,
+            enabled = cloudReady && !busy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(vertical = 14.dp),
+        ) {
+            Text(if (busy) "处理中…" else "在这台设备建立配对")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HorizontalDivider(Modifier.weight(1f))
+            Text("或", color = Muted, modifier = Modifier.padding(horizontal = 12.dp), fontSize = 12.sp)
+            HorizontalDivider(Modifier.weight(1f))
+        }
+        OutlinedTextField(
+            value = joinCode,
+            onValueChange = {
+                onJoinCodeChange(
+                    it.uppercase(Locale.ROOT).filter { char -> char.isLetterOrDigit() }.take(8),
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("输入另一台设备显示的配对码") },
+            placeholder = { Text("例如 A7K9M2QX") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            shape = RoundedCornerShape(14.dp),
+        )
+        OutlinedButton(
+            onClick = onJoin,
+            enabled = cloudReady && !busy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(vertical = 14.dp),
+        ) {
+            Text("使用配对码加入")
+        }
+    }
+}
+
+@Composable
+private fun ConnectedCard(
+    roomCode: String,
+    devices: List<RemoteDevice>,
+    busy: Boolean,
+    onCopy: () -> Unit,
+    onRefresh: () -> Unit,
+    onTest: () -> Unit,
+    onLeave: () -> Unit,
+) {
+    SectionCard("已配对设备", "达到阈值时，提醒会发送给这里的其他设备") {
+        Surface(color = SoftGreen, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("配对码", color = Muted, fontSize = 12.sp)
+                    Text(roomCode, color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                }
+                OutlinedButton(onClick = onCopy, shape = RoundedCornerShape(12.dp)) { Text("复制") }
+            }
+        }
+
+        if (devices.isEmpty()) {
+            Text("目前还没有检测到另一台设备", color = Muted, fontSize = 14.sp)
+        } else {
+            devices.forEachIndexed { index, device ->
+                RemoteDeviceRow(device)
+                if (index != devices.lastIndex) HorizontalDivider(color = Color(0xFFE9EFEC))
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = onRefresh,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+            ) { Text("刷新状态") }
+            Button(
+                onClick = onTest,
+                enabled = !busy && devices.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Ink),
+            ) { Text("测试提醒", color = Color.White) }
+        }
+        OutlinedButton(
+            onClick = onLeave,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            Text("解除并重新配对")
+        }
+    }
+}
+
+@Composable
+private fun RemoteDeviceRow(device: RemoteDevice) {
+    val relative = if (device.lastSeen > 0) {
+        DateUtils.getRelativeTimeSpanString(
+            device.lastSeen,
+            System.currentTimeMillis(),
+            DateUtils.MINUTE_IN_MILLIS,
+        ).toString()
+    } else "尚未上报"
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(42.dp).background(if (device.charging) SoftGreen else Mist, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(if (device.charging) "ϟ" else "▯", color = if (device.charging) Leaf else Muted, fontSize = 20.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(device.name, color = Ink, fontWeight = FontWeight.SemiBold)
+            Text("$relative · ${if (device.charging) "正在充电" else "未充电"}", color = Muted, fontSize = 12.sp)
+        }
+        Text("${device.batteryLevel}%", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun StatusPill(label: String, active: Boolean) {
+    Surface(
+        color = if (active) SoftGreen else Color(0xFFE8EEEB),
+        shape = CircleShape,
+    ) {
+        Text(
+            label,
+            color = if (active) Color(0xFF087A45) else Muted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+private fun rememberBatterySnapshot(): BatterySnapshot {
+    val context = LocalContext.current
+    var snapshot by remember { mutableStateOf(BatteryReader.read(context)) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                snapshot = BatteryReader.read(receiverContext, intent)
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter)
+        }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+    return snapshot
+}
