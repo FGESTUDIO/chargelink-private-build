@@ -1,0 +1,12 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+**/build/
+app/google-services.json
+backend/.dev.vars
+backend/wrangler.toml
+backend/node_modules/
+backend/.wrangler/
+*.jks
+*.keystore
