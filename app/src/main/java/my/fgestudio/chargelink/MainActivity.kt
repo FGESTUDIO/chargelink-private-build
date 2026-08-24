@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import my.fgestudio.chargelink.data.AppPreferences
+import my.fgestudio.chargelink.data.PushTokenRegistrar
 import my.fgestudio.chargelink.monitor.MonitorController
 import my.fgestudio.chargelink.ui.ChargeLinkScreen
 import my.fgestudio.chargelink.ui.ChargeLinkTheme
@@ -32,6 +33,11 @@ class MainActivity : ComponentActivity() {
         if (preferences.monitorEnabled) {
             runCatching { MonitorController.start(this) }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PushTokenRegistrar.refresh(this)
     }
 
     private fun askNotificationPermission() {
