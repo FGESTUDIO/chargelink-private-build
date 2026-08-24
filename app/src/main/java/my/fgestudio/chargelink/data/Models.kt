@@ -1,0 +1,28 @@
+package my.fgestudio.chargelink.data
+
+data class PairingResult(
+    val roomCode: String,
+    val authToken: String,
+)
+
+data class RemoteDevice(
+    val id: String,
+    val name: String,
+    val batteryLevel: Int,
+    val charging: Boolean,
+    val lastSeen: Long,
+)
+
+data class RoomStatus(
+    val devices: List<RemoteDevice>,
+)
+
+data class BatterySnapshot(
+    val level: Int,
+    val charging: Boolean,
+)
+
+sealed interface ApiResult<out T> {
+    data class Success<T>(val value: T) : ApiResult<T>
+    data class Error(val message: String) : ApiResult<Nothing>
+}
