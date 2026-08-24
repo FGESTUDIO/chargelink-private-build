@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">充电互联</string>
+    <string name="monitor_channel_name">充电监测</string>
+    <string name="alert_channel_name">充电提醒</string>
+</resources>
