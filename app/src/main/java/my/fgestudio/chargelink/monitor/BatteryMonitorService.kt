@@ -21,6 +21,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import my.fgestudio.chargelink.MainActivity
 import my.fgestudio.chargelink.R
+import my.fgestudio.chargelink.data.ApiResult
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
@@ -34,9 +35,15 @@ class BatteryMonitorService : Service() {
     private val alertInFlight = AtomicBoolean(false)
     private lateinit var preferences: AppPreferences
     private val backend = BackendClient()
-    private var lastSnapshot: BatterySnapshot? = null
+    @Volatile
+    private var lastReportedSnapshot: BatterySnapshot? = null
+    @Volatile
+    private var lastSuccessfulReportAt = 0L
+    @Volatile
+    private var lastReportAttemptAt = 0L
     private var statusJob: Job? = null
     private var reminderJob: Job? = null
+    private var monitorLoopJob: Job? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -57,6 +64,7 @@ class BatteryMonitorService : Service() {
             @Suppress("DEPRECATION")
             registerReceiver(batteryReceiver, filter)
         }
+        ensureMonitorLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,11 +73,14 @@ class BatteryMonitorService : Service() {
             return START_NOT_STICKY
         }
         handleBattery(BatteryReader.read(this))
+        ensureMonitorLoop()
         return START_STICKY
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(batteryReceiver) }
+        preferences.monitorHeartbeatAt = 0L
+        monitorLoopJob?.cancel()
         reminderJob?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -77,7 +88,10 @@ class BatteryMonitorService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @Synchronized
     private fun handleBattery(snapshot: BatterySnapshot) {
+        val now = System.currentTimeMillis()
+        preferences.monitorHeartbeatAt = now
         updateForegroundNotification(snapshot)
 
         if (snapshot.charging) {
@@ -93,16 +107,33 @@ class BatteryMonitorService : Service() {
             reminderJob = null
         }
 
-        val shouldReport = lastSnapshot != snapshot
-        lastSnapshot = snapshot
-        if (preferences.isPaired && shouldReport) {
-            statusJob?.cancel()
+        val reportDue = lastReportedSnapshot != snapshot ||
+            now - lastSuccessfulReportAt >= STATUS_HEARTBEAT_INTERVAL_MS
+        val retryReady = now - lastReportAttemptAt >= STATUS_RETRY_INTERVAL_MS
+        if (preferences.isPaired && reportDue && retryReady && statusJob?.isActive != true) {
+            lastReportAttemptAt = now
             statusJob = scope.launch {
-                backend.updateDevice(preferences, battery = snapshot)
+                when (backend.updateDevice(preferences, battery = snapshot)) {
+                    is ApiResult.Success -> {
+                        lastReportedSnapshot = snapshot
+                        lastSuccessfulReportAt = System.currentTimeMillis()
+                    }
+                    is ApiResult.Error -> Unit
+                }
             }
         }
 
         updateReminderLoop(snapshot)
+    }
+
+    private fun ensureMonitorLoop() {
+        if (monitorLoopJob?.isActive == true) return
+        monitorLoopJob = scope.launch {
+            while (isActive) {
+                handleBattery(BatteryReader.read(this@BatteryMonitorService))
+                delay(MONITOR_POLL_INTERVAL_MS)
+            }
+        }
     }
 
     private fun updateReminderLoop(snapshot: BatterySnapshot) {
@@ -184,6 +215,9 @@ class BatteryMonitorService : Service() {
 
     companion object {
         private const val MONITOR_NOTIFICATION_ID = 101
+        private const val MONITOR_POLL_INTERVAL_MS = 20_000L
+        private const val STATUS_RETRY_INTERVAL_MS = 60_000L
+        private const val STATUS_HEARTBEAT_INTERVAL_MS = 10 * 60_000L
         private const val REMINDER_INTERVAL_MS = 60_000L
     }
 }

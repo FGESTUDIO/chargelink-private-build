@@ -37,6 +37,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val preferences = AppPreferences(this)
+        if (preferences.monitorEnabled) {
+            runCatching { MonitorController.start(this) }
+        }
         PushTokenRegistrar.refresh(this)
     }
 

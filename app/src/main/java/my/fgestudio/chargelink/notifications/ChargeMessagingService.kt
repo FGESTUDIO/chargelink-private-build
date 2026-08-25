@@ -14,6 +14,7 @@ import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
 import my.fgestudio.chargelink.data.PushTokenRegistrar
+import my.fgestudio.chargelink.monitor.MonitorController
 
 class ChargeMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
@@ -28,6 +29,10 @@ class ChargeMessagingService : FirebaseMessagingService() {
         when (data["type"]) {
             "charge_threshold" -> showChargeAlert(message, preferences)
             "status_request" -> reportCurrentStatus(preferences)
+        }
+
+        if (preferences.monitorEnabled) {
+            runCatching { MonitorController.start(this) }
         }
     }
 

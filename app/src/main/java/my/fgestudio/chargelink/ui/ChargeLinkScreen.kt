@@ -3,10 +3,14 @@ package my.fgestudio.chargelink.ui
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
@@ -125,6 +129,17 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
     var refreshing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
+    var monitorHeartbeatAt by remember { mutableStateOf(preferences.monitorHeartbeatAt) }
+    var clockNow by remember { mutableStateOf(System.currentTimeMillis()) }
+    var batteryOptimizationDisabled by remember {
+        mutableStateOf(isBatteryOptimizationDisabled(context))
+    }
+    val isHonorDevice = remember {
+        Build.MANUFACTURER.contains("honor", ignoreCase = true) ||
+            Build.MANUFACTURER.contains("huawei", ignoreCase = true)
+    }
+    val monitorHealthy = monitoring && monitorHeartbeatAt > 0L &&
+        clockNow - monitorHeartbeatAt < MONITOR_STALE_AFTER_MS
 
     fun showMessage(text: String, error: Boolean = false) {
         message = text
@@ -156,7 +171,7 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
         showMessage("正在刷新设备状态…")
         scope.launch {
             try {
-                val refreshStartedAt = System.currentTimeMillis()
+                val previousLastSeen = remoteDevices.associate { it.id to it.lastSeen }
                 when (val localUpdate = backend.updateDevice(preferences, battery = battery)) {
                     is ApiResult.Error -> {
                         showMessage(localUpdate.message, true)
@@ -186,17 +201,17 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
 
                 var remoteResponded = false
                 var latestDevices = remoteDevices
-                val attempts = if (requestedCount > 0) 5 else 1
+                val attempts = if (requestedCount > 0) 8 else 1
                 for (attempt in 0 until attempts) {
-                    if (attempt > 0) delay(750L)
+                    if (attempt > 0) delay(1_000L)
                     when (val status = backend.roomStatus(preferences)) {
                         is ApiResult.Success -> {
                             latestDevices = status.value.devices.filter {
                                 it.id != preferences.deviceId
                             }
                             remoteDevices = latestDevices
-                            remoteResponded = latestDevices.any {
-                                it.lastSeen >= refreshStartedAt - 2_000L
+                            remoteResponded = latestDevices.any { device ->
+                                device.lastSeen > (previousLastSeen[device.id] ?: device.lastSeen)
                             }
                             if (remoteResponded) break
                         }
@@ -210,7 +225,10 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
                 when {
                     latestDevices.isEmpty() -> showMessage("等待另一台设备加入")
                     remoteResponded -> showMessage("状态已刷新")
-                    !remoteRefreshSupported -> showMessage("状态已刷新")
+                    !remoteRefreshSupported -> showMessage(
+                        "已读取云端旧记录；线上刷新服务尚未升级，另一台设备没有被唤醒",
+                        true,
+                    )
                     requestedCount == 0 -> showMessage(
                         "已读取云端状态，但另一台设备暂时无法接收刷新请求",
                         true,
@@ -242,6 +260,27 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
             backend.updateDevice(preferences, battery = battery)
             if (monitoring) runCatching { MonitorController.start(context) }
             refreshRoom()
+
+            while (preferences.isPaired) {
+                delay(30_000L)
+                when (val result = backend.roomStatus(preferences)) {
+                    is ApiResult.Success -> {
+                        remoteDevices = result.value.devices.filter {
+                            it.id != preferences.deviceId
+                        }
+                    }
+                    is ApiResult.Error -> Unit
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(monitoring) {
+        while (true) {
+            clockNow = System.currentTimeMillis()
+            monitorHeartbeatAt = preferences.monitorHeartbeatAt
+            batteryOptimizationDisabled = isBatteryOptimizationDisabled(context)
+            delay(5_000L)
         }
     }
 
@@ -311,6 +350,23 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
                         },
                     )
                 }
+                MonitorHealthPanel(
+                    monitoring = monitoring,
+                    healthy = monitorHealthy,
+                    batteryOptimizationDisabled = batteryOptimizationDisabled,
+                    isHonorDevice = isHonorDevice,
+                    onRestart = {
+                        runCatching { MonitorController.start(context) }
+                            .onSuccess { showMessage("正在重新启动后台监测…") }
+                            .onFailure { showMessage("无法启动后台监测：${it.message}", true) }
+                    },
+                    onDisableBatteryOptimization = {
+                        openBatteryOptimizationSettings(context)
+                    },
+                    onOpenStartupManager = {
+                        openStartupManager(context)
+                    },
+                )
                 Slider(
                     value = threshold.toFloat(),
                     onValueChange = { threshold = it.toInt() },
@@ -703,6 +759,8 @@ private fun RemoteDeviceRow(device: RemoteDevice) {
             DateUtils.MINUTE_IN_MILLIS,
         ).toString()
     } else "尚未上报"
+    val stale = device.lastSeen <= 0L ||
+        System.currentTimeMillis() - device.lastSeen > REMOTE_STALE_AFTER_MS
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -718,13 +776,144 @@ private fun RemoteDeviceRow(device: RemoteDevice) {
             Text(device.name, color = Ink, fontWeight = FontWeight.SemiBold)
             Text(
                 "$relative · ${if (device.charging) "正在充电" else "未充电"} · ${if (device.pushReady) "推送已就绪" else "推送未注册"}",
-                color = if (device.pushReady) Muted else ErrorRed,
+                color = if (device.pushReady && !stale) Muted else ErrorRed,
                 fontSize = 12.sp,
             )
+            if (stale) {
+                Text(
+                    "状态已过期，另一台设备的后台监测可能已停止",
+                    color = ErrorRed,
+                    fontSize = 12.sp,
+                )
+            }
         }
         Text("${device.batteryLevel}%", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
     }
 }
+
+@Composable
+private fun MonitorHealthPanel(
+    monitoring: Boolean,
+    healthy: Boolean,
+    batteryOptimizationDisabled: Boolean,
+    isHonorDevice: Boolean,
+    onRestart: () -> Unit,
+    onDisableBatteryOptimization: () -> Unit,
+    onOpenStartupManager: () -> Unit,
+) {
+    val healthyColor = Color(0xFF11633E)
+    Surface(
+        color = when {
+            !monitoring -> Color(0xFFF1F4F2)
+            healthy -> SoftGreen
+            else -> Color(0xFFFFE9E7)
+        },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Text(
+                when {
+                    !monitoring -> "后台监测已关闭"
+                    healthy -> "后台监测正在运行"
+                    else -> "后台监测没有运行"
+                },
+                color = if (monitoring && !healthy) ErrorRed else healthyColor,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+            )
+            if (monitoring && !healthy) {
+                Text(
+                    "未检测到监测心跳，充电电量可能不会上报。",
+                    color = ErrorRed,
+                    fontSize = 12.sp,
+                )
+                OutlinedButton(
+                    onClick = onRestart,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("重新启动监测") }
+            }
+            if (monitoring && !batteryOptimizationDisabled) {
+                Text(
+                    "系统仍可能省电休眠此 App，请允许它持续在后台运行。",
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
+                OutlinedButton(
+                    onClick = onDisableBatteryOptimization,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("解除电池优化") }
+            }
+            if (monitoring && isHonorDevice) {
+                Text(
+                    "荣耀/华为还需在“应用启动管理”中改为手动管理，并打开全部 3 个开关。",
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
+                OutlinedButton(
+                    onClick = onOpenStartupManager,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("打开应用启动管理") }
+            }
+        }
+    }
+}
+
+private fun isBatteryOptimizationDisabled(context: Context): Boolean {
+    val powerManager = context.getSystemService(PowerManager::class.java)
+    return powerManager.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+private fun openBatteryOptimizationSettings(context: Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val intents = listOf(
+        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri),
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
+    )
+    startFirstAvailable(context, intents)
+}
+
+private fun openStartupManager(context: Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val intents = listOf(
+        Intent().setComponent(
+            ComponentName(
+                "com.hihonor.systemmanager",
+                "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            ),
+        ),
+        Intent().setComponent(
+            ComponentName(
+                "com.huawei.systemmanager",
+                "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            ),
+        ),
+        Intent("huawei.intent.action.HSM_PROTECTED_APPS"),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
+    )
+    startFirstAvailable(context, intents)
+}
+
+private fun startFirstAvailable(context: Context, intents: List<Intent>) {
+    for (intent in intents) {
+        try {
+            context.startActivity(intent)
+            return
+        } catch (_: Exception) {
+            // Try the next system settings screen.
+        }
+    }
+}
+
+private const val MONITOR_STALE_AFTER_MS = 75_000L
+private const val REMOTE_STALE_AFTER_MS = 15 * 60_000L
 
 @Composable
 private fun StatusPill(label: String, active: Boolean) {

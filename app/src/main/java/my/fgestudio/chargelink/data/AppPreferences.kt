@@ -24,6 +24,10 @@ class AppPreferences(context: Context) {
         get() = values.getBoolean(KEY_MONITOR_ENABLED, true)
         set(value) = values.edit().putBoolean(KEY_MONITOR_ENABLED, value).apply()
 
+    var monitorHeartbeatAt: Long
+        get() = values.getLong(KEY_MONITOR_HEARTBEAT, 0L)
+        set(value) = values.edit().putLong(KEY_MONITOR_HEARTBEAT, value).apply()
+
     var roomCode: String?
         get() = values.getString(KEY_ROOM_CODE, null)
         private set(value) = values.edit().putString(KEY_ROOM_CODE, value).apply()
@@ -64,6 +68,7 @@ class AppPreferences(context: Context) {
         values.edit()
             .putInt(KEY_LAST_VERSION, versionCode)
             .remove(KEY_CHARGE_SESSION)
+            .putLong(KEY_MONITOR_HEARTBEAT, 0L)
             .putBoolean(KEY_ALERT_SENT, false)
             .apply()
     }
@@ -79,6 +84,7 @@ class AppPreferences(context: Context) {
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_THRESHOLD = "threshold"
         private const val KEY_MONITOR_ENABLED = "monitor_enabled"
+        private const val KEY_MONITOR_HEARTBEAT = "monitor_heartbeat"
         private const val KEY_ROOM_CODE = "room_code"
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_CHARGE_SESSION = "charge_session"
