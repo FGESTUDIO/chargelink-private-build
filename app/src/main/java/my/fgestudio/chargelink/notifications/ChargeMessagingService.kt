@@ -6,9 +6,13 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import my.fgestudio.chargelink.MainActivity
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.AppPreferences
+import my.fgestudio.chargelink.data.BackendClient
+import my.fgestudio.chargelink.data.BatteryReader
 import my.fgestudio.chargelink.data.PushTokenRegistrar
 
 class ChargeMessagingService : FirebaseMessagingService() {
@@ -18,10 +22,27 @@ class ChargeMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
-        if (data["type"] != "charge_threshold") return
-
         val preferences = AppPreferences(this)
         if (data["sourceDeviceId"] == preferences.deviceId) return
+
+        when (data["type"]) {
+            "charge_threshold" -> showChargeAlert(message, preferences)
+            "status_request" -> reportCurrentStatus(preferences)
+        }
+    }
+
+    private fun reportCurrentStatus(preferences: AppPreferences) {
+        if (!preferences.isPaired) return
+        runBlocking(Dispatchers.IO) {
+            BackendClient().updateDevice(
+                preferences = preferences,
+                battery = BatteryReader.read(this@ChargeMessagingService),
+            )
+        }
+    }
+
+    private fun showChargeAlert(message: RemoteMessage, preferences: AppPreferences) {
+        val data = message.data
 
         val sourceName = data["sourceDeviceName"] ?: "另一台设备"
         val level = data["batteryLevel"] ?: "--"

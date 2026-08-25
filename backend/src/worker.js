@@ -36,6 +36,9 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/alerts") {
         return await sendAlert(request, env);
       }
+      if (request.method === "POST" && url.pathname === "/v1/status-requests") {
+        return await requestStatusRefresh(request, env);
+      }
 
       return json({ error: "找不到这个接口" }, 404);
     } catch (error) {
@@ -210,6 +213,56 @@ async function sendAlert(request, env) {
   return json({ ok: true, sent });
 }
 
+async function requestStatusRefresh(request, env) {
+  const body = await readJson(request);
+  const code = normalizeRoomCode(body.roomCode);
+  const room = await loadRoom(env, code);
+  const source = await authenticate(request, room, body.deviceId);
+  const requestId = requiredId(body.requestId, "刷新请求 ID");
+
+  const candidates = Object.values(room.devices).filter((device) => device.id !== source.id);
+  const targets = (
+    await Promise.all(
+      candidates.map(async (device) => ({
+        device,
+        token: await loadPushToken(env, code, device),
+      })),
+    )
+  ).filter((target) => typeof target.token === "string" && target.token.length > 20);
+  if (targets.length === 0) {
+    return json({ ok: true, requested: 0, reason: "no_registered_targets" });
+  }
+
+  const accessToken = await getGoogleAccessToken(env);
+  const results = await Promise.all(
+    targets.map((target) =>
+      sendStatusRequestFcm(env, accessToken, target.token, {
+        type: "status_request",
+        sourceDeviceId: source.id,
+        requestId,
+      }),
+    ),
+  );
+
+  const invalidTargets = results
+    .map((result, index) => (result.unregistered ? targets[index] : null))
+    .filter(Boolean);
+  await Promise.all(
+    invalidTargets.map((target) => env.CHARGE_ROOMS.delete(pushTokenKey(code, target.device.id))),
+  );
+
+  const requested = results.filter((result) => result.ok).length;
+  if (requested === 0) {
+    console.error({
+      event: "status_refresh_failed",
+      failures: results.map((result) => ({ status: result.status, code: result.errorCode })),
+    });
+    throw httpError(502, "刷新请求发送失败，请重新打开另一台设备后再试");
+  }
+  console.log({ event: "status_refresh_requested", targetCount: targets.length, requested });
+  return json({ ok: true, requested });
+}
+
 async function sendFcm(env, accessToken, targetToken, data) {
   const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/messages:send`;
   const response = await fetch(endpoint, {
@@ -233,6 +286,37 @@ async function sendFcm(env, accessToken, targetToken, data) {
             sound: "default",
           },
         },
+      },
+    }),
+  });
+  if (response.ok) return { ok: true, unregistered: false };
+
+  const errorText = await response.text();
+  let errorCode = "UNKNOWN";
+  try {
+    errorCode = JSON.parse(errorText)?.error?.status || errorCode;
+  } catch {}
+  return {
+    ok: false,
+    unregistered: response.status === 404 || errorText.includes("UNREGISTERED"),
+    status: response.status,
+    errorCode,
+  };
+}
+
+async function sendStatusRequestFcm(env, accessToken, targetToken, data) {
+  const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/messages:send`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      message: {
+        token: targetToken,
+        data,
+        android: { priority: "HIGH" },
       },
     }),
   });

@@ -33,6 +33,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import my.fgestudio.chargelink.BuildConfig
 import my.fgestudio.chargelink.data.ApiResult
@@ -120,6 +122,7 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
     var joinCode by remember { mutableStateOf("") }
     var remoteDevices by remember { mutableStateOf<List<RemoteDevice>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
 
@@ -143,6 +146,75 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
                     }
                 }
                 is ApiResult.Error -> showMessage(result.message, true)
+            }
+        }
+    }
+
+    fun refreshConnectedDevices() {
+        if (!preferences.isPaired || refreshing) return
+        refreshing = true
+        showMessage("正在刷新设备状态…")
+        scope.launch {
+            try {
+                val refreshStartedAt = System.currentTimeMillis()
+                when (val localUpdate = backend.updateDevice(preferences, battery = battery)) {
+                    is ApiResult.Error -> {
+                        showMessage(localUpdate.message, true)
+                        return@launch
+                    }
+                    is ApiResult.Success -> Unit
+                }
+
+                val request = when (
+                    val result = backend.requestStatusRefresh(
+                        preferences,
+                        "status-${UUID.randomUUID()}",
+                    )
+                ) {
+                    is ApiResult.Success -> result.value
+                    is ApiResult.Error -> {
+                        showMessage(result.message, true)
+                        return@launch
+                    }
+                }
+
+                var remoteResponded = false
+                var latestDevices = remoteDevices
+                val attempts = if (request.requested > 0) 5 else 1
+                for (attempt in 0 until attempts) {
+                    if (attempt > 0) delay(750L)
+                    when (val status = backend.roomStatus(preferences)) {
+                        is ApiResult.Success -> {
+                            latestDevices = status.value.devices.filter {
+                                it.id != preferences.deviceId
+                            }
+                            remoteDevices = latestDevices
+                            remoteResponded = latestDevices.any {
+                                it.lastSeen >= refreshStartedAt - 2_000L
+                            }
+                            if (remoteResponded) break
+                        }
+                        is ApiResult.Error -> {
+                            showMessage(status.message, true)
+                            return@launch
+                        }
+                    }
+                }
+
+                when {
+                    latestDevices.isEmpty() -> showMessage("等待另一台设备加入")
+                    remoteResponded -> showMessage("状态已刷新")
+                    request.requested == 0 -> showMessage(
+                        "已读取云端状态，但另一台设备暂时无法接收刷新请求",
+                        true,
+                    )
+                    else -> showMessage(
+                        "刷新请求已发出，但另一台设备暂未回应，请确认它可以上网",
+                        true,
+                    )
+                }
+            } finally {
+                refreshing = false
             }
         }
     }
@@ -336,12 +408,13 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
                     roomCode = roomCode,
                     devices = remoteDevices,
                     busy = busy,
+                    refreshing = refreshing,
                     onCopy = {
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
                         clipboard.setPrimaryClip(ClipData.newPlainText("配对码", roomCode))
                         showMessage("配对码已复制")
                     },
-                    onRefresh = { refreshRoom() },
+                    onRefresh = { refreshConnectedDevices() },
                     onTest = {
                         busy = true
                         scope.launch {
@@ -548,6 +621,7 @@ private fun ConnectedCard(
     roomCode: String,
     devices: List<RemoteDevice>,
     busy: Boolean,
+    refreshing: Boolean,
     onCopy: () -> Unit,
     onRefresh: () -> Unit,
     onTest: () -> Unit,
@@ -579,9 +653,21 @@ private fun ConnectedCard(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
                 onClick = onRefresh,
+                enabled = !busy && !refreshing,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(14.dp),
-            ) { Text("刷新状态") }
+            ) {
+                if (refreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("刷新中…")
+                } else {
+                    Text("刷新状态")
+                }
+            }
             Button(
                 onClick = onTest,
                 enabled = !busy && devices.isNotEmpty(),

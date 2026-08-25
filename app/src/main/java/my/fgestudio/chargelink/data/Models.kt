@@ -29,6 +29,10 @@ data class AlertResult(
     val reason: String?,
 )
 
+data class StatusRefreshResult(
+    val requested: Int,
+)
+
 sealed interface ApiResult<out T> {
     data class Success<T>(val value: T) : ApiResult<T>
     data class Error(val message: String) : ApiResult<Nothing>

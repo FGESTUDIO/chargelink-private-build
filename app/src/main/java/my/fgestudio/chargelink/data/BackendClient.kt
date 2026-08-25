@@ -89,6 +89,20 @@ class BackendClient(
         )
     }
 
+    suspend fun requestStatusRefresh(
+        preferences: AppPreferences,
+        requestId: String,
+    ): ApiResult<StatusRefreshResult> = post(
+        path = "/v1/status-requests",
+        body = JSONObject()
+            .put("roomCode", preferences.roomCode)
+            .put("deviceId", preferences.deviceId)
+            .put("requestId", requestId),
+        token = preferences.authToken,
+    ) { json ->
+        StatusRefreshResult(requested = json.optInt("requested", 0))
+    }
+
     suspend fun roomStatus(preferences: AppPreferences): ApiResult<RoomStatus> = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext ApiResult.Error("尚未设置云端地址")
         val room = preferences.roomCode ?: return@withContext ApiResult.Error("设备尚未配对")

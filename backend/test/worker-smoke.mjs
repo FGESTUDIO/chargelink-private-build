@@ -60,6 +60,18 @@ assert.equal(alert.status, 200);
 assert.equal(alert.body.sent, 0);
 assert.equal(alert.body.reason, "no_registered_targets");
 
+const statusRefreshWithoutPush = await call("/v1/status-requests", {
+  token: created.body.authToken,
+  body: {
+    roomCode: created.body.roomCode,
+    deviceId: "device-1",
+    requestId: "refresh-1",
+  },
+});
+assert.equal(statusRefreshWithoutPush.status, 200);
+assert.equal(statusRefreshWithoutPush.body.requested, 0);
+assert.equal(statusRefreshWithoutPush.body.reason, "no_registered_targets");
+
 const pushRegistered = await call("/v1/devices/push-token", {
   token: joined.body.authToken,
   body: {
@@ -93,6 +105,17 @@ const configuredTargetAlert = await call("/v1/alerts", {
 });
 assert.equal(configuredTargetAlert.status, 500);
 assert.match(configuredTargetAlert.body.error, /Firebase 推送配置/);
+
+const configuredStatusRefresh = await call("/v1/status-requests", {
+  token: created.body.authToken,
+  body: {
+    roomCode: created.body.roomCode,
+    deviceId: "device-1",
+    requestId: "refresh-2",
+  },
+});
+assert.equal(configuredStatusRefresh.status, 500);
+assert.match(configuredStatusRefresh.body.error, /Firebase 推送配置/);
 
 const left = await call("/v1/devices/leave", {
   token: joined.body.authToken,
