@@ -37,12 +37,12 @@ jobs:
         with:
           gradle-version: "8.13"
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build unsigned release APK
+        run: gradle assembleRelease --no-daemon
 
-      - name: Upload APK
+      - name: Upload unsigned APK
         uses: actions/upload-artifact@v4
         with:
-          name: ChargeLink-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ChargeLink-unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
