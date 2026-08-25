@@ -165,22 +165,28 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
                     is ApiResult.Success -> Unit
                 }
 
-                val request = when (
+                var remoteRefreshSupported = true
+                val requestedCount = when (
                     val result = backend.requestStatusRefresh(
                         preferences,
                         "status-${UUID.randomUUID()}",
                     )
                 ) {
-                    is ApiResult.Success -> result.value
+                    is ApiResult.Success -> result.value.requested
                     is ApiResult.Error -> {
-                        showMessage(result.message, true)
-                        return@launch
+                        if (result.message == "找不到这个接口") {
+                            remoteRefreshSupported = false
+                            0
+                        } else {
+                            showMessage(result.message, true)
+                            return@launch
+                        }
                     }
                 }
 
                 var remoteResponded = false
                 var latestDevices = remoteDevices
-                val attempts = if (request.requested > 0) 5 else 1
+                val attempts = if (requestedCount > 0) 5 else 1
                 for (attempt in 0 until attempts) {
                     if (attempt > 0) delay(750L)
                     when (val status = backend.roomStatus(preferences)) {
@@ -204,7 +210,8 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
                 when {
                     latestDevices.isEmpty() -> showMessage("等待另一台设备加入")
                     remoteResponded -> showMessage("状态已刷新")
-                    request.requested == 0 -> showMessage(
+                    !remoteRefreshSupported -> showMessage("状态已刷新")
+                    requestedCount == 0 -> showMessage(
                         "已读取云端状态，但另一台设备暂时无法接收刷新请求",
                         true,
                     )
