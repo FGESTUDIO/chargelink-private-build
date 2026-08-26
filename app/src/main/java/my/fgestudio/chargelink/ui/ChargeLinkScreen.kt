@@ -1,5 +1,6 @@
 package my.fgestudio.chargelink.ui
 
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -8,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
@@ -81,6 +83,8 @@ import my.fgestudio.chargelink.data.BatterySnapshot
 import my.fgestudio.chargelink.data.PushTokenRegistrar
 import my.fgestudio.chargelink.data.RemoteDevice
 import my.fgestudio.chargelink.monitor.MonitorController
+import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
+import my.fgestudio.chargelink.notifications.NotificationChannels
 import java.util.Locale
 import java.util.UUID
 
@@ -134,6 +138,10 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
     var batteryOptimizationDisabled by remember {
         mutableStateOf(isBatteryOptimizationDisabled(context))
     }
+    var chargeNotificationsReady by remember {
+        mutableStateOf(areChargeNotificationsReady(context))
+    }
+    var silentMode by remember { mutableStateOf(isSilentMode(context)) }
     val isHonorDevice = remember {
         Build.MANUFACTURER.contains("honor", ignoreCase = true) ||
             Build.MANUFACTURER.contains("huawei", ignoreCase = true)
@@ -280,6 +288,8 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
             clockNow = System.currentTimeMillis()
             monitorHeartbeatAt = preferences.monitorHeartbeatAt
             batteryOptimizationDisabled = isBatteryOptimizationDisabled(context)
+            chargeNotificationsReady = areChargeNotificationsReady(context)
+            silentMode = isSilentMode(context)
             delay(5_000L)
         }
     }
@@ -365,6 +375,28 @@ fun ChargeLinkScreen(preferences: AppPreferences) {
                     },
                     onOpenStartupManager = {
                         openStartupManager(context)
+                    },
+                )
+                NotificationHealthPanel(
+                    notificationsReady = chargeNotificationsReady,
+                    silentMode = silentMode,
+                    onLocalTest = {
+                        ChargeAlertNotifier.show(
+                            context = context,
+                            title = "充电互联测试通知",
+                            body = "如果你看到这条通知，代表本机接收功能正常。",
+                            notificationId = "local-notification-test".hashCode(),
+                        )
+                        showMessage("已发出本机测试通知，请查看通知栏")
+                    },
+                    onOpenNotificationSettings = {
+                        openChargeNotificationSettings(context)
+                    },
+                    onOpenSoundSettings = {
+                        startFirstAvailable(
+                            context,
+                            listOf(Intent(Settings.ACTION_SOUND_SETTINGS)),
+                        )
                     },
                 )
                 Slider(
@@ -865,9 +897,90 @@ private fun MonitorHealthPanel(
     }
 }
 
+@Composable
+private fun NotificationHealthPanel(
+    notificationsReady: Boolean,
+    silentMode: Boolean,
+    onLocalTest: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+    onOpenSoundSettings: () -> Unit,
+) {
+    val needsAttention = !notificationsReady || silentMode
+    Surface(
+        color = if (needsAttention) Color(0xFFFFF3D8) else SoftGreen,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Text(
+                if (notificationsReady) "本机提醒通知已开启" else "本机提醒通知被关闭",
+                color = if (notificationsReady) Color(0xFF11633E) else ErrorRed,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+            )
+            if (!notificationsReady) {
+                Text(
+                    "系统不会显示充电提醒，请重新允许“充电提醒”通知通道。",
+                    color = ErrorRed,
+                    fontSize = 12.sp,
+                )
+                OutlinedButton(
+                    onClick = onOpenNotificationSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("打开通知设置") }
+            }
+            if (silentMode) {
+                Text(
+                    "设备当前处于静音模式，提醒可能不会响铃或弹出横幅。",
+                    color = Color(0xFF735B16),
+                    fontSize = 12.sp,
+                )
+                OutlinedButton(
+                    onClick = onOpenSoundSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("打开声音设置") }
+            }
+            OutlinedButton(
+                onClick = onLocalTest,
+                enabled = notificationsReady,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("测试本机通知") }
+        }
+    }
+}
+
 private fun isBatteryOptimizationDisabled(context: Context): Boolean {
     val powerManager = context.getSystemService(PowerManager::class.java)
     return powerManager.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+private fun areChargeNotificationsReady(context: Context): Boolean {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+    val manager = context.getSystemService(NotificationManager::class.java)
+    val channel = manager.getNotificationChannel(NotificationChannels.ALERTS)
+    return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+}
+
+private fun isSilentMode(context: Context): Boolean {
+    val audioManager = context.getSystemService(AudioManager::class.java)
+    return audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL
+}
+
+private fun openChargeNotificationSettings(context: Context) {
+    val appNotification = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    }
+    val channelNotification = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        putExtra(Settings.EXTRA_CHANNEL_ID, NotificationChannels.ALERTS)
+    }
+    startFirstAvailable(context, listOf(channelNotification, appNotification))
 }
 
 private fun openBatteryOptimizationSettings(context: Context) {

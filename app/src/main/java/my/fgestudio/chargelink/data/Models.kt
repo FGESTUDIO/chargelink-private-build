@@ -8,6 +8,7 @@ data class PairingResult(
 data class RemoteDevice(
     val id: String,
     val name: String,
+    val threshold: Int,
     val batteryLevel: Int,
     val charging: Boolean,
     val lastSeen: Long,

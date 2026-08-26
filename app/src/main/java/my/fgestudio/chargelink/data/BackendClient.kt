@@ -124,6 +124,7 @@ class BackendClient(
                             RemoteDevice(
                                 id = item.getString("id"),
                                 name = item.optString("name", "未命名设备"),
+                                threshold = item.optInt("threshold", 95).coerceIn(50, 100),
                                 batteryLevel = item.optInt("batteryLevel", 0),
                                 charging = item.optBoolean("charging", false),
                                 lastSeen = item.optLong("lastSeen", 0L),

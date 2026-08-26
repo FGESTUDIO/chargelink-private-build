@@ -1,15 +1,9 @@
 package my.fgestudio.chargelink.notifications
 
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.Intent
-import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import my.fgestudio.chargelink.MainActivity
-import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
@@ -54,26 +48,11 @@ class ChargeMessagingService : FirebaseMessagingService() {
         val title = message.notification?.title ?: "$sourceName 已充到 $level%"
         val body = message.notification?.body ?: "已达到设定电量，请记得拔掉充电器。"
 
-        val openApp = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        ChargeAlertNotifier.show(
+            context = this,
+            title = title,
+            body = body,
+            notificationId = (data["eventId"] ?: System.currentTimeMillis().toString()).hashCode(),
         )
-        val notification = NotificationCompat.Builder(this, NotificationChannels.ALERTS)
-            .setSmallIcon(R.drawable.ic_charge_notification)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setAutoCancel(true)
-            .setContentIntent(openApp)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .build()
-
-        getSystemService(NotificationManager::class.java)
-            .notify((data["eventId"] ?: System.currentTimeMillis().toString()).hashCode(), notification)
     }
 }

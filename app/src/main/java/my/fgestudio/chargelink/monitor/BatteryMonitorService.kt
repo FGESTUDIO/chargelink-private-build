@@ -26,6 +26,7 @@ import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
 import my.fgestudio.chargelink.data.BatterySnapshot
+import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
 import my.fgestudio.chargelink.notifications.NotificationChannels
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,6 +45,8 @@ class BatteryMonitorService : Service() {
     private var statusJob: Job? = null
     private var reminderJob: Job? = null
     private var monitorLoopJob: Job? = null
+    private var remoteAlertJob: Job? = null
+    private val activeCloudAlertIds = mutableSetOf<Int>()
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -65,6 +68,7 @@ class BatteryMonitorService : Service() {
             registerReceiver(batteryReceiver, filter)
         }
         ensureMonitorLoop()
+        ensureRemoteAlertLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -74,6 +78,7 @@ class BatteryMonitorService : Service() {
         }
         handleBattery(BatteryReader.read(this))
         ensureMonitorLoop()
+        ensureRemoteAlertLoop()
         return START_STICKY
     }
 
@@ -81,6 +86,7 @@ class BatteryMonitorService : Service() {
         runCatching { unregisterReceiver(batteryReceiver) }
         preferences.monitorHeartbeatAt = 0L
         monitorLoopJob?.cancel()
+        remoteAlertJob?.cancel()
         reminderJob?.cancel()
         scope.cancel()
         super.onDestroy()
@@ -134,6 +140,59 @@ class BatteryMonitorService : Service() {
                 delay(MONITOR_POLL_INTERVAL_MS)
             }
         }
+    }
+
+    private fun ensureRemoteAlertLoop() {
+        if (remoteAlertJob?.isActive == true) return
+        remoteAlertJob = scope.launch {
+            while (isActive) {
+                pollRemoteThresholds()
+                delay(REMOTE_ALERT_POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun pollRemoteThresholds() {
+        if (!preferences.isPaired) {
+            clearCloudAlerts()
+            return
+        }
+
+        when (val result = backend.roomStatus(preferences)) {
+            is ApiResult.Error -> Unit
+            is ApiResult.Success -> {
+                val now = System.currentTimeMillis()
+                val alertsNow = mutableSetOf<Int>()
+                result.value.devices
+                    .asSequence()
+                    .filter { it.id != preferences.deviceId }
+                    .filter { now - it.lastSeen <= REMOTE_STATUS_MAX_AGE_MS }
+                    .filter { it.charging && it.batteryLevel >= it.threshold }
+                    .forEach { device ->
+                        val notificationId = ChargeAlertNotifier.cloudFallbackId(device.id)
+                        alertsNow += notificationId
+                        ChargeAlertNotifier.show(
+                            context = this,
+                            title = "${device.name} 已充到 ${device.batteryLevel}%",
+                            body = "已达到 ${device.threshold}% 提醒阈值，请记得拔掉充电器。",
+                            notificationId = notificationId,
+                        )
+                    }
+
+                (activeCloudAlertIds - alertsNow).forEach { notificationId ->
+                    ChargeAlertNotifier.cancel(this, notificationId)
+                }
+                activeCloudAlertIds.clear()
+                activeCloudAlertIds += alertsNow
+            }
+        }
+    }
+
+    private fun clearCloudAlerts() {
+        activeCloudAlertIds.forEach { notificationId ->
+            ChargeAlertNotifier.cancel(this, notificationId)
+        }
+        activeCloudAlertIds.clear()
     }
 
     private fun updateReminderLoop(snapshot: BatterySnapshot) {
@@ -219,5 +278,7 @@ class BatteryMonitorService : Service() {
         private const val STATUS_RETRY_INTERVAL_MS = 60_000L
         private const val STATUS_HEARTBEAT_INTERVAL_MS = 10 * 60_000L
         private const val REMINDER_INTERVAL_MS = 60_000L
+        private const val REMOTE_ALERT_POLL_INTERVAL_MS = 60_000L
+        private const val REMOTE_STATUS_MAX_AGE_MS = 15 * 60_000L
     }
 }
