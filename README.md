@@ -24,3 +24,14 @@
 App 能提醒用户拔掉充电器，但普通 Android App 无权直接切断充电。若要自动断电，需要另外接入支持联网控制的智能插座。
 
 后台监测使用 Android 前台服务，因此启用时会保留一条低优先级“正在监测”通知。这是 Android 对可靠后台运行的系统要求。
+
+## AI 协同开发入口
+
+- ChatGPT / Codex / Work：先读 [`AI_HANDOFF.md`](AI_HANDOFF.md)
+- Claude / Claude Code：项目级入口 [`CLAUDE.md`](CLAUDE.md)
+- 多 AI 协作规则：[`docs/MULTI_AI_COLLABORATION.md`](docs/MULTI_AI_COLLABORATION.md)
+- 当前跨 AI 交接：[`docs/CURRENT_HANDOFF.md`](docs/CURRENT_HANDOFF.md)
+- 第三方复用与 License 登记：[`docs/THIRD_PARTY_REUSE.md`](docs/THIRD_PARTY_REUSE.md)
+
+ChatGPT/Codex 与 Claude 并行工作时使用独立任务分支，避免在同一分支同时修改同一任务。
+
