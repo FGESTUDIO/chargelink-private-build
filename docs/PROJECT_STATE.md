@@ -1,32 +1,24 @@
 # ChargeLink — Project State
 
-Last collaboration setup: 2026-09-29
+Updated: 2026-10-09
 
-## Product
-Android cross-device charging reminder app. When one paired device reaches its configured charging threshold, other devices in the same pairing group are notified.
+## Release / baseline
+- Release: 0.1.6 (versionCode 7), developed from main 33c0fb60fe3343e229434a7efab4c507da0f2aff (0.1.5).
+- Task branch: codex/power-stop-ui-v016.
+- Details and validation: RELEASE_0.1.6.md.
 
-## Current architecture
-- Android: Kotlin + Jetpack Compose
-- Background monitoring: Android foreground service
-- Push: Firebase Cloud Messaging
-- Backend: Cloudflare Worker + KV
-- Pairing: one-time 8-digit code; pairing credentials retained locally
+## Product / architecture
+Android Kotlin + Compose cross-device charging reminders. Each charging device immediately notifies its peers at its own 50%–100% threshold, repeats every 60 seconds, and ends its charging cycle on power disconnection. It never reminds itself. The devices only require internet access.
+- Foreground service for reliable power broadcasts; changes drive reports, slow recovery/fallback checks, no periodic disk liveness writes.
+- FCM push plus validated fallback. Per-source notification ID, short-lived data messages, charging-cycle close records, ordering / duplicate / repeat gates.
+- Cloudflare Worker + CHARGE_ROOMS KV. Room credentials stay in existing room records; status and push tokens use separate per-device keys.
+- Three UI tabs: home, devices, settings; UI network refresh pauses when stopped.
+- One-time 8-character pairing, local credentials, names/thresholds retained on update.
 
-## Existing capabilities
-- Custom device name
-- Configurable threshold from 50%–100%, default 95%
-- Cross-device pairing
-- Charging-state monitoring while locked/backgrounded
-- One alert per charging cycle with unplug reset
-- Source-device exclusion
-- System push notifications
-- Device status/current battery
-- Test notification path
-
-## Priority guardrails
-1. Notification reliability.
-2. Correct source-device exclusion.
-3. No secrets in APK/repository/chat.
-4. Pairing and backend authentication must not be weakened.
-5. Performance/battery optimizations must not silently break background monitoring.
-6. Any future repeated-reminder behavior must be implemented intentionally and tested across Android power-management constraints.
+## Guardrails / next checks
+- Preserve source exclusion, minute repetition, existing Firebase configuration and original APK signing key.
+- Deploy only to existing charge-link-api, inherit existing KV and secret bindings, never provision a replacement namespace or copy Firebase private keys.
+- Full 0.1.6 cancellation requires protocolVersion 2 Worker plus updates on both devices.
+- Compilation, Android 10-case unit suite, lint and release packaging passed; Worker regression and deployment-preservation tests passed.
+- Original-signature APK produced; physical-device FCM/lockscreen/battery-manager testing is still needed.
+- KV/network/system delivery is not instantaneous; do not claim zero latency or guarantee disappearance of vendor battery warnings.

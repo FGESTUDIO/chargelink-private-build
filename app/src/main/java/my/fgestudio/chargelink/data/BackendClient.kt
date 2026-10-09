@@ -1,6 +1,7 @@
 package my.fgestudio.chargelink.data
 
 import my.fgestudio.chargelink.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -10,6 +11,7 @@ import java.net.URL
 
 class BackendClient(
     private val baseUrl: String = BuildConfig.BACKEND_BASE_URL.trimEnd('/'),
+    private val requestTimeoutMs: Int = 8_000,
 ) {
     val isConfigured: Boolean
         get() = baseUrl.startsWith("https://")
@@ -47,10 +49,15 @@ class BackendClient(
             .put("deviceId", preferences.deviceId)
             .put("deviceName", preferences.deviceName)
             .put("threshold", preferences.threshold)
+            .put("protocolVersion", 2)
+            .put("monitorEnabled", preferences.monitorEnabled)
+            .put("observedAt", preferences.nextStatusRevision())
         fcmToken?.let { body.put("fcmToken", it) }
         battery?.let {
             body.put("batteryLevel", it.level)
             body.put("charging", it.charging)
+            body.put("sessionId", preferences.chargeSessionId ?: JSONObject.NULL)
+            body.put("stoppedSessionIds", JSONArray(preferences.pendingStoppedSessions.toList()))
         }
         return post("/v1/devices/update", body, preferences.authToken) { Unit }
     }
@@ -79,7 +86,12 @@ class BackendClient(
             .put("deviceName", preferences.deviceName)
             .put("batteryLevel", battery.level)
             .put("threshold", preferences.threshold)
-            .put("eventId", sessionId),
+            .put("eventId", sessionId)
+            .put("charging", battery.charging)
+            .put("sessionId", preferences.chargeSessionId ?: JSONObject.NULL)
+            .put("observedAt", preferences.nextStatusRevision())
+            .put("protocolVersion", 2)
+            .put("testAlert", sessionId.startsWith("test-")),
         token = preferences.authToken,
     ) { json ->
         AlertResult(
@@ -111,8 +123,8 @@ class BackendClient(
         runCatching {
             val connection = (URL("$baseUrl/v1/rooms/$room").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 10_000
+                connectTimeout = requestTimeoutMs
+                readTimeout = requestTimeoutMs
                 setRequestProperty("Authorization", "Bearer $token")
             }
             readResponse(connection) { json ->
@@ -129,13 +141,15 @@ class BackendClient(
                                 charging = item.optBoolean("charging", false),
                                 lastSeen = item.optLong("lastSeen", 0L),
                                 pushReady = item.optBoolean("pushReady", false),
+                                observedAt = item.optLong("observedAt", item.optLong("lastSeen", 0L)),
+                                sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
                             ),
                         )
                     }
                 }
-                RoomStatus(devices)
+                RoomStatus(devices, json.optInt("protocolVersion", 1), json.optLong("serverNow", System.currentTimeMillis()))
             }
-        }.getOrElse { ApiResult.Error(it.userMessage()) }
+        }.getOrElse { if (it is CancellationException) throw it else ApiResult.Error(it.userMessage()) }
     }
 
     suspend fun leaveRoom(preferences: AppPreferences): ApiResult<Unit> = post(
@@ -157,20 +171,21 @@ class BackendClient(
             val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
-                connectTimeout = 10_000
-                readTimeout = 10_000
+                connectTimeout = requestTimeoutMs
+                readTimeout = requestTimeoutMs
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 token?.let { setRequestProperty("Authorization", "Bearer $it") }
             }
             connection.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
             readResponse(connection, transform)
-        }.getOrElse { ApiResult.Error(it.userMessage()) }
+        }.getOrElse { if (it is CancellationException) throw it else ApiResult.Error(it.userMessage()) }
     }
 
     private fun <T> readResponse(
         connection: HttpURLConnection,
         transform: (JSONObject) -> T,
     ): ApiResult<T> {
+        try {
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
@@ -180,6 +195,9 @@ class BackendClient(
         } else {
             ApiResult.Error(json.optString("error", "云端请求失败（$code）"))
         }
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun Throwable.userMessage(): String = when (this) {
@@ -188,3 +206,4 @@ class BackendClient(
         else -> message ?: "发生未知错误"
     }
 }
+

@@ -30,9 +30,6 @@ class MainActivity : ComponentActivity() {
         }
 
         askNotificationPermission()
-        if (preferences.monitorEnabled) {
-            runCatching { MonitorController.start(this) }
-        }
     }
 
     override fun onResume() {
@@ -54,3 +51,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+

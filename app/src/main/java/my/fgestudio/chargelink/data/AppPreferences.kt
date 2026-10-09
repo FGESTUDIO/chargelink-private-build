@@ -44,6 +44,28 @@ class AppPreferences(context: Context) {
         get() = values.getBoolean(KEY_ALERT_SENT, false)
         set(value) = values.edit().putBoolean(KEY_ALERT_SENT, value).apply()
 
+    var pendingStoppedSessions: Set<String>
+        get() = values.getStringSet("pending_stopped_sessions", emptySet())!!.toSet()
+        set(value) = values.edit().putStringSet("pending_stopped_sessions", value.toSet()).apply()
+
+    fun nextStatusRevision(): Long = synchronized(revisionLock) {
+        val revision = maxOf(System.currentTimeMillis(), values.getLong("status_revision", 0L) + 1L)
+        values.edit().putLong("status_revision", revision).apply()
+        revision
+    }
+
+    fun acknowledgeStops(sessions: Set<String>) = synchronized(revisionLock) {
+        pendingStoppedSessions = pendingStoppedSessions - sessions
+    }
+
+    fun endChargingSession() = synchronized(revisionLock) {
+        chargeSessionId?.let { pendingStoppedSessions = (pendingStoppedSessions + it).takeLastSessions() }
+        chargeSessionId = null
+        alertSentForSession = false
+    }
+
+    private fun Set<String>.takeLastSessions(): Set<String> = toList().takeLast(8).toSet()
+
     val isPaired: Boolean
         get() = !roomCode.isNullOrBlank() && !authToken.isNullOrBlank()
 
@@ -59,12 +81,14 @@ class AppPreferences(context: Context) {
             .remove(KEY_ROOM_CODE)
             .remove(KEY_AUTH_TOKEN)
             .remove(KEY_CHARGE_SESSION)
+            .remove("pending_stopped_sessions")
             .putBoolean(KEY_ALERT_SENT, false)
             .apply()
     }
 
     fun prepareForVersion(versionCode: Int) {
         if (values.getInt(KEY_LAST_VERSION, 0) >= versionCode) return
+        endChargingSession()
         values.edit()
             .putInt(KEY_LAST_VERSION, versionCode)
             .remove(KEY_CHARGE_SESSION)
@@ -79,6 +103,7 @@ class AppPreferences(context: Context) {
     }
 
     companion object {
+        private val revisionLock = Any()
         private const val FILE_NAME = "chargelink"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_NAME = "device_name"
@@ -92,3 +117,4 @@ class AppPreferences(context: Context) {
         private const val KEY_LAST_VERSION = "last_version"
     }
 }
+

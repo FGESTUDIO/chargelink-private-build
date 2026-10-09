@@ -13,7 +13,7 @@ export default {
 
       const url = new URL(request.url);
       if (request.method === "GET" && url.pathname === "/health") {
-        return json({ ok: true, service: "charge-link-api" });
+        return json({ ok: true, service: "charge-link-api", protocolVersion: 2 });
       }
       if (request.method === "POST" && url.pathname === "/v1/rooms") {
         return await createRoom(request, env);
@@ -95,11 +95,11 @@ async function getRoom(request, env, rawCode) {
   await authenticate(request, room);
 
   const devices = await Promise.all(
-    Object.values(room.devices).map(async (device) =>
-      publicDevice(device, Boolean(await loadPushToken(env, code, device))),
-    ),
+    Object.values(room.devices).map(async (device) => publicDevice(
+      await loadDeviceState(env, code, device), Boolean(await loadPushToken(env, code, device)),
+    )),
   );
-  return json({ roomCode: code, devices });
+  return json({ roomCode: code, devices, protocolVersion: 2, serverNow: Date.now() });
 }
 
 async function updateDevice(request, env) {
@@ -107,15 +107,40 @@ async function updateDevice(request, env) {
   const room = await loadRoom(env, normalizeRoomCode(body.roomCode));
   const device = await authenticate(request, room, body.deviceId);
 
-  device.name = requiredName(body.deviceName);
+  const previous = await loadDeviceState(env, room.code, device);
+  const observedAt = statusRevision(body);
+  const stopped = stoppedSessions(body.stoppedSessionIds);
+  const ending = body.charging === false || body.monitorEnabled === false;
+  const currentStop = ending && previous.charging && observedAt >= (previous.observedAt || 0);
+  if (currentStop && previous.sessionId) stopped.add(previous.sessionId);
+  // Immutable per-cycle tombstones cannot be overwritten by a delayed charging update.
+  await Promise.all([...stopped].map((sessionId) => env.CHARGE_ROOMS.put(
+    stopKey(room.code, device.id, sessionId), "1", { expirationTtl: EVENT_TTL_SECONDS },
+  )));
   if (body.fcmToken !== undefined) {
     await savePushToken(env, room.code, device.id, requiredToken(body.fcmToken));
   }
-  if (body.threshold !== undefined) device.threshold = clampInt(body.threshold, 50, 100);
-  if (body.batteryLevel !== undefined) device.batteryLevel = clampInt(body.batteryLevel, 0, 100);
-  if (body.charging !== undefined) device.charging = Boolean(body.charging);
-  device.lastSeen = Date.now();
-  await saveRoom(env, room, ROOM_TTL_SECONDS);
+  if (observedAt >= (previous.observedAt || 0)) {
+    const state = { ...previous, name: requiredName(body.deviceName), observedAt, lastSeen: Date.now() };
+    if (body.threshold !== undefined) state.threshold = clampInt(body.threshold, 50, 100);
+    if (body.batteryLevel !== undefined) state.batteryLevel = clampInt(body.batteryLevel, 0, 100);
+    if (body.charging !== undefined) {
+      if (typeof body.charging !== "boolean") throw httpError(400, "充电状态格式错误");
+      state.charging = body.charging && body.monitorEnabled !== false;
+    }
+    if (body.sessionId !== undefined) state.sessionId = optionalSession(body.sessionId);
+    if (body.protocolVersion === 2) state.protocolVersion = 2;
+    // Only this device's key is changed; simultaneous A/B reports cannot erase each other.
+    await saveDeviceState(env, room.code, state);
+  }
+  if (stopped.size > 0 || currentStop) {
+    for (const sessionId of stopped.size ? stopped : [""]) {
+      await notifyPeers(env, room, device.id, {
+        type: "charge_stopped", roomCode: room.code, sourceDeviceId: device.id,
+        sessionId, observedAt: String(observedAt),
+      });
+    }
+  }
   return json({ ok: true });
 }
 
@@ -135,6 +160,7 @@ async function leaveRoom(request, env) {
   const device = await authenticate(request, room, body.deviceId);
   delete room.devices[device.id];
   await env.CHARGE_ROOMS.delete(pushTokenKey(code, device.id));
+  await env.CHARGE_ROOMS.delete(stateKey(code, device.id));
 
   if (Object.keys(room.devices).length === 0) {
     await env.CHARGE_ROOMS.delete(roomKey(code));
@@ -157,10 +183,23 @@ async function sendAlert(request, env) {
   if (await env.CHARGE_ROOMS.get(eventKey)) {
     return json({ ok: true, duplicate: true, sent: 0 });
   }
-  source.name = requiredName(body.deviceName);
-  source.batteryLevel = clampInt(body.batteryLevel, 0, 100);
-  source.charging = true;
-  source.lastSeen = Date.now();
+  const testAlert = body.testAlert === true || eventId.startsWith("test-");
+  const state = await loadDeviceState(env, code, source);
+  const observedAt = statusRevision(body);
+  const sessionId = optionalSession(body.sessionId);
+  const level = clampInt(body.batteryLevel, 0, 100);
+  const threshold = clampInt(body.threshold, 50, 100);
+  if (!testAlert) {
+    if (body.charging === false || level < threshold) return json({ ok: true, sent: 0, reason: "not_charging_at_threshold" });
+    if (observedAt < (state.observedAt || 0) || (sessionId && await env.CHARGE_ROOMS.get(stopKey(code, source.id, sessionId)))) {
+      return json({ ok: true, sent: 0, reason: "charging_cycle_stopped" });
+    }
+    Object.assign(state, {
+      name: requiredName(body.deviceName), batteryLevel: level, threshold,
+      charging: true, observedAt, lastSeen: Date.now(), sessionId,
+    });
+    await saveDeviceState(env, code, state);
+  }
 
   const candidates = Object.values(room.devices).filter((device) => device.id !== source.id);
   const targets = (
@@ -182,9 +221,13 @@ async function sendAlert(request, env) {
       sendFcm(env, accessToken, target.token, {
         type: "charge_threshold",
         sourceDeviceId: source.id,
-        sourceDeviceName: source.name,
-        batteryLevel: String(source.batteryLevel),
-        threshold: String(clampInt(body.threshold, 50, 100)),
+        roomCode: code,
+        sourceDeviceName: requiredName(body.deviceName),
+        batteryLevel: String(level),
+        threshold: String(threshold),
+        sessionId: sessionId || "",
+        observedAt: String(observedAt),
+        testAlert: String(testAlert),
         eventId,
       }),
     ),
@@ -238,6 +281,7 @@ async function requestStatusRefresh(request, env) {
     targets.map((target) =>
       sendStatusRequestFcm(env, accessToken, target.token, {
         type: "status_request",
+        roomCode: code,
         sourceDeviceId: source.id,
         requestId,
       }),
@@ -274,17 +318,11 @@ async function sendFcm(env, accessToken, targetToken, data) {
     body: JSON.stringify({
       message: {
         token: targetToken,
-        notification: {
-          title: `${data.sourceDeviceName} 已充到 ${data.batteryLevel}%`,
-          body: "已达到设定电量，请记得拔掉充电器。",
-        },
         data,
         android: {
           priority: "HIGH",
-          notification: {
-            channel_id: "charge_alerts",
-            sound: "default",
-          },
+          ttl: "45s",
+          collapse_key: `charging:${data.sourceDeviceId}`,
         },
       },
     }),
@@ -316,7 +354,11 @@ async function sendStatusRequestFcm(env, accessToken, targetToken, data) {
       message: {
         token: targetToken,
         data,
-        android: { priority: "HIGH" },
+        android: {
+          priority: "HIGH",
+          ttl: "60s",
+          collapse_key: data.type === "charge_stopped" ? `charging:${data.sourceDeviceId}` : `status:${data.sourceDeviceId}`,
+        },
       },
     }),
   });
@@ -435,8 +477,52 @@ function publicDevice(device, pushReady = false) {
     charging: device.charging,
     lastSeen: device.lastSeen,
     pushReady,
+    observedAt: device.observedAt || device.lastSeen,
+    sessionId: device.sessionId || null,
   };
 }
+
+async function loadDeviceState(env, code, device) {
+  const raw = await env.CHARGE_ROOMS.get(stateKey(code, device.id));
+  return raw ? { ...device, ...JSON.parse(raw) } : { ...device };
+}
+
+async function saveDeviceState(env, code, device) {
+  const { authHash, fcmToken, ...state } = device;
+  await env.CHARGE_ROOMS.put(stateKey(code, device.id), JSON.stringify(state), { expirationTtl: ROOM_TTL_SECONDS });
+}
+
+async function notifyPeers(env, room, sourceId, data) {
+  const targets = (await Promise.all(Object.values(room.devices)
+    .filter((device) => device.id !== sourceId)
+    .map(async (device) => ({ device, token: await loadPushToken(env, room.code, device) }))))
+    .filter((target) => typeof target.token === "string" && target.token.length > 20);
+  if (!targets.length) return;
+  const accessToken = await getGoogleAccessToken(env);
+  const results = await Promise.all(targets.map((target) => sendStatusRequestFcm(env, accessToken, target.token, data)));
+  await Promise.all(results.map((result, index) => result.unregistered
+    ? env.CHARGE_ROOMS.delete(pushTokenKey(room.code, targets[index].device.id)) : Promise.resolve()));
+  if (results.some((result) => !result.ok && !result.unregistered)) throw httpError(502, "停止提醒同步失败，请稍后重试");
+}
+
+function statusRevision(body) {
+  if (body.observedAt === undefined) return Date.now();
+  if (!Number.isSafeInteger(body.observedAt) || body.observedAt <= 0) throw httpError(400, "状态时间格式错误");
+  return body.observedAt;
+}
+
+function optionalSession(value) {
+  return value == null || value === "" ? null : requiredId(value, "充电周期 ID");
+}
+
+function stoppedSessions(value) {
+  if (value === undefined) return new Set();
+  if (!Array.isArray(value) || value.length > 8) throw httpError(400, "充电周期格式错误");
+  return new Set(value.map((id) => requiredId(id, "充电周期 ID")));
+}
+
+function stateKey(code, deviceId) { return `state:${code}:${deviceId}`; }
+function stopKey(code, deviceId, sessionId) { return `stop:${code}:${deviceId}:${sessionId}`; }
 
 async function savePushToken(env, code, deviceId, token) {
   await env.CHARGE_ROOMS.put(
@@ -548,3 +634,4 @@ function json(value, status = 200) {
     },
   });
 }
+

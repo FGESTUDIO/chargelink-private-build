@@ -15,15 +15,14 @@ object BatteryReader {
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val percentage = if (level >= 0 && scale > 0) level * 100 / scale else 0
-        val status = batteryIntent?.getIntExtra(
-            BatteryManager.EXTRA_STATUS,
-            BatteryManager.BATTERY_STATUS_UNKNOWN,
-        ) ?: BatteryManager.BATTERY_STATUS_UNKNOWN
+        val plugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
 
         return BatterySnapshot(
             level = percentage.coerceIn(0, 100),
-            charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL,
+            // A full battery can still report FULL briefly after power is removed.
+            // Keep reminding while connected, including adaptive-charge pauses.
+            charging = plugged != 0,
         )
     }
 }
+

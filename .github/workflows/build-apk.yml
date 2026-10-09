@@ -5,11 +5,24 @@ on:
   push:
     branches:
       - main
+      - "codex/**"
   pull_request:
     branches:
       - main
 
 jobs:
+  backend:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify Worker and reminder regressions
+        working-directory: backend
+        run: npm run check && npm test
   build:
     runs-on: ubuntu-latest
     permissions:
@@ -38,7 +51,7 @@ jobs:
           gradle-version: "8.13"
 
       - name: Build unsigned release APK
-        run: gradle assembleRelease --no-daemon
+        run: gradle testDebugUnitTest lintDebug assembleRelease --no-daemon
 
       - name: Upload unsigned APK
         uses: actions/upload-artifact@v4
@@ -46,3 +59,4 @@ jobs:
           name: ChargeLink-unsigned-apk
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
+
