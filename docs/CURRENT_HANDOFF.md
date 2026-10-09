@@ -13,6 +13,8 @@
 - Full details: RELEASE_0.1.6.md.
 
 ## Pending publication verification
-- Push task branch, inspect GitHub Actions, merge and verify existing Worker deployment and protocolVersion 2 health.
+- Implementation commit: 80bcc75394abe76154b57acf56ab6fe4b197cce1; PR #6.
+- GitHub Actions backend tests passed. Initial Android CI failed because setup-android's default tries to install the removed SDK `tools` package; override packages to `platform-tools` and recheck before merging.
+- Merge after CI verification, then verify existing Worker deployment and protocolVersion 2 health.
 - If repository Cloudflare credentials are absent, report the exact missing requirement; do not retrieve Firebase private keys or replace CHARGE_ROOMS.
 - Physical-device push, lockscreen and vendor power-manager behavior has not been measured.
