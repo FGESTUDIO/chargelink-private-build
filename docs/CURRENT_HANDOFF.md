@@ -19,5 +19,7 @@
 - Signed 0.1.6 APK delivered with the original signing certificate; no app code changed after that build.
 - Production deployment run 37904824136 stopped before deployment: `Missing CLOUDFLARE_API_TOKEN repository secret`. The account ID guard was not reached, so its presence is unverified.
 - Production /health still has no protocolVersion 2. Worker code, KV bindings and Firebase settings were not changed by the failed deployment.
-- Remaining: configure Cloudflare deployment access or obtain authorization for Cloudflare browser fallback, deploy only to the existing charge-link-api using the existing bindings, then verify protocolVersion 2 and real-device behavior. Never request private keys in chat or replace CHARGE_ROOMS.
+- 2026-10-09 17:05 MYT: user authorized Cloudflare browser fallback. The login page reported “There was a problem with verification. Please reload and try again.” before credential entry; one reload did not resolve it. No account sign-in, Worker upload, binding change or secret change was performed.
+- Browser fallback is currently blocked by site verification. Do not request authorization again for the already-approved deployment, and do not attempt to bypass the verification safeguard.
+- Remaining: add/confirm CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository Actions secrets through the user's own account, then rerun deployment to the existing charge-link-api with existing bindings. Verify protocolVersion 2 and real-device behavior afterward. Never request private keys or token values in chat or replace CHARGE_ROOMS.
 - Physical-device push, lockscreen and vendor power-manager behavior has not been measured.
