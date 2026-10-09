@@ -13,10 +13,14 @@ data class RemoteDevice(
     val charging: Boolean,
     val lastSeen: Long,
     val pushReady: Boolean,
+    val observedAt: Long = lastSeen,
+    val sessionId: String? = null,
 )
 
 data class RoomStatus(
     val devices: List<RemoteDevice>,
+    val protocolVersion: Int = 1,
+    val serverNow: Long = System.currentTimeMillis(),
 )
 
 data class BatterySnapshot(
@@ -38,3 +42,4 @@ sealed interface ApiResult<out T> {
     data class Success<T>(val value: T) : ApiResult<T>
     data class Error(val message: String) : ApiResult<Nothing>
 }
+

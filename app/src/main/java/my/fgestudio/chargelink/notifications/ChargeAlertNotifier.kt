@@ -32,6 +32,7 @@ object ChargeAlertNotifier {
             .setAutoCancel(true)
             .setContentIntent(openApp)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setTimeoutAfter(90_000L)
             .build()
 
         context.getSystemService(NotificationManager::class.java)
@@ -44,3 +45,4 @@ object ChargeAlertNotifier {
 
     fun cloudFallbackId(deviceId: String): Int = "cloud-charge:$deviceId".hashCode()
 }
+

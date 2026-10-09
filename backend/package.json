@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check src/worker.js",
-    "test": "node test/worker-smoke.mjs",
+    "check": "node --check src/worker.js && node --check scripts/deploy-existing.mjs",
+    "test": "node test/worker-smoke.mjs && node test/worker-reminders.mjs && node test/deploy-existing.mjs",
     "deploy:check": "wrangler deploy --dry-run",
-    "deploy": "wrangler deploy"
+    "deploy": "node scripts/deploy-existing.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.33.1"
   }
 }
+

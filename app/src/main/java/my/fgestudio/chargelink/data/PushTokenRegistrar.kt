@@ -7,9 +7,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.security.MessageDigest
 import my.fgestudio.chargelink.BuildConfig
 
 object PushTokenRegistrar {
+    private val registration = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     fun refresh(
@@ -46,7 +50,20 @@ object PushTokenRegistrar {
             return
         }
         scope.launch {
-            onResult(BackendClient().registerPushToken(preferences, token))
+            registration.withLock {
+                val values = appContext.getSharedPreferences("push_registration", Context.MODE_PRIVATE)
+                val identity = "${preferences.roomCode}:${preferences.authToken}:$token"
+                val fingerprint = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+                val now = System.currentTimeMillis()
+                if (values.getString("fingerprint", null) == fingerprint && now - values.getLong("registered_at", 0L) in 0 until 6 * 60 * 60_000L) {
+                    onResult(ApiResult.Success(Unit))
+                    return@withLock
+                }
+                val result = BackendClient().registerPushToken(preferences, token)
+                if (result is ApiResult.Success) values.edit().putString("fingerprint", fingerprint).putLong("registered_at", now).apply()
+                onResult(result)
+            }
         }
     }
 }
+

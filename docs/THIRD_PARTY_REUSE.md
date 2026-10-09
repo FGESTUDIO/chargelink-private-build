@@ -20,3 +20,10 @@ Do not import an entire project when only a small component is needed.
 
 ## Entries
 No new entries recorded by the collaboration setup yet.
+
+### 2026-10-09 — 0.1.6
+- No new runtime libraries, external source copies or assets were introduced.
+- Reused existing Android/Compose/Coroutines/Firebase dependencies and Node platform APIs.
+- Official Android, Firebase and Cloudflare API documentation informed broadcast monitoring, data-message TTL and strict binding inheritance (reference-only; links in RELEASE_0.1.6.md).
+- License/NOTICE requirements of existing dependencies are unchanged.
+
