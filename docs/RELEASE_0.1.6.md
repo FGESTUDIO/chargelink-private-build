@@ -31,6 +31,8 @@
 
 ## 部署与限制
 
+代码已通过 PR #6 合并到 main（`eb140d5a6c0eb179a09789401ba235cafc10824b`），GitHub Android/后端检查通过（run `37904166270`）。生产部署 run `37904824136` 在凭证检查阶段报告缺少 `CLOUDFLARE_API_TOKEN`，未执行上传；当前 Worker 仍未返回协议 2，断电取消机制尚未完整上线。需要恢复部署访问后再执行以下步骤。
+
 1. 合并后运行 `Deploy ChargeLink Worker`。脚本读取现有 Worker 绑定元数据，严格继承 KV / 变量 / Secrets，只更新代码；缺失现有绑定时停止，不新建 namespace。
 2. 检查 `/health` 返回 `protocolVersion: 2`。旧 Worker 下新版仍兼容配对与基本提醒，但旧 notification 推送不能在后台完整接受取消/去重校验。
 3. 两台设备均覆盖安装新 APK，并打开一次。监测开关、阈值、配对凭证保留。

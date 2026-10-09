@@ -12,9 +12,12 @@
 - APK SHA-256: cd712359831c18f746274434349dc8eb9e4163fa1a686dc10f3769883eefa993.
 - Full details: RELEASE_0.1.6.md.
 
-## Pending publication verification
-- Implementation commit: 80bcc75394abe76154b57acf56ab6fe4b197cce1; PR #6.
-- GitHub Actions backend tests passed. Initial Android CI failed because setup-android's default tries to install the removed SDK `tools` package; override packages to `platform-tools` and recheck before merging.
-- Merge after CI verification, then verify existing Worker deployment and protocolVersion 2 health.
-- If repository Cloudflare credentials are absent, report the exact missing requirement; do not retrieve Firebase private keys or replace CHARGE_ROOMS.
+## Publication / remaining work
+- Implementation commit: 80bcc75394abe76154b57acf56ab6fe4b197cce1. CI fix: b7fb3ad6eeeb47f2b3f84b3d5d859a15bc9c2336.
+- PR #6 merged to main at eb140d5a6c0eb179a09789401ba235cafc10824b.
+- GitHub Actions run 37904166270 passed both Android and backend jobs. The removed SDK `tools` package is excluded from setup-android.
+- Signed 0.1.6 APK delivered with the original signing certificate; no app code changed after that build.
+- Production deployment run 37904824136 stopped before deployment: `Missing CLOUDFLARE_API_TOKEN repository secret`. The account ID guard was not reached, so its presence is unverified.
+- Production /health still has no protocolVersion 2. Worker code, KV bindings and Firebase settings were not changed by the failed deployment.
+- Remaining: configure Cloudflare deployment access or obtain authorization for Cloudflare browser fallback, deploy only to the existing charge-link-api using the existing bindings, then verify protocolVersion 2 and real-device behavior. Never request private keys in chat or replace CHARGE_ROOMS.
 - Physical-device push, lockscreen and vendor power-manager behavior has not been measured.

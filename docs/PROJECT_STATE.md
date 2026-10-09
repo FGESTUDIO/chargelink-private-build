@@ -5,6 +5,8 @@ Updated: 2026-10-09
 ## Release / baseline
 - Release: 0.1.6 (versionCode 7), developed from main 33c0fb60fe3343e229434a7efab4c507da0f2aff (0.1.5).
 - Task branch: codex/power-stop-ui-v016.
+- Implementation merged by PR #6 at eb140d5a6c0eb179a09789401ba235cafc10824b; Android and backend GitHub checks passed at b7fb3ad6eeeb47f2b3f84b3d5d859a15bc9c2336.
+- Signed client APK ready. Production Worker upgrade is pending: deployment run 37904824136 reports missing CLOUDFLARE_API_TOKEN before any deployment.
 - Details and validation: RELEASE_0.1.6.md.
 
 ## Product / architecture
