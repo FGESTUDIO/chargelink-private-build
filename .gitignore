@@ -1,5 +1,6 @@
 *.iml
 .gradle/
+.kotlin/
 /local.properties
 /.idea/
 **/build/
@@ -10,3 +11,9 @@ backend/node_modules/
 backend/.wrangler/
 *.jks
 *.keystore
+ios/ChargeLink/GoogleService-Info.plist
+ios/ChargeLink.xcodeproj/
+ios/build/
+ios/.build/
+*.ipa
+*.xcarchive

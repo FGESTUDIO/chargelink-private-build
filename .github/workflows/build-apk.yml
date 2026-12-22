@@ -5,13 +5,13 @@ on:
   push:
     branches:
       - main
-      - "codex/**"
   pull_request:
     branches:
       - main
 
 jobs:
   backend:
+    name: Backend Checks & Tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -20,10 +20,40 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Verify Worker and reminder regressions
+      - name: Run Worker syntax check & security tests
         working-directory: backend
         run: npm run check && npm test
-  build:
+      - name: Open-source secret & hygiene guard
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          forbidden_files = ["app/google-services.json", "ios/ChargeLink/GoogleService-Info.plist"]
+          for path in forbidden_files:
+              if os.path.exists(path):
+                  print(f"ERROR: Personal Firebase config must not be committed: {path}")
+                  sys.exit(1)
+          patterns = [
+              ("Firebase API key", re.compile(r"AIzaSy[0-9A-Za-z_-]{30,}")),
+              ("PEM private key body", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----(?:\\n|\r?\n)[A-Za-z0-9+/=]{24,}")),
+          ]
+          skip_dirs = {".git", "node_modules", "build", ".gradle", ".kotlin"}
+          for root, dirs, files in os.walk("."):
+              dirs[:] = [d for d in dirs if d not in skip_dirs]
+              for name in files:
+                  full = os.path.join(root, name)
+                  try:
+                      text = open(full, "r", encoding="utf-8").read()
+                  except (UnicodeDecodeError, OSError):
+                      continue
+                  for label, rx in patterns:
+                      if rx.search(text):
+                          print(f"ERROR: Detected {label} in {full}")
+                          sys.exit(1)
+          print("Secret & hygiene guard passed.")
+          PY
+
+  android:
+    name: Build & Verify Android APK
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -37,28 +67,69 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
 
-      - name: Install Android platform
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
-
-      - name: Set up Gradle 8.13
+      - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.13"
 
-      - name: Build unsigned release APK
-        run: gradle testDebugUnitTest lintDebug assembleRelease --no-daemon
+      - name: Decode user google-services.json (if secret configured)
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            python3 -c 'import base64, os; open("app/google-services.json", "wb").write(base64.b64decode("".join(os.environ["GOOGLE_SERVICES_JSON_B64"].split())))'
+            echo "Decoded app/google-services.json from repository secret."
+          else
+            echo "GOOGLE_SERVICES_JSON_B64 secret not set; building without Firebase push config."
+          fi
 
-      - name: Upload unsigned APK
+      - name: Decode release keystore (if secrets configured)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            python3 -c 'import base64, os; open(os.path.join(os.environ["RUNNER_TEMP"], "release.keystore"), "wb").write(base64.b64decode("".join(os.environ["KEYSTORE_B64"].split())))'
+            echo "keystore_path=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests, lint, and assemble APKs
+        env:
+          CHARGELINK_BACKEND_URL: ${{ vars.CHARGELINK_BACKEND_URL }}
+          CHARGELINK_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          CHARGELINK_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          CHARGELINK_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          CHARGELINK_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon
+
+      - name: Upload installable Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: ChargeLink-unsigned-apk
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          name: ChargeLink-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Upload Signed Release APK (when keystore configured)
+        if: steps.signing.outputs.has_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChargeLink-release-signed-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload Unsigned Release APK (when no keystore configured)
+        if: steps.signing.outputs.has_signing != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChargeLink-release-unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error

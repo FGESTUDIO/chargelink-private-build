@@ -9,9 +9,13 @@ if (firebaseConfig.exists()) {
     apply plugin: 'com.google.gms.google-services'
 }
 
-def backendUrl = (project.findProperty('CHARGELINK_BACKEND_URL') ?: '').toString()
+def backendUrl = (project.findProperty('CHARGELINK_BACKEND_URL') ?: System.getenv('CHARGELINK_BACKEND_URL') ?: '').toString()
+        .trim()
         .replace('\\', '\\\\')
         .replace('"', '\\"')
+
+def keystorePath = System.getenv('CHARGELINK_KEYSTORE_PATH')
+def hasReleaseSigning = keystorePath != null && !keystorePath.isEmpty() && file(keystorePath).exists()
 
 android {
     namespace 'my.fgestudio.chargelink'
@@ -21,12 +25,34 @@ android {
         applicationId 'my.fgestudio.chargelink'
         minSdk 26
         targetSdk 36
-        versionCode 7
-        versionName '0.1.6'
+        versionCode 8
+        versionName '1.0.0'
 
         buildConfigField 'String', 'BACKEND_BASE_URL', '"' + backendUrl + '"'
         buildConfigField 'boolean', 'FIREBASE_CONFIGURED', firebaseConfig.exists().toString()
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            release {
+                storeFile file(keystorePath)
+                storePassword System.getenv('CHARGELINK_KEYSTORE_PASSWORD') ?: ''
+                keyAlias System.getenv('CHARGELINK_KEY_ALIAS') ?: ''
+                keyPassword System.getenv('CHARGELINK_KEY_PASSWORD') ?: ''
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
     }
 
     buildFeatures {
@@ -60,6 +86,7 @@ dependencies {
     implementation 'androidx.compose.ui:ui-tooling-preview'
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.9.1'
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.1'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
@@ -69,4 +96,3 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
 }
-

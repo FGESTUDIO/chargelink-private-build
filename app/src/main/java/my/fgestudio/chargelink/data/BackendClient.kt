@@ -1,84 +1,159 @@
 package my.fgestudio.chargelink.data
 
-import my.fgestudio.chargelink.BuildConfig
+import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.coroutines.resume
 
 class BackendClient(
-    private val baseUrl: String = BuildConfig.BACKEND_BASE_URL.trimEnd('/'),
+    baseUrl: String,
+    private val accessKey: String = "",
     private val requestTimeoutMs: Int = 8_000,
 ) {
-    val isConfigured: Boolean
-        get() = baseUrl.startsWith("https://")
+    private val normalizedBaseUrl: String = AppPreferences.normalizeBackendUrl(baseUrl)
 
-    suspend fun createRoom(deviceId: String, deviceName: String): ApiResult<PairingResult> = post(
+    val isConfigured: Boolean
+        get() = AppPreferences.isValidBackendUrl(normalizedBaseUrl)
+
+    suspend fun checkHealth(): ApiResult<HealthStatus> = executeRequest(
+        method = "GET",
+        path = "/health",
+    ) { json ->
+        HealthStatus(
+            ok = json.optBoolean("ok", false),
+            service = json.optString("service", ""),
+            protocolVersion = json.optInt("protocolVersion", 1),
+            firebaseConfigured = json.optBoolean("firebaseConfigured", true),
+            accessKeyRequired = json.optBoolean("accessKeyRequired", false),
+        )
+    }
+
+    suspend fun createRoom(
+        deviceId: String,
+        deviceName: String,
+        deviceIcon: String = "phone",
+    ): ApiResult<PairingResult> = executeRequest(
+        method = "POST",
         path = "/v1/rooms",
         body = JSONObject()
             .put("deviceId", deviceId)
-            .put("deviceName", deviceName),
+            .put("deviceName", deviceName)
+            .put("deviceIcon", deviceIcon)
+            .put("platform", "android"),
+        includeAccessKey = true,
     ) { json ->
-        PairingResult(json.getString("roomCode"), json.getString("authToken"))
+        PairingResult(
+            roomCode = json.getString("roomCode"),
+            authToken = json.getString("authToken"),
+            maxDevices = json.optInt("maxDevices", 5),
+        )
     }
 
     suspend fun joinRoom(
         roomCode: String,
         deviceId: String,
         deviceName: String,
-    ): ApiResult<PairingResult> = post(
+        deviceIcon: String = "phone",
+    ): ApiResult<PairingResult> = executeRequest(
+        method = "POST",
         path = "/v1/rooms/join",
         body = JSONObject()
             .put("roomCode", roomCode.uppercase().trim())
             .put("deviceId", deviceId)
-            .put("deviceName", deviceName),
+            .put("deviceName", deviceName)
+            .put("deviceIcon", deviceIcon)
+            .put("platform", "android"),
+        includeAccessKey = true,
     ) { json ->
-        PairingResult(json.getString("roomCode"), json.getString("authToken"))
+        PairingResult(
+            roomCode = json.getString("roomCode"),
+            authToken = json.getString("authToken"),
+            maxDevices = json.optInt("maxDevices", 5),
+        )
+    }
+
+    suspend fun createInvite(preferences: AppPreferences): ApiResult<InviteCodeResult> = executeRequest(
+        method = "POST",
+        path = "/v1/rooms/invite",
+        body = JSONObject()
+            .put("roomCode", preferences.roomCode)
+            .put("deviceId", preferences.deviceId),
+        token = preferences.authToken,
+    ) { json ->
+        InviteCodeResult(
+            inviteCode = json.getString("inviteCode"),
+            roomCode = json.getString("roomCode"),
+            expiresAt = json.optLong("expiresAt", System.currentTimeMillis() + 10 * 60_000L),
+            maxDevices = json.optInt("maxDevices", 5),
+        )
     }
 
     suspend fun updateDevice(
         preferences: AppPreferences,
         fcmToken: String? = null,
         battery: BatterySnapshot? = null,
+        stoppedSessions: Set<String>? = null,
     ): ApiResult<Unit> {
+        val stopsToAck = if (battery != null) {
+            stoppedSessions ?: preferences.pendingStoppedSessions
+        } else {
+            emptySet()
+        }
         val body = JSONObject()
             .put("roomCode", preferences.roomCode)
             .put("deviceId", preferences.deviceId)
             .put("deviceName", preferences.deviceName)
+            .put("deviceIcon", preferences.deviceIcon)
+            .put("platform", "android")
             .put("threshold", preferences.threshold)
-            .put("protocolVersion", 2)
+            .put("protocolVersion", 3)
             .put("monitorEnabled", preferences.monitorEnabled)
             .put("observedAt", preferences.nextStatusRevision())
         fcmToken?.let { body.put("fcmToken", it) }
         battery?.let {
             body.put("batteryLevel", it.level)
-            body.put("charging", it.charging)
+            body.put("charging", it.charging && preferences.monitorEnabled)
             body.put("sessionId", preferences.chargeSessionId ?: JSONObject.NULL)
-            body.put("stoppedSessionIds", JSONArray(preferences.pendingStoppedSessions.toList()))
+            body.put("stoppedSessionIds", JSONArray(stopsToAck.toList()))
         }
-        return post("/v1/devices/update", body, preferences.authToken) { Unit }
+        val result = executeRequest(
+            method = "POST",
+            path = "/v1/devices/update",
+            body = body,
+            token = preferences.authToken,
+        ) { Unit }
+        if (result is ApiResult.Success && stopsToAck.isNotEmpty()) {
+            preferences.acknowledgeStops(stopsToAck)
+        }
+        return result
     }
 
     suspend fun registerPushToken(
         preferences: AppPreferences,
         fcmToken: String,
-    ): ApiResult<Unit> = post(
+    ): ApiResult<Unit> = executeRequest(
+        method = "POST",
         path = "/v1/devices/push-token",
         body = JSONObject()
             .put("roomCode", preferences.roomCode)
             .put("deviceId", preferences.deviceId)
-            .put("fcmToken", fcmToken),
+            .put("fcmToken", fcmToken)
+            .put("platform", "android"),
         token = preferences.authToken,
     ) { Unit }
 
     suspend fun sendThresholdAlert(
         preferences: AppPreferences,
         battery: BatterySnapshot,
-        sessionId: String,
-    ): ApiResult<AlertResult> = post(
+        eventId: String,
+    ): ApiResult<AlertResult> = executeRequest(
+        method = "POST",
         path = "/v1/alerts",
         body = JSONObject()
             .put("roomCode", preferences.roomCode)
@@ -86,12 +161,12 @@ class BackendClient(
             .put("deviceName", preferences.deviceName)
             .put("batteryLevel", battery.level)
             .put("threshold", preferences.threshold)
-            .put("eventId", sessionId)
+            .put("eventId", eventId)
             .put("charging", battery.charging)
             .put("sessionId", preferences.chargeSessionId ?: JSONObject.NULL)
             .put("observedAt", preferences.nextStatusRevision())
-            .put("protocolVersion", 2)
-            .put("testAlert", sessionId.startsWith("test-")),
+            .put("protocolVersion", 3)
+            .put("testAlert", eventId.startsWith("test-")),
         token = preferences.authToken,
     ) { json ->
         AlertResult(
@@ -104,7 +179,8 @@ class BackendClient(
     suspend fun requestStatusRefresh(
         preferences: AppPreferences,
         requestId: String,
-    ): ApiResult<StatusRefreshResult> = post(
+    ): ApiResult<StatusRefreshResult> = executeRequest(
+        method = "POST",
         path = "/v1/status-requests",
         body = JSONObject()
             .put("roomCode", preferences.roomCode)
@@ -115,44 +191,46 @@ class BackendClient(
         StatusRefreshResult(requested = json.optInt("requested", 0))
     }
 
-    suspend fun roomStatus(preferences: AppPreferences): ApiResult<RoomStatus> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext ApiResult.Error("尚未设置云端地址")
-        val room = preferences.roomCode ?: return@withContext ApiResult.Error("设备尚未配对")
-        val token = preferences.authToken ?: return@withContext ApiResult.Error("设备尚未配对")
-
-        runCatching {
-            val connection = (URL("$baseUrl/v1/rooms/$room").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = requestTimeoutMs
-                readTimeout = requestTimeoutMs
-                setRequestProperty("Authorization", "Bearer $token")
-            }
-            readResponse(connection) { json ->
-                val devicesJson = json.optJSONArray("devices") ?: JSONArray()
-                val devices = buildList {
-                    for (index in 0 until devicesJson.length()) {
-                        val item = devicesJson.getJSONObject(index)
-                        add(
-                            RemoteDevice(
-                                id = item.getString("id"),
-                                name = item.optString("name", "未命名设备"),
-                                threshold = item.optInt("threshold", 95).coerceIn(50, 100),
-                                batteryLevel = item.optInt("batteryLevel", 0),
-                                charging = item.optBoolean("charging", false),
-                                lastSeen = item.optLong("lastSeen", 0L),
-                                pushReady = item.optBoolean("pushReady", false),
-                                observedAt = item.optLong("observedAt", item.optLong("lastSeen", 0L)),
-                                sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
-                            ),
-                        )
-                    }
+    suspend fun roomStatus(preferences: AppPreferences): ApiResult<RoomStatus> {
+        val room = preferences.roomCode ?: return ApiResult.Error("Device is not paired", code = "NOT_PAIRED")
+        val token = preferences.authToken ?: return ApiResult.Error("Device is not paired", code = "NOT_PAIRED")
+        return executeRequest(
+            method = "GET",
+            path = "/v1/rooms/${Uri.encode(room)}",
+            token = token,
+        ) { json ->
+            val devicesJson = json.optJSONArray("devices") ?: JSONArray()
+            val devices = buildList {
+                for (index in 0 until devicesJson.length()) {
+                    val item = devicesJson.getJSONObject(index)
+                    add(
+                        RemoteDevice(
+                            id = item.getString("id"),
+                            name = item.optString("name", "Device"),
+                            icon = item.optString("icon", "phone"),
+                            platform = item.optString("platform", "android"),
+                            threshold = item.optInt("threshold", 95).coerceIn(50, 100),
+                            batteryLevel = item.optInt("batteryLevel", 0),
+                            charging = item.optBoolean("charging", false),
+                            lastSeen = item.optLong("lastSeen", 0L),
+                            pushReady = item.optBoolean("pushReady", false),
+                            observedAt = item.optLong("observedAt", item.optLong("lastSeen", 0L)),
+                            sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
+                        ),
+                    )
                 }
-                RoomStatus(devices, json.optInt("protocolVersion", 1), json.optLong("serverNow", System.currentTimeMillis()))
             }
-        }.getOrElse { if (it is CancellationException) throw it else ApiResult.Error(it.userMessage()) }
+            RoomStatus(
+                devices = devices,
+                maxDevices = json.optInt("maxDevices", 5),
+                protocolVersion = json.optInt("protocolVersion", 1),
+                serverNow = json.optLong("serverNow", System.currentTimeMillis()),
+            )
+        }
     }
 
-    suspend fun leaveRoom(preferences: AppPreferences): ApiResult<Unit> = post(
+    suspend fun leaveRoom(preferences: AppPreferences): ApiResult<Unit> = executeRequest(
+        method = "POST",
         path = "/v1/devices/leave",
         body = JSONObject()
             .put("roomCode", preferences.roomCode)
@@ -160,50 +238,96 @@ class BackendClient(
         token = preferences.authToken,
     ) { Unit }
 
-    private suspend fun <T> post(
+    suspend fun removeDevice(preferences: AppPreferences, targetDeviceId: String): ApiResult<Unit> = executeRequest(
+        method = "POST",
+        path = "/v1/devices/remove",
+        body = JSONObject()
+            .put("roomCode", preferences.roomCode)
+            .put("deviceId", preferences.deviceId)
+            .put("targetDeviceId", targetDeviceId),
+        token = preferences.authToken,
+    ) { Unit }
+
+    private suspend fun <T> executeRequest(
+        method: String,
         path: String,
-        body: JSONObject,
+        body: JSONObject? = null,
         token: String? = null,
+        includeAccessKey: Boolean = false,
         transform: (JSONObject) -> T,
     ): ApiResult<T> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext ApiResult.Error("尚未设置云端地址")
-        runCatching {
-            val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = requestTimeoutMs
-                readTimeout = requestTimeoutMs
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                token?.let { setRequestProperty("Authorization", "Bearer $it") }
+        if (!isConfigured) return@withContext ApiResult.Error("Server URL is not configured", code = "NOT_CONFIGURED")
+        var connection: HttpURLConnection? = null
+        try {
+            suspendCancellableCoroutine<ApiResult<T>> { cont ->
+                val result: ApiResult<T> = runCatching {
+                    val conn = (URL("$normalizedBaseUrl$path").openConnection() as HttpURLConnection).apply {
+                        requestMethod = method
+                        instanceFollowRedirects = false
+                        connectTimeout = requestTimeoutMs
+                        readTimeout = requestTimeoutMs
+                        token?.let { setRequestProperty("Authorization", "Bearer $it") }
+                        if (includeAccessKey && accessKey.isNotBlank()) {
+                            setRequestProperty("X-Access-Key", accessKey)
+                        }
+                        if (body != null) {
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        }
+                    }
+                    connection = conn
+                    cont.invokeOnCancellation { runCatching { conn.disconnect() } }
+                    if (body != null) {
+                        conn.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
+                    }
+                    readResponse(conn, transform)
+                }.getOrElse { err ->
+                    if (err is CancellationException) throw err
+                    ApiResult.Error(err.userMessage(), code = "NETWORK_ERROR")
+                }
+                if (cont.isActive) cont.resume(result)
             }
-            connection.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
-            readResponse(connection, transform)
-        }.getOrElse { if (it is CancellationException) throw it else ApiResult.Error(it.userMessage()) }
+        } catch (e: CancellationException) {
+            throw e
+        } finally {
+            runCatching { connection?.disconnect() }
+        }
     }
 
     private fun <T> readResponse(
         connection: HttpURLConnection,
         transform: (JSONObject) -> T,
     ): ApiResult<T> {
-        try {
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+        val json = if (text.isBlank()) {
+            JSONObject()
+        } else {
+            runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+        }
         return if (code in 200..299) {
             ApiResult.Success(transform(json))
         } else {
-            ApiResult.Error(json.optString("error", "云端请求失败（$code）"))
-        }
-        } finally {
-            connection.disconnect()
+            ApiResult.Error(
+                message = json.optString("error").ifBlank { "Request failed (HTTP $code)" },
+                code = json.optString("code").takeIf { it.isNotBlank() },
+                httpStatus = code,
+            )
         }
     }
 
     private fun Throwable.userMessage(): String = when (this) {
-        is java.net.SocketTimeoutException -> "连接超时，请检查网络后重试"
-        is java.net.UnknownHostException -> "无法连接云端，请检查网络"
-        else -> message ?: "发生未知错误"
+        is java.net.SocketTimeoutException -> "Connection timed out"
+        is java.net.UnknownHostException -> "Cannot reach server"
+        else -> message ?: "Unexpected network error"
+    }
+
+    companion object {
+        fun from(preferences: AppPreferences, requestTimeoutMs: Int = 8_000): BackendClient = BackendClient(
+            baseUrl = preferences.backendUrl,
+            accessKey = preferences.serverAccessKey,
+            requestTimeoutMs = requestTimeoutMs,
+        )
     }
 }
-

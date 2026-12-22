@@ -1,0 +1,98 @@
+package my.fgestudio.chargelink.data
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Hardware-backed Android Keystore AES-256-GCM cipher for protecting local secrets
+ * (room authToken and optional SERVER_ACCESS_KEY) at rest.
+ *
+ * Ciphertext format: "enc:v1:<base64url-12B-iv>:<base64url-ciphertext+128b-tag>".
+ * Plaintext legacy values are read transparently and re-encrypted on next write/migration.
+ */
+object SecureSecretStore {
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val KEY_ALIAS = "chargelink_local_secrets_v1"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val GCM_TAG_BITS = 128
+    private const val PREFIX = "enc:v1:"
+
+    @Volatile
+    var isEncryptionActive: Boolean = false
+        private set
+
+    fun isEncryptedValue(stored: String?): Boolean = stored?.startsWith(PREFIX) == true
+
+    @Synchronized
+    fun encrypt(plaintext: String): String {
+        if (plaintext.isEmpty()) return ""
+        return runCatching {
+            val key = getOrCreateKey()
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            isEncryptionActive = true
+            PREFIX + encode(iv) + ":" + encode(cipherBytes)
+        }.getOrElse {
+            plaintext
+        }
+    }
+
+    @Synchronized
+    fun decrypt(stored: String?): String? {
+        if (stored.isNullOrEmpty()) return stored
+        if (!stored.startsWith(PREFIX)) return stored
+        return runCatching {
+            val parts = stored.removePrefix(PREFIX).split(':')
+            if (parts.size != 2) return null
+            val iv = decode(parts[0])
+            val cipherBytes = decode(parts[1])
+            val key = getOrCreateKey()
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            val plainBytes = cipher.doFinal(cipherBytes)
+            isEncryptionActive = true
+            String(plainBytes, Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    fun probeAvailability(): Boolean {
+        return runCatching {
+            getOrCreateKey()
+            isEncryptionActive = true
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    private fun encode(bytes: ByteArray): String =
+        Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE)
+
+    private fun decode(text: String): ByteArray =
+        Base64.decode(text, Base64.NO_WRAP or Base64.URL_SAFE)
+}

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="chargelink.xml" />
+    <exclude domain="sharedpref" path="push_registration.xml" />
+    <exclude domain="sharedpref" path="charge_alert_delivery.xml" />
 </full-backup-content>

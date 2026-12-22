@@ -14,6 +14,9 @@ object ChargeAlertNotifier {
         title: String,
         body: String,
         notificationId: Int,
+        sourceId: String? = null,
+        sessionId: String? = null,
+        includeSilenceActions: Boolean = false,
     ) {
         val openApp = PendingIntent.getActivity(
             context,
@@ -23,7 +26,7 @@ object ChargeAlertNotifier {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(context, NotificationChannels.ALERTS)
+        val builder = NotificationCompat.Builder(context, NotificationChannels.ALERTS)
             .setSmallIcon(R.drawable.ic_charge_notification)
             .setContentTitle(title)
             .setContentText(body)
@@ -33,10 +36,45 @@ object ChargeAlertNotifier {
             .setContentIntent(openApp)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setTimeoutAfter(90_000L)
-            .build()
+
+        if (includeSilenceActions && !sourceId.isNullOrBlank()) {
+            val snoozeIntent = Intent(context, AlertActionReceiver::class.java).apply {
+                action = AlertActionReceiver.ACTION_SNOOZE_10M
+                putExtra(AlertActionReceiver.EXTRA_SOURCE_ID, sourceId)
+                putExtra(AlertActionReceiver.EXTRA_SESSION_ID, sessionId)
+            }
+            val snoozePending = PendingIntent.getBroadcast(
+                context,
+                ("snooze:$sourceId").hashCode(),
+                snoozeIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                0,
+                context.getString(R.string.alert_action_snooze_10m),
+                snoozePending,
+            )
+
+            val muteIntent = Intent(context, AlertActionReceiver::class.java).apply {
+                action = AlertActionReceiver.ACTION_MUTE_SESSION
+                putExtra(AlertActionReceiver.EXTRA_SOURCE_ID, sourceId)
+                putExtra(AlertActionReceiver.EXTRA_SESSION_ID, sessionId)
+            }
+            val mutePending = PendingIntent.getBroadcast(
+                context,
+                ("mute:$sourceId").hashCode(),
+                muteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                0,
+                context.getString(R.string.alert_action_mute_cycle),
+                mutePending,
+            )
+        }
 
         context.getSystemService(NotificationManager::class.java)
-            .notify(notificationId, notification)
+            .notify(notificationId, builder.build())
     }
 
     fun cancel(context: Context, notificationId: Int) {
@@ -45,4 +83,3 @@ object ChargeAlertNotifier {
 
     fun cloudFallbackId(deviceId: String): Int = "cloud-charge:$deviceId".hashCode()
 }
-

@@ -1,0 +1,890 @@
+package my.fgestudio.chargelink.ui
+
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import my.fgestudio.chargelink.BuildConfig
+import my.fgestudio.chargelink.R
+import my.fgestudio.chargelink.data.ApiResult
+import my.fgestudio.chargelink.data.AppPreferences
+import my.fgestudio.chargelink.data.BackendClient
+import my.fgestudio.chargelink.data.BatteryReader
+import my.fgestudio.chargelink.data.BatterySnapshot
+import my.fgestudio.chargelink.data.InviteCodeResult
+import my.fgestudio.chargelink.data.PushTokenRegistrar
+import my.fgestudio.chargelink.data.RemoteDevice
+import my.fgestudio.chargelink.data.SecureSecretStore
+import my.fgestudio.chargelink.monitor.MonitorController
+import my.fgestudio.chargelink.monitor.MonitorRuntime
+import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
+import my.fgestudio.chargelink.notifications.RemoteAlertTracker
+import my.fgestudio.chargelink.ui.components.LiquidGlassBackground
+import my.fgestudio.chargelink.ui.components.LiquidGlassDock
+import my.fgestudio.chargelink.ui.components.LiquidGlassPill
+import my.fgestudio.chargelink.ui.screens.DevicesScreen
+import my.fgestudio.chargelink.ui.screens.HomeScreen
+import my.fgestudio.chargelink.ui.screens.ServerSetupDialog
+import my.fgestudio.chargelink.ui.screens.SettingsScreen
+import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
+import java.util.UUID
+
+@Composable
+fun ChargeLinkApp(
+    preferences: AppPreferences,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    screenShieldEnabled: Boolean = false,
+    onScreenShieldChange: (Boolean) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val glass = LocalGlassPalette.current
+    val scope = rememberCoroutineScope()
+    val battery = rememberBatterySnapshot()
+    val keystoreActive = remember { SecureSecretStore.probeAvailability() }
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showServerDialog by remember { mutableStateOf(false) }
+    var pendingRemoveDevice by remember { mutableStateOf<RemoteDevice?>(null) }
+    var confirmLeave by remember { mutableStateOf(false) }
+    var forceUnpairOffer by remember { mutableStateOf<String?>(null) }
+
+    var backendUrl by remember { mutableStateOf(preferences.backendUrl) }
+    var serverAccessKey by remember { mutableStateOf(preferences.serverAccessKey) }
+    var deviceNameDraft by remember { mutableStateOf(preferences.deviceName) }
+    var deviceIcon by remember { mutableStateOf(preferences.deviceIcon) }
+    var threshold by remember { mutableIntStateOf(preferences.threshold) }
+    var reminderIntervalMinutes by remember { mutableIntStateOf(preferences.reminderIntervalMinutes) }
+    var monitoring by remember { mutableStateOf(preferences.monitorEnabled) }
+    var paired by remember { mutableStateOf(preferences.isPaired) }
+    var roomCode by remember { mutableStateOf(preferences.roomCode.orEmpty()) }
+    var maxDevices by remember { mutableIntStateOf(5) }
+    var activeInvite by remember { mutableStateOf<InviteCodeResult?>(null) }
+    var joinCode by remember { mutableStateOf("") }
+    var remoteDevices by remember { mutableStateOf<List<RemoteDevice>>(emptyList()) }
+
+    var busy by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshJob by remember { mutableStateOf<Job?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var messageIsError by remember { mutableStateOf(false) }
+    var messageId by remember { mutableIntStateOf(0) }
+
+    var monitorRunning by remember { mutableStateOf(MonitorRuntime.running) }
+    var batteryOptimizationDisabled by remember { mutableStateOf(isBatteryOptimizationDisabled(context)) }
+    var chargeNotificationsReady by remember { mutableStateOf(areChargeNotificationsReady(context)) }
+    var silentMode by remember { mutableStateOf(isSilentMode(context)) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val restrictiveOem = remember { isRestrictiveOem() }
+    val serverConfigured = AppPreferences.isValidBackendUrl(backendUrl)
+    val monitorHealthy = monitoring && monitorRunning
+
+    fun backend(): BackendClient = BackendClient(backendUrl, serverAccessKey)
+
+    fun liveSafeBattery(): BatterySnapshot {
+        val fresh = BatteryReader.read(context)
+        return if (!preferences.monitorEnabled || MonitorRuntime.isInDisconnectGuard()) {
+            fresh.copy(charging = false)
+        } else {
+            fresh
+        }
+    }
+
+    fun showMessage(text: String, error: Boolean = false) {
+        message = text
+        messageIsError = error
+        messageId += 1
+    }
+
+    fun applyRemoteDevices(nextList: List<RemoteDevice>) {
+        // Clear consumed one-time invite automatically once a new peer joins.
+        if (nextList.size > remoteDevices.size) {
+            activeInvite = null
+        }
+        remoteDevices = nextList
+    }
+
+    fun clearLocalPairing(notice: String) {
+        refreshJob?.cancel()
+        refreshJob = null
+        refreshing = false
+        preferences.endChargingSession()
+        preferences.leaveRoom()
+        PushTokenRegistrar.invalidateCache(context)
+        RemoteAlertTracker.clear(context)
+        MonitorController.stop(context)
+        paired = false
+        roomCode = ""
+        activeInvite = null
+        remoteDevices = emptyList()
+        showMessage(notice)
+    }
+
+    fun refreshRoom() {
+        val currentRoom = preferences.roomCode
+        if (!preferences.isPaired || currentRoom.isNullOrBlank() || !serverConfigured) return
+        scope.launch {
+            when (val result = backend().roomStatus(preferences)) {
+                is ApiResult.Success -> {
+                    if (!preferences.isPaired || preferences.roomCode != currentRoom) return@launch
+                    maxDevices = result.value.maxDevices
+                    val peers = result.value.devices.filter { it.id != preferences.deviceId }
+                    applyRemoteDevices(peers)
+                    if (peers.isNotEmpty() && peers.none { it.pushReady }) {
+                        showMessage(context.getString(R.string.msg_peer_push_not_ready), true)
+                    }
+                }
+                is ApiResult.Error -> {
+                    if (preferences.isPaired && preferences.roomCode == currentRoom) {
+                        showMessage(localizeApiError(context, result), true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun refreshConnectedDevices() {
+        val startRoom = preferences.roomCode
+        if (!preferences.isPaired || startRoom.isNullOrBlank() || !serverConfigured || refreshing || busy) return
+        refreshing = true
+        showMessage(context.getString(R.string.msg_refreshing_peers))
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            try {
+                val previousIds = remoteDevices.map { it.id }.toSet()
+                val previousLastSeen = remoteDevices.associate { it.id to it.lastSeen }
+                when (val localUpdate = backend().updateDevice(preferences, battery = liveSafeBattery())) {
+                    is ApiResult.Error -> {
+                        if (preferences.isPaired && preferences.roomCode == startRoom) {
+                            showMessage(localizeApiError(context, localUpdate), true)
+                        }
+                        return@launch
+                    }
+                    is ApiResult.Success -> Unit
+                }
+
+                var remoteRefreshSupported = true
+                val requestedCount = when (
+                    val result = backend().requestStatusRefresh(preferences, "status-${UUID.randomUUID()}")
+                ) {
+                    is ApiResult.Success -> result.value.requested
+                    is ApiResult.Error -> {
+                        if (result.httpStatus == 404 || result.code == "NOT_FOUND") {
+                            remoteRefreshSupported = false
+                            0
+                        } else {
+                            if (preferences.isPaired && preferences.roomCode == startRoom) {
+                                showMessage(localizeApiError(context, result), true)
+                            }
+                            return@launch
+                        }
+                    }
+                }
+
+                var remoteResponded = false
+                var latestDevices = remoteDevices
+                val attempts = if (requestedCount > 0) 8 else 1
+                for (attempt in 0 until attempts) {
+                    if (attempt > 0) delay(1_000L)
+                    if (!preferences.isPaired || preferences.roomCode != startRoom) return@launch
+                    when (val status = backend().roomStatus(preferences)) {
+                        is ApiResult.Success -> {
+                            if (!preferences.isPaired || preferences.roomCode != startRoom) return@launch
+                            maxDevices = status.value.maxDevices
+                            latestDevices = status.value.devices.filter { it.id != preferences.deviceId }
+                            applyRemoteDevices(latestDevices)
+                            nowMs = System.currentTimeMillis()
+                            remoteResponded = latestDevices.any { device ->
+                                device.id !in previousIds || device.lastSeen > (previousLastSeen[device.id] ?: 0L)
+                            }
+                            if (remoteResponded) break
+                        }
+                        is ApiResult.Error -> {
+                            if (preferences.isPaired && preferences.roomCode == startRoom) {
+                                showMessage(localizeApiError(context, status), true)
+                            }
+                            return@launch
+                        }
+                    }
+                }
+
+                if (!preferences.isPaired || preferences.roomCode != startRoom) return@launch
+                when {
+                    latestDevices.isEmpty() -> showMessage(context.getString(R.string.msg_waiting_peer))
+                    remoteResponded -> showMessage(context.getString(R.string.msg_status_refreshed))
+                    !remoteRefreshSupported -> showMessage(context.getString(R.string.msg_refresh_unsupported), true)
+                    requestedCount == 0 -> showMessage(context.getString(R.string.msg_peer_cannot_wake), true)
+                    else -> showMessage(context.getString(R.string.msg_peer_no_response), true)
+                }
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    LaunchedEffect(paired, serverConfigured, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (paired && serverConfigured) {
+                val activeRoom = preferences.roomCode
+                PushTokenRegistrar.refresh(context) { result ->
+                    when (result) {
+                        is ApiResult.Success -> {
+                            if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                                showMessage(context.getString(R.string.msg_notif_permission_needed), true)
+                            }
+                            refreshRoom()
+                        }
+                        is ApiResult.Error -> {
+                            if (BuildConfig.FIREBASE_CONFIGURED) {
+                                showMessage(
+                                    context.getString(R.string.msg_push_register_failed, localizeApiError(context, result)),
+                                    true,
+                                )
+                            }
+                        }
+                    }
+                }
+                // Always read fresh live hardware battery on resume instead of a stale composition snapshot.
+                if (monitoring) {
+                    runCatching { MonitorController.start(context) }
+                } else {
+                    backend().updateDevice(preferences, battery = liveSafeBattery())
+                }
+                refreshRoom()
+
+                while (preferences.isPaired && preferences.roomCode == activeRoom) {
+                    delay(60_000L)
+                    when (val result = backend().roomStatus(preferences)) {
+                        is ApiResult.Success -> {
+                            if (preferences.isPaired && preferences.roomCode == activeRoom) {
+                                maxDevices = result.value.maxDevices
+                                applyRemoteDevices(result.value.devices.filter { it.id != preferences.deviceId })
+                            }
+                        }
+                        is ApiResult.Error -> Unit
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(messageId) {
+        if (message != null && !messageIsError) {
+            delay(5_000L)
+            message = null
+        }
+    }
+
+    LaunchedEffect(monitoring, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                monitorRunning = MonitorRuntime.running
+                batteryOptimizationDisabled = isBatteryOptimizationDisabled(context)
+                chargeNotificationsReady = areChargeNotificationsReady(context)
+                silentMode = isSilentMode(context)
+                nowMs = System.currentTimeMillis()
+                delay(2_500L)
+            }
+        }
+    }
+
+    LiquidGlassBackground {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(glass.heroFillTop, glass.heroFillBottom),
+                                ),
+                            )
+                            .border(
+                                1.dp,
+                                glass.heroBorderStart,
+                                RoundedCornerShape(15.dp),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = glass.energyMid,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            color = glass.ink,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.4).sp,
+                        )
+                        Text(
+                            text = stringResource(R.string.app_tagline),
+                            color = glass.inkSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    LiquidGlassPill(
+                        label = when {
+                            !serverConfigured -> stringResource(R.string.status_setup_needed)
+                            paired -> stringResource(R.string.status_paired)
+                            else -> stringResource(R.string.status_unpaired)
+                        },
+                        accent = when {
+                            !serverConfigured -> glass.warning
+                            paired -> glass.accent
+                            else -> glass.inkSecondary
+                        },
+                        container = when {
+                            !serverConfigured -> glass.warningSurface
+                            paired -> glass.accentContainer
+                            else -> if (glass.isDark) Color(0x1EFFFFFF) else Color(0x140D1F19)
+                        },
+                        showDot = paired || !serverConfigured,
+                    )
+                }
+
+                // Dismissable Liquid Glass toast banner
+                AnimatedVisibility(
+                    visible = message != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    val toastShape = RoundedCornerShape(16.dp)
+                    val accent = if (messageIsError) glass.danger else glass.accent
+                    val bg = if (messageIsError) glass.dangerSurface else glass.accentContainer
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(toastShape)
+                            .background(bg)
+                            .border(0.8.dp, accent.copy(alpha = 0.45f), toastShape)
+                            .padding(start = 15.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = message.orEmpty(),
+                            color = accent,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f).padding(vertical = 4.dp),
+                        )
+                        IconButton(
+                            onClick = { message = null },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.common_cancel),
+                                tint = accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                when (selectedTab) {
+                    0 -> HomeScreen(
+                        battery = battery,
+                        threshold = threshold,
+                        reminderIntervalMinutes = reminderIntervalMinutes,
+                        monitoring = monitoring,
+                        monitorHealthy = monitorHealthy,
+                        serverConfigured = serverConfigured,
+                        firebaseConfigured = BuildConfig.FIREBASE_CONFIGURED,
+                        paired = paired,
+                        remoteDevices = remoteDevices,
+                        nowMs = nowMs,
+                        onToggleMonitoring = { enabled ->
+                            monitoring = enabled
+                            preferences.monitorEnabled = enabled
+                            if (enabled) {
+                                if (paired && serverConfigured) {
+                                    runCatching { MonitorController.start(context, refreshConfig = true) }
+                                        .onFailure {
+                                            showMessage(
+                                                context.getString(R.string.msg_monitor_start_failed, it.message.orEmpty()),
+                                                true,
+                                            )
+                                        }
+                                }
+                            } else {
+                                preferences.endChargingSession()
+                                MonitorController.stop(context)
+                                if (paired && serverConfigured) {
+                                    scope.launch {
+                                        backend().updateDevice(
+                                            preferences = preferences,
+                                            battery = liveSafeBattery().copy(charging = false),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        onThresholdPreview = { threshold = it },
+                        onThresholdCommit = { committed ->
+                            preferences.threshold = committed
+                            if (monitoring && paired && serverConfigured) {
+                                runCatching { MonitorController.start(context, refreshConfig = true) }
+                            } else if (paired && serverConfigured) {
+                                scope.launch { backend().updateDevice(preferences, battery = liveSafeBattery()) }
+                            }
+                        },
+                        onReminderIntervalChange = { minutes ->
+                            reminderIntervalMinutes = minutes
+                            preferences.reminderIntervalMinutes = minutes
+                            if (monitoring && paired && serverConfigured) {
+                                runCatching { MonitorController.start(context, refreshConfig = true) }
+                            }
+                            showMessage(context.getString(R.string.msg_interval_saved, minutes))
+                        },
+                        onOpenServerSetup = { showServerDialog = true },
+                        onOpenDevicesTab = { selectedTab = 1 },
+                        onOpenSettingsTab = { selectedTab = 2 },
+                    )
+
+                    1 -> DevicesScreen(
+                        serverConfigured = serverConfigured,
+                        firebaseConfigured = BuildConfig.FIREBASE_CONFIGURED,
+                        paired = paired,
+                        roomCode = roomCode,
+                        activeInvite = activeInvite,
+                        maxDevices = maxDevices,
+                        joinCode = joinCode,
+                        remoteDevices = remoteDevices,
+                        busy = busy,
+                        refreshing = refreshing,
+                        nowMs = nowMs,
+                        onJoinCodeChange = { joinCode = it },
+                        onOpenServerSetup = { showServerDialog = true },
+                        onCreateRoom = {
+                            if (busy) return@DevicesScreen
+                            val effectiveName = preferences.deviceName.trim()
+                            if (effectiveName.isEmpty()) {
+                                showMessage(context.getString(R.string.msg_enter_device_name), true)
+                            } else {
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        when (val res = backend().createRoom(preferences.deviceId, effectiveName, deviceIcon)) {
+                                            is ApiResult.Success -> {
+                                                preferences.savePairing(res.value)
+                                                roomCode = res.value.roomCode
+                                                maxDevices = res.value.maxDevices
+                                                paired = true
+                                                showMessage(context.getString(R.string.msg_room_created))
+                                            }
+                                            is ApiResult.Error -> showMessage(localizeApiError(context, res), true)
+                                        }
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        },
+                        onJoinRoom = {
+                            if (busy) return@DevicesScreen
+                            val effectiveName = preferences.deviceName.trim()
+                            if (effectiveName.isEmpty()) {
+                                showMessage(context.getString(R.string.msg_enter_device_name), true)
+                            } else if (joinCode.length != 8) {
+                                showMessage(context.getString(R.string.msg_enter_full_code), true)
+                            } else {
+                                busy = true
+                                val codeToJoin = joinCode
+                                scope.launch {
+                                    try {
+                                        when (val res = backend().joinRoom(codeToJoin, preferences.deviceId, effectiveName, deviceIcon)) {
+                                            is ApiResult.Success -> {
+                                                preferences.savePairing(res.value)
+                                                roomCode = res.value.roomCode
+                                                maxDevices = res.value.maxDevices
+                                                joinCode = ""
+                                                paired = true
+                                                showMessage(context.getString(R.string.msg_room_joined))
+                                            }
+                                            is ApiResult.Error -> showMessage(localizeApiError(context, res), true)
+                                        }
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        },
+                        onGenerateInvite = {
+                            if (busy) return@DevicesScreen
+                            busy = true
+                            scope.launch {
+                                try {
+                                    when (val res = backend().createInvite(preferences)) {
+                                        is ApiResult.Success -> {
+                                            activeInvite = res.value
+                                            maxDevices = res.value.maxDevices
+                                            showMessage(context.getString(R.string.msg_invite_created))
+                                        }
+                                        is ApiResult.Error -> showMessage(localizeApiError(context, res), true)
+                                    }
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        onCopyCode = { codeToCopy ->
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard.setPrimaryClip(ClipData.newPlainText("ChargeLink Code", codeToCopy))
+                            showMessage(context.getString(R.string.msg_code_copied))
+                        },
+                        onRefresh = { refreshConnectedDevices() },
+                        onSendTestAlert = {
+                            if (busy) return@DevicesScreen
+                            busy = true
+                            scope.launch {
+                                try {
+                                    when (
+                                        val result = backend().sendThresholdAlert(
+                                            preferences,
+                                            liveSafeBattery(),
+                                            "test-${UUID.randomUUID()}",
+                                        )
+                                    ) {
+                                        is ApiResult.Success -> {
+                                            when {
+                                                result.value.sent > 0 -> showMessage(
+                                                    context.getString(R.string.msg_test_sent, result.value.sent),
+                                                )
+                                                result.value.duplicate -> showMessage(context.getString(R.string.msg_test_duplicate))
+                                                else -> showMessage(context.getString(R.string.msg_test_no_targets), true)
+                                            }
+                                        }
+                                        is ApiResult.Error -> showMessage(localizeApiError(context, result), true)
+                                    }
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        onRequestLeave = { confirmLeave = true },
+                        onRequestRemoveDevice = { device -> pendingRemoveDevice = device },
+                    )
+
+                    else -> SettingsScreen(
+                        backendUrl = backendUrl,
+                        hasAccessKey = serverAccessKey.isNotBlank(),
+                        firebaseConfigured = BuildConfig.FIREBASE_CONFIGURED,
+                        keystoreActive = keystoreActive,
+                        screenShieldEnabled = screenShieldEnabled,
+                        deviceName = deviceNameDraft,
+                        deviceIcon = deviceIcon,
+                        themeMode = themeMode,
+                        paired = paired,
+                        monitoring = monitoring,
+                        monitorHealthy = monitorHealthy,
+                        batteryOptimizationDisabled = batteryOptimizationDisabled,
+                        chargeNotificationsReady = chargeNotificationsReady,
+                        silentMode = silentMode,
+                        restrictiveOem = restrictiveOem,
+                        onOpenServerSetup = { showServerDialog = true },
+                        onDeviceNameChange = { deviceNameDraft = it },
+                        onSaveDeviceName = {
+                            val cleaned = deviceNameDraft.trim()
+                            if (cleaned.isBlank()) {
+                                showMessage(context.getString(R.string.msg_enter_device_name), true)
+                            } else {
+                                preferences.deviceName = cleaned
+                                deviceNameDraft = cleaned
+                                if (paired && serverConfigured) {
+                                    scope.launch {
+                                        when (val res = backend().updateDevice(preferences, battery = liveSafeBattery())) {
+                                            is ApiResult.Error -> showMessage(
+                                                context.getString(
+                                                    R.string.msg_name_saved_sync_failed,
+                                                    localizeApiError(context, res),
+                                                ),
+                                                true,
+                                            )
+                                            is ApiResult.Success -> showMessage(context.getString(R.string.msg_name_saved))
+                                        }
+                                    }
+                                } else {
+                                    showMessage(context.getString(R.string.msg_name_saved))
+                                }
+                            }
+                        },
+                        onDeviceIconChange = { nextIcon ->
+                            deviceIcon = nextIcon
+                            preferences.deviceIcon = nextIcon
+                            if (paired && serverConfigured) {
+                                scope.launch { backend().updateDevice(preferences, battery = liveSafeBattery()) }
+                            }
+                        },
+                        onThemeModeChange = onThemeModeChange,
+                        onScreenShieldChange = onScreenShieldChange,
+                        onRestartMonitor = {
+                            runCatching { MonitorController.start(context, refreshConfig = true) }
+                                .onSuccess { showMessage(context.getString(R.string.msg_monitor_restarting)) }
+                                .onFailure {
+                                    showMessage(
+                                        context.getString(R.string.msg_monitor_start_failed, it.message.orEmpty()),
+                                        true,
+                                    )
+                                }
+                        },
+                        onDisableBatteryOptimization = { openBatteryOptimizationSettings(context) },
+                        onOpenStartupManager = { openStartupManager(context) },
+                        onLocalTestNotification = {
+                            ChargeAlertNotifier.show(
+                                context = context,
+                                title = context.getString(R.string.local_test_notif_title),
+                                body = context.getString(R.string.local_test_notif_body),
+                                notificationId = "local-notification-test".hashCode(),
+                            )
+                            showMessage(context.getString(R.string.msg_local_test_sent))
+                        },
+                        onOpenNotificationSettings = { openChargeNotificationSettings(context) },
+                        onOpenSoundSettings = { openSoundSettings(context) },
+                    )
+                }
+
+                Spacer(Modifier.height(8.dp))
+            }
+
+            LiquidGlassDock(
+                selectedTab = selectedTab,
+                onSelect = { selectedTab = it },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+
+    if (showServerDialog) {
+        ServerSetupDialog(
+            initialUrl = backendUrl,
+            initialAccessKey = serverAccessKey,
+            onDismiss = { showServerDialog = false },
+            onSave = { newUrl, newKey ->
+                val urlChanged = newUrl != backendUrl
+                backendUrl = newUrl
+                serverAccessKey = newKey
+                preferences.backendUrl = newUrl
+                preferences.serverAccessKey = newKey
+                showServerDialog = false
+                if (urlChanged) {
+                    PushTokenRegistrar.invalidateCache(context)
+                    if (paired) {
+                        clearLocalPairing(context.getString(R.string.msg_server_changed_unpaired))
+                    } else {
+                        showMessage(context.getString(R.string.msg_server_saved))
+                    }
+                } else {
+                    showMessage(context.getString(R.string.msg_server_saved))
+                }
+            },
+        )
+    }
+
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text(stringResource(R.string.unpair_dialog_title)) },
+            text = { Text(stringResource(R.string.unpair_dialog_body)) },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = false }) {
+                    Text(stringResource(R.string.unpair_btn_keep))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (busy) return@TextButton
+                        confirmLeave = false
+                        busy = true
+                        scope.launch {
+                            try {
+                                when (val result = backend().leaveRoom(preferences)) {
+                                    is ApiResult.Success -> clearLocalPairing(context.getString(R.string.msg_unpaired))
+                                    is ApiResult.Error -> {
+                                        if (result.httpStatus == 404 || result.httpStatus == 401 || !serverConfigured) {
+                                            clearLocalPairing(context.getString(R.string.msg_unpaired))
+                                        } else {
+                                            forceUnpairOffer = localizeApiError(context, result)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.unpair_btn_confirm), color = glass.danger)
+                }
+            },
+        )
+    }
+
+    pendingRemoveDevice?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoveDevice = null },
+            title = { Text(stringResource(R.string.remove_peer_title, target.name)) },
+            text = { Text(stringResource(R.string.remove_peer_body)) },
+            dismissButton = {
+                TextButton(onClick = { pendingRemoveDevice = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (busy) return@TextButton
+                        pendingRemoveDevice = null
+                        busy = true
+                        scope.launch {
+                            try {
+                                when (val result = backend().removeDevice(preferences, target.id)) {
+                                    is ApiResult.Success -> {
+                                        remoteDevices = remoteDevices.filterNot { it.id == target.id }
+                                        showMessage(context.getString(R.string.msg_peer_removed, target.name))
+                                    }
+                                    is ApiResult.Error -> showMessage(localizeApiError(context, result), true)
+                                }
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.remove_peer_confirm), color = glass.danger)
+                }
+            },
+        )
+    }
+
+    if (forceUnpairOffer != null) {
+        AlertDialog(
+            onDismissRequest = { forceUnpairOffer = null },
+            title = { Text(stringResource(R.string.force_unpair_title)) },
+            text = { Text(stringResource(R.string.force_unpair_body, forceUnpairOffer.orEmpty())) },
+            dismissButton = {
+                TextButton(onClick = { forceUnpairOffer = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        forceUnpairOffer = null
+                        clearLocalPairing(context.getString(R.string.msg_unpaired_local))
+                    },
+                ) {
+                    Text(stringResource(R.string.force_unpair_confirm), color = glass.danger)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun rememberBatterySnapshot(): BatterySnapshot {
+    val context = LocalContext.current
+    var snapshot by remember { mutableStateOf(BatteryReader.read(context)) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                snapshot = BatteryReader.read(receiverContext, intent)
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter)
+        }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+    return snapshot
+}

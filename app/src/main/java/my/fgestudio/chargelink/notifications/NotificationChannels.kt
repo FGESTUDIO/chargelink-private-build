@@ -20,7 +20,7 @@ object NotificationChannels {
                     context.getString(R.string.monitor_channel_name),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "在后台监测本机充电电量"
+                    description = context.getString(R.string.monitor_channel_desc)
                     setShowBadge(false)
                 },
                 NotificationChannel(
@@ -28,7 +28,7 @@ object NotificationChannels {
                     context.getString(R.string.alert_channel_name),
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "其他已配对设备达到充电阈值时提醒"
+                    description = context.getString(R.string.alert_channel_desc)
                     enableVibration(true)
                 },
             ),

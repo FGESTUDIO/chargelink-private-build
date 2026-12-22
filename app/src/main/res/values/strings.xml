@@ -1,5 +1,242 @@
 <resources>
-    <string name="app_name">充电互联</string>
-    <string name="monitor_channel_name">充电监测</string>
-    <string name="alert_channel_name">充电提醒</string>
+    <string name="app_name">ChargeLink</string>
+    <string name="app_tagline">Cross-Device Charge Alerts</string>
+
+    <!-- Notification channels & foreground service -->
+    <string name="monitor_channel_name">Charging Monitor</string>
+    <string name="monitor_channel_desc">Monitors local battery level in the background while enabled</string>
+    <string name="alert_channel_name">Charge Alerts</string>
+    <string name="alert_channel_desc">Notifies you when another paired device reaches its charge target</string>
+    <string name="monitor_notif_state_charging">Charging</string>
+    <string name="monitor_notif_state_standby">Standby</string>
+    <string name="monitor_notif_title">ChargeLink · %1$s</string>
+    <string name="monitor_notif_body">%1$d%% · Alerts other devices at %2$d%%</string>
+
+    <!-- Remote alert notifications -->
+    <string name="alert_threshold_title">%1$s reached %2$d%%</string>
+    <string name="alert_threshold_body">Target %1$d%% reached. Unplug the charger to stop reminders.</string>
+    <string name="alert_test_title">Test alert from %1$s</string>
+    <string name="alert_test_body">Cross-device notifications are working properly.</string>
+    <string name="alert_action_snooze_10m">Snooze 10m</string>
+    <string name="alert_action_mute_cycle">Mute this charge</string>
+    <string name="fallback_other_device">Paired Device</string>
+    <string name="local_test_notif_title">ChargeLink Local Test</string>
+    <string name="local_test_notif_body">If you see this alert, notifications on this device are working.</string>
+
+    <!-- Navigation & top status -->
+    <string name="nav_home">Home</string>
+    <string name="nav_devices">Devices</string>
+    <string name="nav_settings">Settings</string>
+    <string name="status_setup_needed">Setup Needed</string>
+    <string name="status_paired">Linked</string>
+    <string name="status_unpaired">Unpaired</string>
+
+    <!-- Common -->
+    <string name="common_or">or</string>
+    <string name="common_copy">Copy</string>
+    <string name="common_paste">Paste</string>
+    <string name="common_save">Save</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_working">Working…</string>
+
+    <!-- Hero -->
+    <string name="hero_target_tag">Target %1$d%%</string>
+    <string name="hero_state_reached">Target Reached</string>
+    <string name="hero_state_unplugged">On Battery</string>
+    <string name="charge_source_ac">AC Charging</string>
+    <string name="charge_source_usb">USB Charging</string>
+    <string name="charge_source_wireless">Wireless Charging</string>
+    <string name="charge_source_none">Not Charging</string>
+    <string name="hero_desc_paused">Monitoring is paused on this device.</string>
+    <string name="hero_desc_alerting">Alerting paired devices every %1$d min until unplugged.</string>
+    <string name="hero_desc_remaining">%1$d%% left until paired devices are alerted.</string>
+    <string name="hero_desc_standby">Plug in to alert other devices at %1$d%%.</string>
+    <string name="hero_battery_temp">Battery temp %1$s</string>
+
+    <!-- Setup banner -->
+    <string name="setup_banner_title">Connect Your Cloudflare Worker</string>
+    <string name="setup_banner_subtitle">ChargeLink is self-hosted. Enter your own Worker URL to link your devices.</string>
+    <string name="setup_banner_action">Configure Server</string>
+
+    <!-- Home -->
+    <string name="home_threshold_title">Alert Threshold</string>
+    <string name="home_threshold_subtitle">Notifies other devices only — never alerts the charging device itself</string>
+    <string name="home_monitor_on">Monitor Active</string>
+    <string name="home_monitor_off">Monitor Paused</string>
+    <string name="home_repeat_label">Repeat alert every</string>
+    <string name="interval_pill">Every %1$dm</string>
+    <string name="interval_short">%1$dm</string>
+    <string name="home_peers_title">Linked Devices</string>
+    <string name="home_peers_need_server">Configure your Cloudflare Worker URL first</string>
+    <string name="home_peers_unpaired">Pair your devices once to start syncing</string>
+    <string name="home_peers_paused">Background monitor is paused</string>
+    <string name="home_peers_healthy">Monitor running · Auto-syncing battery changes</string>
+    <string name="home_peers_check_settings">Monitor needs attention — check Settings</string>
+    <string name="home_peers_waiting">Waiting for another device to join your pairing group.</string>
+    <string name="home_peers_intro">Link your phones and tablets so they notify each other when it is time to unplug.</string>
+    <string name="home_btn_manage_devices">Manage Devices</string>
+    <string name="home_btn_pair_now">Pair Devices</string>
+    <string name="home_btn_diagnose">Check Health</string>
+    <string name="pill_live">Live</string>
+    <string name="pill_check">Check</string>
+
+    <!-- Peer device row -->
+    <string name="device_never_synced">Not synced yet</string>
+    <string name="device_state_reached">Target reached</string>
+    <string name="device_state_charging">Charging</string>
+    <string name="device_state_idle">Idle</string>
+    <string name="device_push_ready">Push ready</string>
+    <string name="device_push_pending">Push not registered</string>
+    <string name="device_target_short">Goal %1$d%%</string>
+
+    <!-- Devices tab -->
+    <string name="devices_need_server_title">Server Not Configured</string>
+    <string name="devices_need_server_desc">Deploy your own Cloudflare Worker backend first, then paste its HTTPS URL here.</string>
+    <string name="devices_firebase_warning">Firebase (google-services.json) was not bundled in this build. Real-time FCM push alerts require compiling with your own google-services.json.</string>
+    <string name="pair_title">Link Another Device</string>
+    <string name="pair_subtitle">Install ChargeLink on both devices and pair once — works over any Wi-Fi or mobile network</string>
+    <string name="pair_btn_create">Create Pairing Group</string>
+    <string name="pair_input_label">Enter 8-character pairing or invite code</string>
+    <string name="pair_input_placeholder">e.g. A7K9M2QX</string>
+    <string name="pair_btn_join">Join with Code</string>
+    <string name="connected_title">Pairing Group</string>
+    <string name="connected_subtitle">Works across different networks even when the screen is off</string>
+    <string name="connected_device_count">%1$d / %2$d devices</string>
+    <string name="initial_code_hint">Enter on your second device · Valid for 10 min</string>
+    <string name="invite_code_hint">One-time invite code · Expires in ~%1$d min</string>
+    <string name="connected_btn_add_device">Add Another Device (Generate Invite)</string>
+    <string name="connected_no_peers">No other devices have joined yet.</string>
+    <string name="connected_btn_refresh">Refresh</string>
+    <string name="connected_btn_refreshing">Syncing…</string>
+    <string name="connected_btn_test">Test Alert</string>
+    <string name="connected_btn_unpair">Unpair This Device</string>
+
+    <!-- Settings tab -->
+    <string name="settings_server_title">Self-Hosted Backend</string>
+    <string name="settings_server_subtitle">Your personal Cloudflare Worker endpoint</string>
+    <string name="settings_server_ready">Connected</string>
+    <string name="settings_server_unset">Not Set</string>
+    <string name="settings_server_empty_hint">No Worker URL configured yet</string>
+    <string name="settings_server_key_set">Access key set</string>
+    <string name="settings_firebase_built_in">Firebase FCM ready</string>
+    <string name="settings_firebase_missing">No google-services.json in build</string>
+    <string name="settings_server_btn_edit">Configure &amp; Test Server</string>
+    <string name="settings_device_title">This Device</string>
+    <string name="settings_device_subtitle">Shown in alert notifications on your other devices</string>
+    <string name="settings_device_name_label">Device Name</string>
+    <string name="icon_phone">Phone</string>
+    <string name="icon_tablet">Tablet</string>
+    <string name="settings_device_save">Save Device Profile</string>
+    <string name="settings_appearance_title">Appearance</string>
+    <string name="settings_appearance_subtitle">Liquid Glass adapts to light and dark themes</string>
+    <string name="theme_system">System</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="settings_health_title">Reliability &amp; Notifications</string>
+    <string name="settings_health_subtitle">Keep background monitoring and alert channels healthy</string>
+    <string name="health_monitor_unpaired">Monitoring starts automatically after pairing</string>
+    <string name="health_monitor_paused">Background monitoring is turned off</string>
+    <string name="health_monitor_running">Background monitor is running</string>
+    <string name="health_monitor_stopped">Background monitor is not running</string>
+    <string name="health_monitor_restart_hint">Restart monitoring so this device resumes reporting charge state.</string>
+    <string name="health_btn_restart">Restart Monitor</string>
+    <string name="health_battery_opt_hint">Disable battery optimization for ChargeLink if lock-screen alerts are delayed.</string>
+    <string name="health_btn_battery_opt">Battery Optimization Settings</string>
+    <string name="health_oem_hint">Some OEMs (Honor, Huawei, Xiaomi, OPPO, vivo) also require enabling Manual / Auto-start in App Launch settings.</string>
+    <string name="health_btn_startup_mgr">Open App Launch Manager</string>
+    <string name="health_notif_ready">Charge alert notifications are enabled</string>
+    <string name="health_notif_blocked">Charge alert notifications are blocked</string>
+    <string name="health_notif_blocked_hint">Allow the "Charge Alerts" notification channel so you never miss unplug reminders.</string>
+    <string name="health_btn_notif_settings">Open Notification Settings</string>
+    <string name="health_silent_hint">Device is in silent/vibrate mode; alert sound may be muted.</string>
+    <string name="health_btn_sound_settings">Open Sound Settings</string>
+    <string name="health_btn_local_test">Send Local Test Notification</string>
+    <string name="about_title">About ChargeLink</string>
+    <string name="about_version">Version %1$s · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT</string>
+    <string name="about_desc_1">Devices only need internet access — they do not need to be on the same Wi-Fi network.</string>
+    <string name="about_desc_2">ChargeLink alerts you to unplug manually to protect battery longevity. Standard Android apps cannot cut power directly.</string>
+
+    <!-- Server Setup Dialog -->
+    <string name="server_dialog_title">Cloudflare Worker Setup</string>
+    <string name="server_dialog_desc">Enter the HTTPS URL of your self-hosted ChargeLink Worker. If you set SERVER_ACCESS_KEY on your Worker, enter it below.</string>
+    <string name="server_url_label">Worker URL</string>
+    <string name="server_url_https_only">Must be a valid https:// URL</string>
+    <string name="server_key_label">Access Key (optional)</string>
+    <string name="server_key_placeholder">Leave blank if not set</string>
+    <string name="server_btn_test">Test Connection</string>
+    <string name="server_btn_testing">Testing…</string>
+    <string name="server_test_ok">Connected · Protocol v%1$d</string>
+    <string name="server_test_firebase_warn">Warning: Firebase secrets are not yet configured on this Worker.</string>
+    <string name="server_test_key_warn">This server requires an Access Key before creating or joining rooms.</string>
+    <string name="server_test_invalid_response">Unexpected response from server.</string>
+
+    <!-- Dialogs & feedback messages -->
+    <string name="unpair_dialog_title">Unpair this device?</string>
+    <string name="unpair_dialog_body">Cross-device alerts will stop until you pair again with a new code.</string>
+    <string name="unpair_btn_keep">Keep Paired</string>
+    <string name="unpair_btn_confirm">Unpair</string>
+    <string name="force_unpair_title">Server Unreachable</string>
+    <string name="force_unpair_body">Could not reach the server (%1$s). Remove local pairing data on this device anyway?</string>
+    <string name="force_unpair_confirm">Force Local Unpair</string>
+
+    <string name="msg_peer_push_not_ready">Another device has not registered push notifications yet — open ChargeLink on it.</string>
+    <string name="msg_refreshing_peers">Refreshing device status…</string>
+    <string name="msg_waiting_peer">Waiting for another device to join</string>
+    <string name="msg_status_refreshed">Device status updated</string>
+    <string name="msg_refresh_unsupported">Loaded cached cloud state; upgrade your Worker to support live wake-up refresh.</string>
+    <string name="msg_peer_cannot_wake">Loaded cloud state, but the other device cannot receive wake-up pushes yet.</string>
+    <string name="msg_peer_no_response">Wake-up sent, but the other device did not reply yet. Check its internet connection.</string>
+    <string name="msg_notif_permission_needed">Notifications are disabled — allow them in system settings.</string>
+    <string name="msg_push_register_failed">Push registration failed: %1$s</string>
+    <string name="msg_monitor_start_failed">Unable to start background monitor: %1$s</string>
+    <string name="msg_interval_saved">Repeat reminder set to every %1$d min</string>
+    <string name="msg_enter_device_name">Please enter a device name</string>
+    <string name="msg_room_created">Pairing code created — enter it on your other device</string>
+    <string name="msg_enter_full_code">Please enter the full 8-character code</string>
+    <string name="msg_room_joined">Paired successfully! Your devices will now alert each other.</string>
+    <string name="msg_invite_created">One-time invite code created (valid 10 min)</string>
+    <string name="msg_code_copied">Code copied to clipboard</string>
+    <string name="msg_test_sent">Test alert sent to %1$d device(s)</string>
+    <string name="msg_test_duplicate">This test alert was already sent</string>
+    <string name="msg_test_no_targets">No push-ready target devices found. Open ChargeLink on your other device first.</string>
+    <string name="msg_name_saved">Device profile saved</string>
+    <string name="msg_name_saved_sync_failed">Saved locally, cloud sync failed: %1$s</string>
+    <string name="msg_monitor_restarting">Restarting background monitor…</string>
+    <string name="msg_local_test_sent">Local test notification sent</string>
+    <string name="msg_server_saved">Server settings saved</string>
+    <string name="msg_server_changed_unpaired">Server updated. Previous pairing was cleared so you can pair on the new server.</string>
+    <string name="msg_unpaired">Device unpaired</string>
+    <string name="msg_unpaired_local">Local pairing cleared</string>
+
+    <!-- Localized API errors -->
+    <string name="err_server_not_configured">Cloudflare Worker URL is not configured yet</string>
+    <string name="err_not_paired">Device is not paired</string>
+    <string name="err_access_key_required">This server requires an Access Key in Server Settings</string>
+    <string name="err_invalid_access_key">Invalid Server Access Key</string>
+    <string name="err_room_not_found">Pairing code not found — check the code and try again</string>
+    <string name="err_pairing_locked">Code already used — generate a new invite code from a paired device</string>
+    <string name="err_pairing_expired">Pairing code expired — please create a new one</string>
+    <string name="err_room_full">This pairing group has reached the 5-device limit</string>
+    <string name="err_rate_limited">Too many attempts — please wait a minute</string>
+    <string name="err_unauthorized">Device authentication failed — try re-pairing</string>
+    <string name="err_worker_firebase_missing">Firebase secrets are not configured on your Cloudflare Worker</string>
+    <string name="err_app_firebase_missing">Firebase is not initialized in this APK build</string>
+    <string name="err_fcm_delivery_failed">Push delivery failed — verify Firebase settings on your Worker</string>
+    <string name="err_network">Network error — check your internet connection and Worker URL</string>
+
+    <!-- Security & Privacy -->
+    <string name="settings_security_title">Security &amp; Privacy</string>
+    <string name="settings_security_subtitle">Built-in protections for self-hosted peace of mind</string>
+    <string name="security_keystore_active">Hardware Keystore AES-256-GCM encryption active</string>
+    <string name="security_keystore_fallback">Local sandbox protection active</string>
+    <string name="security_https_guard">Strict HTTPS &amp; private-network SSRF guard enabled</string>
+    <string name="security_pair_lock">One-time invite codes &amp; automatic room lock</string>
+    <string name="security_screen_shield_title">Screen Privacy Shield</string>
+    <string name="security_screen_shield_desc">Block screenshots and hide pairing codes in Recent Apps</string>
+    <string name="server_test_key_recommend">Tip: Set SERVER_ACCESS_KEY on your Worker so strangers cannot use your free KV quota.</string>
+    <string name="device_remove_cd">Remove device from group</string>
+    <string name="remove_peer_title">Remove \"%1$s\"?</string>
+    <string name="remove_peer_body">Its pairing token will be revoked immediately. It will need a new invite code to rejoin.</string>
+    <string name="remove_peer_confirm">Remove Device</string>
+    <string name="msg_peer_removed">Removed \"%1$s\" and revoked its access</string>
 </resources>

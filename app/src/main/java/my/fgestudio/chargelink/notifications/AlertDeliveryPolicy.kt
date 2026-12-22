@@ -7,12 +7,17 @@ data class AlertDeliveryState(
     var lastShownAt: Long = 0L,
     var closedSessions: Set<String> = emptySet(),
     var stoppedRevision: Long = 0L,
+    var stoppedAtMs: Long = 0L,
+    var mutedUntil: Long = 0L,
+    var mutedSessions: Set<String> = emptySet(),
 )
 
 /** Shared by push and fallback, so neither path can ring twice for one reminder. */
 object AlertDeliveryPolicy {
     const val MAX_MESSAGE_AGE_MS = 90_000L
     const val MIN_REMINDER_GAP_MS = 55_000L
+    // Cloudflare Workers KV is eventually consistent (~60s); suppress stale fallback polls right after stop.
+    const val KV_STOP_GRACE_MS = 90_000L
 
     fun threshold(
         state: AlertDeliveryState,
@@ -22,14 +27,20 @@ object AlertDeliveryPolicy {
         sentAt: Long,
         now: Long,
         test: Boolean = false,
+        isFallback: Boolean = false,
     ): Boolean {
         if (sentAt > 0L && now - sentAt > MAX_MESSAGE_AGE_MS) return false
         if (eventId == state.lastEventId) return false
         if (!test) {
             if (sessionId != null && sessionId in state.closedSessions) return false
+            if (sessionId != null && sessionId in state.mutedSessions) return false
+            if (state.mutedUntil > now) return false
+            if (isFallback && state.stoppedAtMs > 0L && now - state.stoppedAtMs in 0 until KV_STOP_GRACE_MS) {
+                return false
+            }
             if (revision < state.revision) return false
             if (revision <= state.stoppedRevision) return false
-            // A new charging cycle may notify immediately; repeats stay one minute apart.
+            // A new charging cycle may notify immediately; repeats stay at least one minute apart.
             val sameCycle = sessionId == null || sessionId == state.sessionId
             val elapsed = now - state.lastShownAt
             if (sameCycle && state.lastShownAt > 0L && elapsed in 0 until MIN_REMINDER_GAP_MS) {
@@ -44,13 +55,46 @@ object AlertDeliveryPolicy {
     }
 
     /** Close old cycles even when their stop arrives after the next plug-in. */
-    fun stopped(state: AlertDeliveryState, sessionId: String?, revision: Long): Boolean {
-        if (sessionId != null) state.closedSessions = (state.closedSessions + sessionId).toList().takeLast(8).toSet()
+    fun stopped(
+        state: AlertDeliveryState,
+        sessionId: String?,
+        revision: Long,
+        now: Long = 0L,
+    ): Boolean {
+        val alreadyClosed = sessionId != null && sessionId in state.closedSessions
+        if (sessionId != null) {
+            state.closedSessions = (state.closedSessions + sessionId).toList().takeLast(8).toSet()
+        }
+        // Ignore already-processed idle stop revisions so routine idle polls never keep extending stoppedAtMs.
+        if (revision <= state.stoppedRevision && (sessionId == null || alreadyClosed)) {
+            return false
+        }
         if (revision < state.revision) return false
         if (sessionId != null && state.sessionId != null && sessionId != state.sessionId) return false
+        val hadActiveCycle = state.lastShownAt > 0L || state.sessionId != null || (sessionId != null && !alreadyClosed)
+        if (sessionId == null && state.sessionId != null) {
+            state.closedSessions = (state.closedSessions + state.sessionId!!).toList().takeLast(8).toSet()
+        }
+        state.sessionId = null
         state.revision = maxOf(state.revision, revision)
         state.stoppedRevision = maxOf(state.stoppedRevision, revision)
+        if (now > 0L && hadActiveCycle) state.stoppedAtMs = maxOf(state.stoppedAtMs, now)
         state.lastShownAt = 0L
+        state.mutedUntil = 0L
         return true
+    }
+
+    /** Temporarily snooze alerts from this source device until [untilMs]. */
+    fun snooze(state: AlertDeliveryState, untilMs: Long) {
+        state.mutedUntil = maxOf(state.mutedUntil, untilMs)
+    }
+
+    /** Silence further reminders for the current charging cycle only; next plug-in alerts normally. */
+    fun muteSession(state: AlertDeliveryState, sessionId: String?, fallbackUntilMs: Long) {
+        if (!sessionId.isNullOrBlank()) {
+            state.mutedSessions = (state.mutedSessions + sessionId).toList().takeLast(8).toSet()
+        } else {
+            state.mutedUntil = maxOf(state.mutedUntil, fallbackUntilMs)
+        }
     }
 }
