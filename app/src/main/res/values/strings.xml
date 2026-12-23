@@ -240,33 +240,38 @@
     <string name="remove_peer_confirm">Remove Device</string>
     <string name="msg_peer_removed">Removed \"%1$s\" and revoked its access</string>
 
-    <!-- Beginner 3-Step Setup Guide & Quick-Start UX -->
-    <string name="guide_btn_cd">Open 3-step setup guide</string>
-    <string name="guide_title">3-Step Quick Setup</string>
-    <string name="guide_subtitle" formatted="false">About 5 minutes · 100% free · Runs on your own private cloud</string>
-    <string name="guide_step1_title">1. Deploy your free cloud relay</string>
-    <string name="guide_step1_summary">Cloudflare Workers (Free Tier) forwards charging alerts between your phones privately.</string>
-    <string name="guide_step1_detail">Run the one-line setup wizard on a computer, or follow our illustrated guide to deploy in your browser for free. When finished, copy your https://….workers.dev link.</string>
-    <string name="guide_step1_copy_cmd">Copy setup command</string>
-    <string name="guide_step1_copied">Command copied</string>
-    <string name="guide_step1_open_doc">Open Step-by-Step Guide</string>
+    <!-- Beginner Zero-Code Setup Guide & Quick-Start UX -->
+    <string name="guide_btn_cd">Open beginner setup guide</string>
+    <string name="guide_title">Easy Setup Guide</string>
+    <string name="guide_subtitle" formatted="false">No coding · No paid server · 100% free in your browser (~8 min)</string>
+    <string name="guide_flow_hint">Phone A full → Your free Cloudflare mailbox → Your free Firebase push → Phone B rings</string>
+    <string name="guide_step1_title">1. Create your free cloud relay (in browser)</string>
+    <string name="guide_step1_summary">Zero commands! Just click through Firebase &amp; Cloudflare in a browser.</string>
+    <string name="guide_step1_detail">① Create a free Firebase project and download google-services.json + key.\n② Paste worker.js into a free Cloudflare Worker and add the keys.\n③ Fork on GitHub, paste google-services.json into Secrets, and click Run to get your own APK.</string>
+    <string name="guide_step1_copy_link">Copy guide link (open on PC)</string>
+    <string name="guide_step1_copied">Guide link copied — open it on a computer browser</string>
+    <string name="guide_step1_open_doc">Open Click-by-Click Guide</string>
     <string name="guide_step2_title">2. Paste your server link &amp; test</string>
-    <string name="guide_step2_summary">Paste the workers.dev link into Server Settings and tap Test Connection.</string>
-    <string name="guide_step2_detail">If you set an Access Key during deployment, enter the same key so strangers cannot use your server. Seeing a green check means you are ready.</string>
+    <string name="guide_step2_summary">Paste your https://….workers.dev link and tap Test until green.</string>
+    <string name="guide_step2_detail">Tap the paste icon in the URL box. If you created an Access Key in Cloudflare, enter the same password so strangers cannot use your free quota.</string>
     <string name="guide_step2_action">Open Server Settings</string>
-    <string name="guide_step3_title">3. Pair devices &amp; allow notifications</string>
-    <string name="guide_step3_summary">Create an 8-character code on Phone A, enter it on Phone B (Android or iOS).</string>
-    <string name="guide_step3_detail">Allow notifications and disable battery optimization so lock-screen charging checks stay reliable. Plug in to test!</string>
+    <string name="guide_step3_title">3. Pair two phones with one 8-char code</string>
+    <string name="guide_step3_summary">Create a code on Phone A, paste it on Phone B (Android or iOS).</string>
+    <string name="guide_step3_detail">Once paired, tap Send Test Alert to hear Phone B ring immediately. Up to 5 phones &amp; tablets can join the same group.</string>
     <string name="guide_step3_action">Go to Device Pairing</string>
+    <string name="guide_step4_title">4. Keep background alerts awake</string>
+    <string name="guide_step4_summary">Allow notifications &amp; unrestricted battery so lock-screen alerts never miss.</string>
+    <string name="guide_step4_detail">Open Settings → Background Diagnostics to disable battery optimization (and enable Auto-Start on Huawei, Honor, Xiaomi, OPPO, or vivo).</string>
+    <string name="guide_step4_action">Open Background Diagnostics</string>
     <string name="guide_done">Got It</string>
     <string name="guide_url">https://github.com/FGESTUDIO/chargelink-private-build/blob/main/docs/SELF_HOSTING.md</string>
     <string name="quickstart_title">Quick Start</string>
-    <string name="quickstart_guide_link">3-Step Guide</string>
+    <string name="quickstart_guide_link">Easy Guide</string>
     <string name="quickstart_step_server">Connect Server</string>
     <string name="quickstart_step_pair">Pair Device</string>
     <string name="quickstart_step_notif">Allow Alerts</string>
-    <string name="server_need_help_guide">New here? Open the 3-step illustrated setup guide</string>
-    <string name="settings_open_guide">3-Step Setup Guide</string>
+    <string name="server_need_help_guide">Not sure where to get this link? Open the zero-code step-by-step guide</string>
+    <string name="settings_open_guide">Easy Setup Guide</string>
 
     <!-- Open-Source License & Notices -->
     <string name="about_license_badge">Open Source · MIT License</string>

@@ -68,13 +68,11 @@
 - **中文保姆级部署教程**：[docs/SELF_HOSTING_CN.md](docs/SELF_HOSTING_CN.md)
 - **English Self-Hosting Guide**：[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)
 
-### 流程概览
-1. **配置 Firebase（免费）**：新建 Firebase 项目，添加 Android 应用（`google-services.json`）及/或 iOS 应用（`GoogleService-Info.plist` + APNs `.p8` 密钥），并生成服务账号私钥。
-2. **部署 Cloudflare Worker（免费）**：在 `backend/` 目录执行 `npx wrangler deploy`，把 Firebase 密钥和可选 `SERVER_ACCESS_KEY` 写入 Worker Secret。
-3. **云端免费编译（无需本地装 Android Studio / Xcode）**：
-   - **Android**：Fork 仓库，填入 `GOOGLE_SERVICES_JSON_B64`，运行 **Build ChargeLink APK** 下载安装包。
-   - **iOS**：填入 `GOOGLE_SERVICE_INFO_PLIST_B64`，运行 **Build ChargeLink iOS**（macOS 云端自动跑测试并打包未签名 `.ipa`）。
-4. **打开 App 配对使用**：在 **设置 → 自托管服务器** 填入 Worker 地址测试通过后，安卓与苹果即可用同一配对码互联！
+### 零代码 4 步概览（全程在浏览器点鼠标，不用装开发软件）
+1. **Firebase（免费）**：用 Google 账号新建项目，下载 `google-services.json`（安卓）和一份服务账号密钥文件。
+2. **Cloudflare（免费）**：在网页建 `CHARGE_ROOMS` KV 和 Worker，复制粘贴 `backend/src/worker.js` 并填入 4 个机密，拿到你的 `https://xxx.workers.dev` 网址。
+3. **GitHub 免费云打包（不用转 Base64）**：Fork 本仓库 → Settings → Secrets 新建 **`GOOGLE_SERVICES_JSON`** 直接粘贴 `google-services.json` 全文 → 点 **Actions → Build ChargeLink APK → Run workflow** 下载专属安装包（iOS 同理填 `GOOGLE_SERVICE_INFO_PLIST` 跑 `Build ChargeLink iOS`）。
+4. **打开 App 填网址配对**：点输入框旁边的粘贴按钮填好网址测试通过，两台设备输同一个 8 位配对码即可跨端互联！
 
 ---
 

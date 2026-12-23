@@ -69,13 +69,11 @@ Follow the complete step-by-step guide (covers both Android & iOS):
 - **English Guide**: [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)
 - **中文保姆级教程**: [docs/SELF_HOSTING_CN.md](docs/SELF_HOSTING_CN.md)
 
-### Summary of Steps (~10 Minutes)
-1. **Firebase (Free)**: Create a Firebase project, add Android (`google-services.json`) and/or iOS (`GoogleService-Info.plist` + APNs `.p8` key), and generate a Service Account key.
-2. **Cloudflare Worker (Free)**: Deploy `backend/` with `npx wrangler deploy` and set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (and optional `SERVER_ACCESS_KEY`) as Worker secrets.
-3. **Build Your Apps (Zero Local IDE Needed)**:
-   - **Android**: Fork this repo, add `GOOGLE_SERVICES_JSON_B64` secret, and run **Build ChargeLink APK**.
-   - **iOS**: Add `GOOGLE_SERVICE_INFO_PLIST_B64` secret and run **Build ChargeLink iOS** (`macos-latest` runner generates `ChargeLink.xcodeproj`, runs XCTest, and builds `ChargeLink-iOS-unsigned.ipa`).
-4. **Open App & Pair**: Enter your Worker URL in **Settings → Self-Hosted Backend**, tap **Test Connection**, then pair your Android & Apple devices!
+### 4-Step Zero-Code Overview (100% in Browser — No Local IDE or CLI Needed)
+1. **Firebase (Free)**: Create a Firebase project, download `google-services.json` (Android) / `GoogleService-Info.plist` (iOS), and generate a Service Account JSON key.
+2. **Cloudflare (Free)**: Create a `CHARGE_ROOMS` KV and Worker in the Cloudflare dashboard, paste `backend/src/worker.js`, and add the 4 secrets (or run `cd backend && npm run setup`).
+3. **Cloud Build in GitHub (No Base64 Required)**: Fork this repo, paste raw `google-services.json` into secret **`GOOGLE_SERVICES_JSON`** (or `GOOGLE_SERVICE_INFO_PLIST` for iOS), and run **Actions → Build ChargeLink APK / iOS**.
+4. **Open App & Pair**: Paste your Worker URL in **Settings → Self-Hosted Backend**, tap **Test Connection**, and pair your Android & Apple devices with one 8-character code!
 
 ---
 

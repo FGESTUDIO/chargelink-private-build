@@ -29,15 +29,19 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Decode user GoogleService-Info.plist (if secret configured)
+      - name: Configure user GoogleService-Info.plist (if secret configured)
         env:
+          GOOGLE_SERVICE_INFO_PLIST: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST }}
           GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_B64 }}
         run: |
-          if [ -n "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
+          if [ -n "$GOOGLE_SERVICE_INFO_PLIST" ]; then
+            python3 -c 'import os; open("ios/ChargeLink/GoogleService-Info.plist", "w", encoding="utf-8").write(os.environ["GOOGLE_SERVICE_INFO_PLIST"].strip() + "\n")'
+            echo "Wrote ios/ChargeLink/GoogleService-Info.plist from plain GOOGLE_SERVICE_INFO_PLIST secret."
+          elif [ -n "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
             python3 -c 'import base64, os; open("ios/ChargeLink/GoogleService-Info.plist", "wb").write(base64.b64decode("".join(os.environ["GOOGLE_SERVICE_INFO_PLIST_B64"].split())))'
-            echo "Decoded ios/ChargeLink/GoogleService-Info.plist from repository secret."
+            echo "Decoded ios/ChargeLink/GoogleService-Info.plist from GOOGLE_SERVICE_INFO_PLIST_B64 secret."
           else
-            echo "GOOGLE_SERVICE_INFO_PLIST_B64 not set; building without Firebase push config."
+            echo "No iOS Firebase secret set; building without Firebase push config."
           fi
 
       - name: Generate ChargeLink.xcodeproj

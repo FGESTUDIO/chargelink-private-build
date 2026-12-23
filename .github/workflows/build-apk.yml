@@ -76,15 +76,19 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode user google-services.json (if secret configured)
+      - name: Configure user google-services.json (if secret configured)
         env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            python3 -c 'import os; open("app/google-services.json", "w", encoding="utf-8").write(os.environ["GOOGLE_SERVICES_JSON"].strip() + "\n")'
+            echo "Wrote app/google-services.json from plain GOOGLE_SERVICES_JSON secret."
+          elif [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
             python3 -c 'import base64, os; open("app/google-services.json", "wb").write(base64.b64decode("".join(os.environ["GOOGLE_SERVICES_JSON_B64"].split())))'
-            echo "Decoded app/google-services.json from repository secret."
+            echo "Decoded app/google-services.json from GOOGLE_SERVICES_JSON_B64 secret."
           else
-            echo "GOOGLE_SERVICES_JSON_B64 secret not set; building without Firebase push config."
+            echo "No Firebase secret set; building without Firebase push config."
           fi
 
       - name: Decode release keystore (if secrets configured)

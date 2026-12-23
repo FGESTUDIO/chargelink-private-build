@@ -240,33 +240,38 @@
     <string name="remove_peer_confirm">确认移出</string>
     <string name="msg_peer_removed">已移出“%1$s”并吊销其访问权限</string>
 
-    <!-- 新手 3 步配置向导与快捷引导 -->
-    <string name="guide_btn_cd">打开 3 步新手配置向导</string>
-    <string name="guide_title">3 步轻松上手</string>
-    <string name="guide_subtitle">约 5 分钟搞定 · 完全免费 · 数据只走你的私人通道</string>
-    <string name="guide_step1_title">第 1 步 · 准备免费云端中转</string>
-    <string name="guide_step1_summary">用自己的免费 Cloudflare 账号建一条私人通知通道，不经过任何第三方。</string>
-    <string name="guide_step1_detail">在电脑终端运行一行向导命令，或直接点下方按钮看中文图文保姆级教程。完成后会得到一个 https://xxx.workers.dev 开头的网址。</string>
-    <string name="guide_step1_copy_cmd">复制一键部署命令</string>
-    <string name="guide_step1_copied">命令已复制</string>
-    <string name="guide_step1_open_doc">查看完整图文教程</string>
+    <!-- 新手零代码配置向导与快捷引导 -->
+    <string name="guide_btn_cd">打开新手配置教程</string>
+    <string name="guide_title">零基础轻松配置</string>
+    <string name="guide_subtitle">不用懂代码 · 不用买服务器 · 浏览器点点鼠标即可（约 8 分钟免费）</string>
+    <string name="guide_flow_hint">手机 A 充满 → 你的免费 Cloudflare 信箱 → 你的免费 Firebase 快递员 → 手机 B 响铃</string>
+    <string name="guide_step1_title">第 1 步 · 网页点几下建免费通道</string>
+    <string name="guide_step1_summary">不用装软件、不用敲命令，按教程照点拿网址和专属安装包。</string>
+    <string name="guide_step1_detail">① 在 Firebase 免费建项目，下载 google-services.json 与密钥\n② 在 Cloudflare 网页粘贴代码、填好密钥，拿到 https://xxx.workers.dev\n③ 在 GitHub 点 Fork，直接粘贴文件内容云端免费打包专属 APK</string>
+    <string name="guide_step1_copy_link">复制教程网址（发到电脑浏览器照着点更方便）</string>
+    <string name="guide_step1_copied">教程网址已复制，发到电脑浏览器打开照点即可</string>
+    <string name="guide_step1_open_doc">在手机上直接看保姆级教程</string>
     <string name="guide_step2_title">第 2 步 · 粘入服务器网址并测通</string>
-    <string name="guide_step2_summary">把拿到的 workers.dev 网址粘进来，点「测试连接」亮绿灯就行。</string>
-    <string name="guide_step2_detail">如果你设置了访问口令，在这里填同一份口令防止陌生人蹭额度；没设就留空即可。</string>
-    <string name="guide_step2_action">去填写服务器地址</string>
-    <string name="guide_step3_title">第 3 步 · 两台设备配对并允许通知</string>
-    <string name="guide_step3_summary">手机 A 生成 8 位配对码 → 手机 B（安卓或 iPhone）输入配对码即可互通。</string>
-    <string name="guide_step3_detail">最后允许通知并关闭电池优化，锁屏充电达标就会自动提醒另一台设备，拔电立刻停止！</string>
+    <string name="guide_step2_summary">点输入框旁的粘贴图标，点「测试连接」亮绿灯就通过。</string>
+    <string name="guide_step2_detail">如果你在 Cloudflare 设了访问口令，在这里填同一个密码，防止别人蹭你的免费额度；没设就留空。</string>
+    <string name="guide_step2_action">去填写并测试服务器</string>
+    <string name="guide_step3_title">第 3 步 · 两台手机输同一个 8 位码</string>
+    <string name="guide_step3_summary">手机 A 生成 8 位码 → 手机 B（安卓或 iPhone）输入立刻互通。</string>
+    <string name="guide_step3_detail">配对后点一下「发测试提醒」，另一台设备马上响铃就说明全通了！一组最多支持 5 台手机和平板。</string>
     <string name="guide_step3_action">前往设备配对</string>
+    <string name="guide_step4_title">第 4 步 · 开启通知与防杀后台</string>
+    <string name="guide_step4_summary">允许通知并关闭省电限制，锁屏充电也稳稳提醒不漏报。</string>
+    <string name="guide_step4_detail">进入「设置 → 后台保活与通知诊断」，把电池优化设为「不受限制」，华为/荣耀/小米/OPPO/vivo 请允许自启动。</string>
+    <string name="guide_step4_action">前往后台保活检查</string>
     <string name="guide_done">我知道了</string>
     <string name="guide_url">https://github.com/FGESTUDIO/chargelink-private-build/blob/main/docs/SELF_HOSTING_CN.md</string>
     <string name="quickstart_title">快速开始</string>
-    <string name="quickstart_guide_link">3 步图文向导</string>
+    <string name="quickstart_guide_link">新手教程</string>
     <string name="quickstart_step_server">填服务器</string>
     <string name="quickstart_step_pair">配对设备</string>
     <string name="quickstart_step_notif">允许提醒</string>
-    <string name="server_need_help_guide">不知道网址从哪来？点我看 3 步极简图文教程</string>
-    <string name="settings_open_guide">3 步新手配置向导</string>
+    <string name="server_need_help_guide">不知道网址从哪来？点我看零代码保姆级教程</string>
+    <string name="settings_open_guide">新手配置教程</string>
 
     <!-- 开源协议与第三方许可 -->
     <string name="about_license_badge">MIT License 开源项目</string>
