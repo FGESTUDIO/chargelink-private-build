@@ -152,3 +152,11 @@
 "security_https_guard" = "Strict HTTPS & private-network SSRF guard enabled";
 "security_pair_lock" = "One-time invite codes & automatic room lock";
 "msg_peer_removed" = "Removed \"%@\" and revoked its access";
+
+"about_license_badge" = "Open Source · MIT License";
+"about_btn_licenses" = "Open-Source License & Notices";
+"license_sheet_title" = "Open-Source Licenses";
+"license_mit_heading" = "ChargeLink License: MIT License";
+"license_mit_summary" = "Free to use, self-host, modify, redistribute, and use commercially. Copies or substantial portions must retain the FGESTUDIO copyright and MIT license notice. Provided as-is without warranty.";
+"license_brand_note" = "Source code is MIT-licensed. The FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) name and official logo remain the property of FGESTUDIO.";
+"license_third_party_heading" = "Third-Party Open-Source Components";

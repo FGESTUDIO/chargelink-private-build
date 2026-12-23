@@ -85,6 +85,10 @@
 
 ---
 
-## 开源协议
+## 开源协议与第三方许可
 
-本项目基于 [MIT License](LICENSE) 开源，欢迎 Fork、自建与提交 PR。
+本项目由 **FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）** 基于 **[MIT License](LICENSE)** 开源：
+
+- **允许事项**：允许免费个人自用、自托管部署、二次修改开发、自由分发及商业使用。
+- **唯一要求**：在分发副本或重要衍生作品中保留原版权声明（`FGESTUDIO`）与 MIT 许可文本；软件按“现状”提供，不附带担保责任。
+- **第三方开源组件**：Android 端使用 AndroidX Jetpack Compose、Kotlin Coroutines、Firebase Android SDK（均为 **Apache-2.0**），iOS 端使用 Firebase iOS SDK（**Apache-2.0**），Cloudflare Worker 运行时零第三方依赖。完整协议全文与依赖清单请查阅 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**（App 内「设置 → 关于 → 开源协议与许可」亦可直接查看）。

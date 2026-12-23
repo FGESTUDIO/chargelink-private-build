@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -77,6 +78,7 @@ fun SettingsScreen(
     restrictiveOem: Boolean,
     onOpenServerSetup: () -> Unit,
     onOpenGuide: () -> Unit,
+    onOpenLicenses: () -> Unit,
     onDeviceNameChange: (String) -> Unit,
     onSaveDeviceName: () -> Unit,
     onDeviceIconChange: (String) -> Unit,
@@ -486,12 +488,22 @@ fun SettingsScreen(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.1.sp,
             )
-            Text(
-                text = stringResource(R.string.about_version, BuildConfig.VERSION_NAME),
-                color = glass.accent,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.about_version, BuildConfig.VERSION_NAME),
+                    color = glass.accent,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                LiquidGlassPill(
+                    label = stringResource(R.string.about_license_badge),
+                    accent = glass.inkSecondary,
+                    container = glass.chipFill,
+                )
+            }
             Text(
                 text = stringResource(R.string.about_desc_1),
                 color = glass.inkSecondary,
@@ -504,6 +516,25 @@ fun SettingsScreen(
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
             )
+            OutlinedButton(
+                onClick = onOpenLicenses,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, glass.divider),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Gavel,
+                    contentDescription = null,
+                    tint = glass.accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.about_btn_licenses),
+                    color = glass.ink,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
     }
 }

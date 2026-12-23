@@ -267,4 +267,18 @@
     <string name="quickstart_step_notif">Allow Alerts</string>
     <string name="server_need_help_guide">New here? Open the 3-step illustrated setup guide</string>
     <string name="settings_open_guide">3-Step Setup Guide</string>
+
+    <!-- Open-Source License & Notices -->
+    <string name="about_license_badge">Open Source · MIT License</string>
+    <string name="about_btn_licenses">Open-Source License &amp; Notices</string>
+    <string name="license_sheet_title">Open-Source Licenses</string>
+    <string name="license_sheet_subtitle">MIT License · Copyright © 2026 FGESTUDIO</string>
+    <string name="license_mit_heading">ChargeLink License: MIT License</string>
+    <string name="license_mit_summary">Free to use, self-host, modify, redistribute, and use commercially. Copies or substantial portions must retain the FGESTUDIO copyright and MIT license notice. Provided as-is without warranty.</string>
+    <string name="license_brand_note">Brand notice: Source code is MIT-licensed. The FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) name and official logo remain the property of FGESTUDIO.</string>
+    <string name="license_toggle_full_text">Show full MIT License text</string>
+    <string name="license_hide_full_text">Hide full MIT License text</string>
+    <string name="license_third_party_heading">Third-Party Open-Source Components</string>
+    <string name="license_open_repo">View Source on GitHub</string>
+    <string name="repo_url">https://github.com/FGESTUDIO/chargelink-private-build</string>
 </resources>

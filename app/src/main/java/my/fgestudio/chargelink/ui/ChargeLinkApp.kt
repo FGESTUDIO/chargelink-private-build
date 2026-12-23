@@ -91,6 +91,7 @@ import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.screens.DevicesScreen
 import my.fgestudio.chargelink.ui.screens.HomeScreen
+import my.fgestudio.chargelink.ui.screens.LicenseSheet
 import my.fgestudio.chargelink.ui.screens.ServerSetupDialog
 import my.fgestudio.chargelink.ui.screens.SettingsScreen
 import my.fgestudio.chargelink.ui.screens.SetupGuideSheet
@@ -115,6 +116,7 @@ fun ChargeLinkApp(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showServerDialog by remember { mutableStateOf(false) }
     var showGuideSheet by remember { mutableStateOf(false) }
+    var showLicenseSheet by remember { mutableStateOf(false) }
     var pendingRemoveDevice by remember { mutableStateOf<RemoteDevice?>(null) }
     var confirmLeave by remember { mutableStateOf(false) }
     var forceUnpairOffer by remember { mutableStateOf<String?>(null) }
@@ -678,6 +680,7 @@ fun ChargeLinkApp(
                         restrictiveOem = restrictiveOem,
                         onOpenServerSetup = { showServerDialog = true },
                         onOpenGuide = { showGuideSheet = true },
+                        onOpenLicenses = { showLicenseSheet = true },
                         onDeviceNameChange = { deviceNameDraft = it },
                         onSaveDeviceName = {
                             val cleaned = deviceNameDraft.trim()
@@ -759,6 +762,10 @@ fun ChargeLinkApp(
             onOpenServerSetup = { showServerDialog = true },
             onOpenDevicesTab = { selectedTab = 1 },
         )
+    }
+
+    if (showLicenseSheet) {
+        LicenseSheet(onDismiss = { showLicenseSheet = false })
     }
 
     if (showServerDialog) {

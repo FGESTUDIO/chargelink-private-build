@@ -152,3 +152,11 @@
 "security_https_guard" = "已启用强制 HTTPS 与内网 SSRF 地址拦截";
 "security_pair_lock" = "一次性 10 分钟邀请码与房间自动锁定";
 "msg_peer_removed" = "已移出“%@”并吊销其访问权限";
+
+"about_license_badge" = "MIT License 开源项目";
+"about_btn_licenses" = "查看开源协议与第三方许可";
+"license_sheet_title" = "开源协议与第三方许可";
+"license_mit_heading" = "本项目协议：MIT License";
+"license_mit_summary" = "允许免费使用、自托管、二次修改开发、自由分发及商业使用；唯一要求是在副本或重要衍生部分中保留 FGESTUDIO 原版权声明与 MIT 许可文本。软件按“现状”提供，不附带担保责任。";
+"license_brand_note" = "源代码采用 MIT 协议开源；FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）工作室名称及官方 Logo 归 FGESTUDIO 所有。";
+"license_third_party_heading" = "第三方开源组件与协议清单";
