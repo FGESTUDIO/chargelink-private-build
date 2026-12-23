@@ -51,7 +51,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,23 +69,27 @@ import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 fun SetupGuideSheet(
     serverConfigured: Boolean,
     paired: Boolean,
+    notificationsReady: Boolean,
     onDismiss: () -> Unit,
     onOpenServerSetup: () -> Unit,
     onOpenDevicesTab: () -> Unit,
+    onOpenSettingsTab: () -> Unit,
 ) {
     val glass = LocalGlassPalette.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val guideUrl = stringResource(R.string.guide_url)
     var expandedStep by remember {
         mutableIntStateOf(
             when {
                 !serverConfigured -> 1
                 !paired -> 3
+                !notificationsReady -> 4
                 else -> 1
             },
         )
     }
-    var commandCopied by remember { mutableStateOf(false) }
+    var linkCopied by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -144,6 +150,25 @@ fun SetupGuideSheet(
                 }
             }
 
+            // 10-second plain-language flow summary pill
+            val flowShape = RoundedCornerShape(14.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(flowShape)
+                    .background(glass.accentContainer)
+                    .border(0.85.dp, glass.accent.copy(alpha = 0.28f), flowShape)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.guide_flow_hint),
+                    color = glass.ink,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 16.5.sp,
+                )
+            }
+
             GuideStepAccordion(
                 stepNumber = 1,
                 title = stringResource(R.string.guide_step1_title),
@@ -156,48 +181,9 @@ fun SetupGuideSheet(
                     text = stringResource(R.string.guide_step1_detail),
                     color = glass.inkSecondary,
                     fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
+                    lineHeight = 18.5.sp,
                 )
-                val cmdShape = RoundedCornerShape(12.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(cmdShape)
-                        .background(glass.chipFill)
-                        .border(0.8.dp, glass.divider, cmdShape)
-                        .liquidPressable(
-                            onClick = {
-                                val cm = context.getSystemService(ClipboardManager::class.java)
-                                cm?.setPrimaryClip(ClipData.newPlainText("ChargeLink Setup", "cd backend && npm run setup"))
-                                commandCopied = true
-                            },
-                        )
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "cd backend && npm run setup",
-                        color = glass.ink,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = if (commandCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = stringResource(R.string.guide_step1_copy_cmd),
-                        tint = glass.accent,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-                if (commandCopied) {
-                    Text(
-                        text = stringResource(R.string.guide_step1_copied),
-                        color = glass.accent,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                OutlinedButton(
+                Button(
                     onClick = {
                         runCatching {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(guideUrl)))
@@ -205,18 +191,49 @@ fun SetupGuideSheet(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(13.dp),
-                    border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(vertical = 11.dp),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.guide_step1_open_doc),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("ChargeLink Guide", guideUrl))
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        linkCopied = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.45f)),
+                ) {
+                    Icon(
+                        imageVector = if (linkCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = null,
                         tint = glass.accent,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.guide_step1_open_doc),
+                        text = stringResource(R.string.guide_step1_copy_link),
                         color = glass.accent,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (linkCopied) {
+                    Text(
+                        text = stringResource(R.string.guide_step1_copied),
+                        color = glass.accent,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -236,6 +253,22 @@ fun SetupGuideSheet(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                 )
+                val urlSampleShape = RoundedCornerShape(11.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(urlSampleShape)
+                        .background(glass.chipFill)
+                        .border(0.8.dp, glass.divider, urlSampleShape)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = "https://charge-link-api.xxxx.workers.dev",
+                        color = glass.inkSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
                 Button(
                     onClick = {
                         onDismiss()
@@ -277,6 +310,37 @@ fun SetupGuideSheet(
                 ) {
                     Text(
                         text = stringResource(R.string.guide_step3_action),
+                        color = glass.ink,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            GuideStepAccordion(
+                stepNumber = 4,
+                title = stringResource(R.string.guide_step4_title),
+                summary = stringResource(R.string.guide_step4_summary),
+                done = notificationsReady,
+                expanded = expandedStep == 4,
+                onToggle = { expandedStep = if (expandedStep == 4) 0 else 4 },
+            ) {
+                Text(
+                    text = stringResource(R.string.guide_step4_detail),
+                    color = glass.inkSecondary,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                )
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenSettingsTab()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.dp, glass.divider),
+                ) {
+                    Text(
+                        text = stringResource(R.string.guide_step4_action),
                         color = glass.ink,
                         fontWeight = FontWeight.SemiBold,
                     )

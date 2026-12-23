@@ -758,9 +758,11 @@ fun ChargeLinkApp(
         SetupGuideSheet(
             serverConfigured = serverConfigured,
             paired = paired,
+            notificationsReady = chargeNotificationsReady,
             onDismiss = { showGuideSheet = false },
             onOpenServerSetup = { showServerDialog = true },
             onOpenDevicesTab = { selectedTab = 1 },
+            onOpenSettingsTab = { selectedTab = 2 },
         )
     }
 
