@@ -169,14 +169,14 @@ final class AppPreferences: @unchecked Sendable {
         set { lock.withLock { defaults.set(newValue, forKey: Keys.monitorEnabled) } }
     }
 
-    var roomCode: String? {
+    private(set) var roomCode: String? {
         get { lock.withLock { defaults.string(forKey: Keys.roomCode) } }
-        private set { lock.withLock { defaults.set(newValue, forKey: Keys.roomCode) } }
+        set { lock.withLock { defaults.set(newValue, forKey: Keys.roomCode) } }
     }
 
-    var authToken: String? {
+    private(set) var authToken: String? {
         get { lock.withLock { readSecret(key: Keys.authToken) } }
-        private set { lock.withLock { writeSecret(newValue, key: Keys.authToken) } }
+        set { lock.withLock { writeSecret(newValue, key: Keys.authToken) } }
     }
 
     var isPaired: Bool {
