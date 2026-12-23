@@ -42,41 +42,34 @@
 
 ---
 
-### Step 2: Deploy Your Private Relay in Cloudflare Browser UI (~3 Minutes)
+### Step 2: 1-Click Deploy to Cloudflare (~2 Minutes, Auto-Creates KV!)
 
-No Node.js or CLI needed — just click in your browser:
+> **💡 Lazy Shortcut:** Open **[`docs/tools/firebase-key-helper.html`](tools/firebase-key-helper.html)** locally in your browser (100% offline, zero uploads):
+> 1. Drag & drop the Firebase Service Account `.json` from Step 1 to auto-extract all 3 secret fields with 1-click Copy buttons.
+> 2. Click **Generate** to create a strong `SERVER_ACCESS_KEY`.
+> 3. Click the official **Deploy to Cloudflare** button below:
 
-1. Open **[Cloudflare Dashboard](https://dash.cloudflare.com/)** and sign in.
-2. **Create a free KV store**: Go to **Storage & Databases → KV** → **Create a namespace** → name it **`CHARGE_ROOMS`** → **Add**.
-3. **Create your Worker**: Go to **Workers & Pages** → **Create** → **Start with Hello World!** → name it **`charge-link-api`** → **Deploy**.
-4. **Paste the Worker code**:
-   - Click **Edit code**.
-   - Open **[backend/src/worker.js](../backend/src/worker.js)** in this repository and click **Copy raw file**.
-   - Replace everything in Cloudflare's editor with the copied code and click **Deploy**.
-5. **Attach KV & Firebase Secrets**:
-   - Return to the Worker overview → open **Settings**.
-   - Under **Bindings** → **Add → KV namespace** → Variable name: **`CHARGE_ROOMS`**, KV namespace: **`CHARGE_ROOMS`** → Save.
-   - Under **Variables and Secrets** → **Add** (choose type **Secret** for all 4):
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/FGESTUDIO/chargelink-private-build/tree/main/backend)
 
-| Secret Name (Exact) | Value to Paste |
+1. Sign in to your free Cloudflare account and authorize GitHub when prompted.
+2. Cloudflare **automatically creates and binds the `CHARGE_ROOMS` KV namespace** and prompts you for the 4 secrets right on the deploy page:
+
+| Secret Name | Value to Paste |
 | :--- | :--- |
-| `FIREBASE_PROJECT_ID` | `project_id` from Step 1 |
-| `FIREBASE_CLIENT_EMAIL` | `client_email` from Step 1 |
-| `FIREBASE_PRIVATE_KEY` | Full `private_key` string from Step 1 |
-| `SERVER_ACCESS_KEY` | *(Recommended)* Any private password you choose to block strangers |
+| `FIREBASE_PROJECT_ID` | Extracted `project_id` from the offline helper |
+| `FIREBASE_CLIENT_EMAIL` | Extracted `client_email` from the offline helper |
+| `FIREBASE_PRIVATE_KEY` | Full `private_key` block from the offline helper |
+| `SERVER_ACCESS_KEY` | *(Recommended)* Private password so strangers cannot use your quota |
 
-6. Click **Deploy** to apply the secrets, then open `https://<your-worker-url>/health` in your browser.
+3. Click **Deploy**, then open `https://<your-worker-url>/health` in your browser.
 
 > ✅ **Checkpoint:** You should see `"ok": true` and `"firebaseConfigured": true`. You can now safely delete the downloaded service account key file from your desktop.
 
 <details>
-<summary>💻 Developer Shortcut: One-command interactive CLI deploy (Node.js 20+)</summary>
+<summary>🛠️ Alternative: Manual Cloudflare Dashboard paste / CLI setup</summary>
 
-```bash
-cd backend
-npm install
-npm run setup
-```
+1. In [Cloudflare Dashboard](https://dash.cloudflare.com/), create a KV namespace named **`CHARGE_ROOMS`**, create a Hello World Worker named **`charge-link-api`**, replace its code with [backend/src/worker.js](../backend/src/worker.js), bind **`CHARGE_ROOMS`**, and add the 4 secrets above.
+2. Or with Node.js 20+: `cd backend && npm install && npm run setup`.
 
 </details>
 
@@ -104,14 +97,16 @@ npm run setup
 
 ---
 
-### Step 4: Connect, Pair & Keep Background Monitoring Alive (~1 Minute)
+### Step 4: Scan QR to Configure & Pair Every Phone in 3 Seconds!
 
-1. Open **ChargeLink** → tap **1. Connect Server** on the Home Quick-Start bar (or **Settings → Self-Hosted Backend**).
-2. Tap the **Paste icon** to paste your `https://….workers.dev` URL, enter your `SERVER_ACCESS_KEY` if set, tap **Test Connection**, and **Save**.
-3. Go to **Devices**:
-   - Tap **Create Pairing Group** on Phone A to get an 8-character code (tap the code card to copy).
-   - Paste the code on Phone B and tap **Join**. Tap **Send Test Alert** to verify!
-4. Go to **Settings → Background & Notification Diagnostics** → disable Battery Optimization (and allow Auto-Start on Huawei/Honor/Xiaomi/OPPO/vivo/OnePlus) so lock-screen alerts never sleep.
+1. **Phone A (scan your PC screen)**:
+   - Paste your `https://….workers.dev` URL into Step 3 of **[`firebase-key-helper.html`](tools/firebase-key-helper.html)** to display your personal setup QR code.
+   - Open **ChargeLink** → tap **Scan Setup QR (3-Sec)** → scan the QR to auto-save your Worker URL & Access Key!
+   - Go to **Devices** → tap **Create Pairing Group** → tap **Show Setup & Pairing QR**.
+2. **Phone B / C / D / E (Android or iPhone — scan Phone A)**:
+   - Open **ChargeLink** on your other phone → tap **Scan Setup QR (3-Sec)** and point it at Phone A's QR code.
+   - Server URL, Access Key, and 8-character pairing code are **all applied and joined automatically in 3 seconds**! Tap **Send Test Alert** to verify.
+3. Go to **Settings → Background & Notification Diagnostics** → disable Battery Optimization (and allow Auto-Start on Huawei/Honor/Xiaomi/OPPO/vivo/OnePlus) so lock-screen alerts never sleep.
 
 ---
 

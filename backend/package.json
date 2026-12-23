@@ -8,7 +8,27 @@
     "test": "node test/worker-smoke.mjs && node test/worker-reminders.mjs && node test/deploy-existing.mjs",
     "setup": "node scripts/setup.mjs",
     "deploy:check": "wrangler deploy --dry-run",
-    "deploy": "node scripts/deploy-existing.mjs"
+    "deploy": "npx wrangler deploy",
+    "deploy:existing": "node scripts/deploy-existing.mjs"
+  },
+  "cloudflare": {
+    "bindings": {
+      "CHARGE_ROOMS": {
+        "description": "Automatic KV storage for ChargeLink device pairing rooms (auto-created by Cloudflare)."
+      },
+      "FIREBASE_PROJECT_ID": {
+        "description": "Copy `project_id` from your Firebase Service Account JSON (use our offline helper tool in `docs/tools/firebase-key-helper.html`)."
+      },
+      "FIREBASE_CLIENT_EMAIL": {
+        "description": "Copy `client_email` from your Firebase Service Account JSON."
+      },
+      "FIREBASE_PRIVATE_KEY": {
+        "description": "Copy the full `private_key` value (including `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----`) from your Firebase Service Account JSON."
+      },
+      "SERVER_ACCESS_KEY": {
+        "description": "Recommended: choose any private passphrase (e.g. 16+ characters) so only your own phones can use this Worker. Leave blank to allow open access."
+      }
+    }
   },
   "devDependencies": {
     "wrangler": "^4.33.1"

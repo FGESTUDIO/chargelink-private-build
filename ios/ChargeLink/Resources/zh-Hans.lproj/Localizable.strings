@@ -160,3 +160,23 @@
 "license_mit_summary" = "允许免费使用、自托管、二次修改开发、自由分发及商业使用；唯一要求是在副本或重要衍生部分中保留 FGESTUDIO 原版权声明与 MIT 许可文本。软件按“现状”提供，不附带担保责任。";
 "license_brand_note" = "源代码采用 MIT 协议开源；FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）工作室名称及官方 Logo 归 FGESTUDIO 所有。";
 "license_third_party_heading" = "第三方开源组件与协议清单";
+
+"common_done" = "完成";
+"qr_btn_scan" = "扫码 3 秒一键配置";
+"qr_btn_scan_pair" = "扫码一键配对 / 克隆配置";
+"qr_btn_share" = "生成配置与配对二维码";
+"qr_btn_share_server" = "生成配置二维码";
+"qr_scan_prompt" = "对准另一台手机或电脑助手上的 ChargeLink 二维码";
+"qr_share_title" = "扫一扫 · 3 秒克隆配置";
+"qr_share_subtitle" = "用你的另一台 Android 或 iPhone 打开充电互联扫此码，自动填好服务器与口令";
+"qr_includes_server" = "已包含 Cloudflare Worker 网址";
+"qr_includes_key" = "已包含私密访问口令（SERVER_ACCESS_KEY）";
+"qr_includes_code" = "已附带配对码：";
+"qr_btn_attach_invite" = "附带 8 位一次性邀请码（扫码顺便自动配对）";
+"qr_privacy_warning" = "此二维码包含你的服务器配置与访问口令，请仅给自己或家人设备扫描，不要发到公开群聊。";
+"qr_camera_unavailable" = "当前设备无法调用摄像头，请手动粘贴配置。";
+"qr_camera_denied" = "尚未授予相机权限，请在系统设置中开启相机权限后重试。";
+"msg_qr_server_applied" = "扫码成功：已自动填入服务器配置";
+"msg_qr_server_and_joined" = "扫码成功：已自动配置服务器并完成配对！";
+"msg_qr_invalid" = "未识别到有效的 ChargeLink 配置二维码";
+"msg_qr_unsafe_url" = "已拦截不安全的网址：仅允许公网 https:// 服务器";

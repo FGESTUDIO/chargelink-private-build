@@ -31,13 +31,14 @@ ChargeLink is built with the following open-source libraries and developer tools
 | **AndroidX Jetpack Compose & Material 3** (`androidx.compose.*`) | Declarative UI, Liquid Glass animations & icons | **Apache License 2.0** | https://developer.android.com/jetpack/compose |
 | **AndroidX Core / Activity / Fragment / Lifecycle** (`androidx.core`, `androidx.activity`, `androidx.fragment`, `androidx.lifecycle`) | Android system & lifecycle bindings | **Apache License 2.0** | https://developer.android.com/jetpack/androidx |
 | **Firebase Android SDK** (`com.google.firebase:firebase-bom`, `firebase-messaging`) | Optional FCM push messaging client | **Apache License 2.0** | https://github.com/firebase/firebase-android-sdk |
+| **ZXing & ZXing Android Embedded** (`com.google.zxing:core`, `com.journeyapps:zxing-android-embedded`) | Offline QR code generation & GMS-free scanning | **Apache License 2.0** | https://github.com/journeyapps/zxing-android-embedded |
 | **JUnit 4** (`junit:junit`) | Unit tests only (not bundled in APK) | **Eclipse Public License 1.0** | https://junit.org/junit4/ |
 
 ### iOS App (`ios/`)
 | Component / 组件 | Scope / 用途 | License / 开源协议 | Upstream / 项目主页 |
 | :--- | :--- | :--- | :--- |
 | **Firebase iOS SDK** (`FirebaseCore`, `FirebaseMessaging`) | Optional FCM / APNs bridge | **Apache License 2.0** | https://github.com/firebase/firebase-ios-sdk |
-| **Apple Platform Frameworks** (`SwiftUI`, `AppIntents`, `UserNotifications`, `Security`, `Combine`) | System UI, Shortcuts & Keychain | Apple Platform SDK | https://developer.apple.com |
+| **Apple Platform Frameworks** (`SwiftUI`, `AppIntents`, `UserNotifications`, `Security`, `Combine`, `CoreImage`, `AVFoundation`) | System UI, Shortcuts, Keychain & native QR | Apple Platform SDK | https://developer.apple.com |
 
 ### Self-Hosted Backend (`backend/`)
 | Component / 组件 | Scope / 用途 | License / 开源协议 | Upstream / 项目主页 |

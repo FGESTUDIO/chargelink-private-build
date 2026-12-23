@@ -11,6 +11,8 @@ struct ContentView: View {
     @State private var showServerSetup: Bool = false
     @State private var showShortcutsGuide: Bool = false
     @State private var showLicenseSheet: Bool = false
+    @State private var showQRScanner: Bool = false
+    @State private var showQRShare: Bool = false
     @State private var joinCode: String = ""
     @State private var confirmUnpair: Bool = false
     @State private var forceUnpairError: String? = nil
@@ -61,7 +63,16 @@ struct ContentView: View {
         }
         .preferredColorScheme(vm.preferredColorScheme)
         .sheet(isPresented: $showServerSetup) {
-            ServerSetupSheet(initialUrl: vm.backendUrl, initialKey: vm.serverAccessKey) { url, key in
+            ServerSetupSheet(
+                initialUrl: vm.backendUrl,
+                initialKey: vm.serverAccessKey,
+                onScanQR: {
+                    showServerSetup = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        showQRScanner = true
+                    }
+                }
+            ) { url, key in
                 vm.saveServer(url: url, accessKey: key)
                 showServerSetup = false
             }
@@ -71,6 +82,31 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showLicenseSheet) {
             OpenSourceLicenseSheet()
+        }
+        .sheet(isPresented: $showQRScanner) {
+            QRScannerSheet { scanned in
+                Task {
+                    let shouldOpenDevices = await vm.applyScannedQR(scanned)
+                    if shouldOpenDevices {
+                        selectedTab = 1
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showQRShare) {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let validInvite = vm.activeInvite.flatMap { $0.expiresAt > nowMs ? $0 : nil }
+            let code = validInvite?.inviteCode ?? (vm.paired && vm.remoteDevices.isEmpty && vm.roomCode.count == 8 ? vm.roomCode : nil)
+            QRShareSheet(
+                backendUrl: vm.backendUrl,
+                accessKey: vm.serverAccessKey,
+                pairingCode: code,
+                paired: vm.paired,
+                busy: vm.busy,
+                onGenerateInvite: {
+                    Task { await vm.generateInvite() }
+                }
+            )
         }
         .alert(NSLocalizedString("unpair_dialog_title", comment: ""), isPresented: $confirmUnpair) {
             Button(NSLocalizedString("unpair_btn_keep", comment: ""), role: .cancel) {}
@@ -335,11 +371,26 @@ struct ContentView: View {
                 Text(NSLocalizedString("devices_need_server_desc", comment: ""))
                     .font(.system(size: 13))
                     .foregroundStyle(p.inkSecondary)
-                Button(NSLocalizedString("setup_banner_action", comment: "")) {
-                    showServerSetup = true
+                Button {
+                    showQRScanner = true
+                } label: {
+                    Label(NSLocalizedString("qr_btn_scan", comment: ""), systemImage: "qrcode.viewfinder")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(p.accent)
+
+                Button {
+                    showServerSetup = true
+                } label: {
+                    Text(NSLocalizedString("setup_banner_action", comment: ""))
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
             }
         } else if !vm.paired {
             LiquidGlassCard(strong: true) {
@@ -359,6 +410,18 @@ struct ContentView: View {
                         .padding(.vertical, 12)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(p.accent)
+                .disabled(vm.busy)
+
+                Button {
+                    showQRScanner = true
+                } label: {
+                    Label(NSLocalizedString("qr_btn_scan_pair", comment: ""), systemImage: "qrcode.viewfinder")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.bordered)
                 .tint(p.accent)
                 .disabled(vm.busy)
 
@@ -462,6 +525,18 @@ struct ContentView: View {
                     .disabled(vm.busy)
                 }
 
+                Button {
+                    showQRShare = true
+                } label: {
+                    Label(NSLocalizedString("qr_btn_share", comment: ""), systemImage: "qrcode")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.bordered)
+                .tint(p.accent)
+                .disabled(vm.busy)
+
                 if vm.remoteDevices.isEmpty {
                     Text(NSLocalizedString("connected_no_peers", comment: ""))
                         .font(.system(size: 13.5))
@@ -549,6 +624,23 @@ struct ContentView: View {
             }
             .buttonStyle(.bordered)
             .tint(p.accent)
+
+            Button {
+                if vm.isServerConfigured {
+                    showQRShare = true
+                } else {
+                    showQRScanner = true
+                }
+            } label: {
+                Label(
+                    NSLocalizedString(vm.isServerConfigured ? "qr_btn_share_server" : "qr_btn_scan", comment: ""),
+                    systemImage: vm.isServerConfigured ? "qrcode" : "qrcode.viewfinder"
+                )
+                .font(.system(size: 14, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            }
+            .buttonStyle(.bordered)
         }
 
         LiquidGlassCard {
@@ -684,11 +776,18 @@ struct ServerSetupSheet: View {
     @State private var health: HealthStatus?
     @State private var errorText: String?
 
+    let onScanQR: () -> Void
     let onSave: (String, String) -> Void
 
-    init(initialUrl: String, initialKey: String, onSave: @escaping (String, String) -> Void) {
+    init(
+        initialUrl: String,
+        initialKey: String,
+        onScanQR: @escaping () -> Void = {},
+        onSave: @escaping (String, String) -> Void
+    ) {
         _urlInput = State(initialValue: initialUrl)
         _keyInput = State(initialValue: initialKey)
+        self.onScanQR = onScanQR
         self.onSave = onSave
     }
 
@@ -698,6 +797,15 @@ struct ServerSetupSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button {
+                        onScanQR()
+                    } label: {
+                        Label(NSLocalizedString("qr_btn_scan", comment: ""), systemImage: "qrcode.viewfinder")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                }
+
                 Section(header: Text(NSLocalizedString("server_url_label", comment: ""))) {
                     TextField("https://charge-link-api.your-subdomain.workers.dev", text: $urlInput)
                         .keyboardType(.URL)

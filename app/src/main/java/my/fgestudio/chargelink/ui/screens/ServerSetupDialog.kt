@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -71,6 +72,7 @@ fun ServerSetupDialog(
     initialAccessKey: String,
     onDismiss: () -> Unit,
     onOpenGuide: () -> Unit = {},
+    onScanQr: () -> Unit = {},
     onSave: (url: String, accessKey: String) -> Unit,
 ) {
     val glass = LocalGlassPalette.current
@@ -132,7 +134,7 @@ fun ServerSetupDialog(
                 lineHeight = 19.sp,
             )
 
-            // Beginner-friendly 3-step guide banner inside dialog
+            // Beginner-friendly zero-code guide banner inside dialog
             val guideChipShape = RoundedCornerShape(14.dp)
             Row(
                 modifier = Modifier
@@ -162,6 +164,31 @@ fun ServerSetupDialog(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
+                )
+            }
+
+            // 3-second QR setup shortcut (scan from another phone or PC helper)
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onScanQr()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.55f)),
+                contentPadding = PaddingValues(vertical = 11.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.QrCodeScanner,
+                    contentDescription = null,
+                    tint = glass.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.qr_btn_scan),
+                    color = glass.accent,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
 

@@ -286,4 +286,23 @@
     <string name="license_third_party_heading">Third-Party Open-Source Components</string>
     <string name="license_open_repo">View Source on GitHub</string>
     <string name="repo_url">https://github.com/FGESTUDIO/chargelink-private-build</string>
+
+    <!-- 3-Second QR Setup & Pairing -->
+    <string name="qr_btn_scan">Scan Setup QR (3-Sec)</string>
+    <string name="qr_btn_scan_pair">Scan QR to Pair / Clone Setup</string>
+    <string name="qr_btn_share">Show Setup &amp; Pairing QR</string>
+    <string name="qr_btn_share_server">Show Setup QR</string>
+    <string name="qr_scan_prompt">Point camera at a ChargeLink QR code on your other phone or PC helper</string>
+    <string name="qr_share_title">Scan to Clone Setup</string>
+    <string name="qr_share_subtitle">Scan this QR with ChargeLink on another Android or iPhone to auto-fill server &amp; key</string>
+    <string name="qr_includes_server">Includes Cloudflare Worker URL</string>
+    <string name="qr_includes_key">Includes private Access Key</string>
+    <string name="qr_includes_code">Includes pairing code:</string>
+    <string name="qr_btn_attach_invite">Attach 8-char invite code (auto-pair on scan)</string>
+    <string name="qr_privacy_warning">This QR contains your server URL and Access Key. Only scan with your own devices.</string>
+    <string name="msg_qr_server_applied">QR scanned: server configuration saved</string>
+    <string name="msg_qr_server_and_joined">QR scanned: server configured &amp; paired!</string>
+    <string name="msg_qr_code_filled">Pairing code scanned — joining group…</string>
+    <string name="msg_qr_invalid">Not a valid ChargeLink setup QR code</string>
+    <string name="msg_qr_unsafe_url">Blocked unsafe URL: only public https:// servers are allowed</string>
 </resources>
