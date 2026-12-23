@@ -180,3 +180,4 @@
 "msg_qr_server_and_joined" = "QR scanned: server configured & paired!";
 "msg_qr_invalid" = "Not a valid ChargeLink setup QR code";
 "msg_qr_unsafe_url" = "Blocked unsafe URL: only public https:// servers are allowed";
+"msg_test_queued_direct" = "Test alert queued via Direct Link for %d device(s) (~20s delivery)";

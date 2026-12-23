@@ -98,13 +98,14 @@ fun PeerDeviceItem(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // Row 1: Icon + Full Device Name + Battery % + Remove button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(38.dp)
                     .background(iconBg, CircleShape)
                     .border(0.8.dp, iconAccent.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center,
@@ -113,93 +114,105 @@ fun PeerDeviceItem(
                     imageVector = deviceIconVector(device.icon),
                     contentDescription = null,
                     tint = iconAccent,
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
 
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = device.name,
-                        color = glass.ink,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Text(
-                        text = if (device.platform == "ios") "iOS" else "Android",
-                        color = glass.inkSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (glass.isDark) Color(0x22FFFFFF) else Color(0x140D1F19))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                    if (device.charging) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = if (reached) glass.warning else glass.accent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                val stateLabel = when {
-                    reached -> stringResource(R.string.device_state_reached)
-                    device.charging -> stringResource(R.string.device_state_charging)
-                    else -> stringResource(R.string.device_state_idle)
-                }
-                val pushLabel = if (device.pushReady) {
-                    stringResource(R.string.device_push_ready)
-                } else {
-                    stringResource(R.string.device_push_pending)
-                }
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
                 Text(
-                    text = "$stateLabel · $relative · $pushLabel",
-                    color = if (!device.pushReady) glass.danger else if (stale) glass.warning else glass.inkSecondary,
-                    fontSize = 12.sp,
+                    text = device.name,
+                    color = glass.ink,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (device.charging) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = if (reached) glass.warning else glass.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
 
             Spacer(Modifier.width(8.dp))
 
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "${device.batteryLevel}%",
-                    color = if (reached) glass.warning else glass.ink,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = stringResource(R.string.device_target_short, device.threshold),
-                    color = glass.inkSecondary,
-                    fontSize = 11.sp,
-                )
-            }
+            Text(
+                text = "${device.batteryLevel}%",
+                color = if (reached) glass.warning else glass.ink,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+            )
+
             if (onRemove != null) {
+                Spacer(Modifier.width(2.dp))
                 IconButton(
                     onClick = onRemove,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(30.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PersonRemove,
                         contentDescription = stringResource(R.string.device_remove_cd),
                         tint = glass.danger.copy(alpha = 0.85f),
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
+        }
+
+        // Row 2: Status & freshness (full width) + Platform badge + Target %
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val stateLabel = when {
+                reached -> stringResource(R.string.device_state_reached)
+                device.charging -> stringResource(R.string.device_state_charging)
+                else -> stringResource(R.string.device_state_idle)
+            }
+            val channelLabel = when {
+                device.pushReady -> stringResource(R.string.device_push_ready)
+                !stale -> stringResource(R.string.device_direct_ready)
+                else -> stringResource(R.string.device_push_pending)
+            }
+            Text(
+                text = "$stateLabel · $relative · $channelLabel",
+                color = when {
+                    reached -> glass.warning
+                    stale -> glass.warning
+                    else -> glass.inkSecondary
+                },
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (device.platform == "ios") "iOS" else "Android",
+                color = glass.inkSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (glass.isDark) Color(0x22FFFFFF) else Color(0x140D1F19))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            Text(
+                text = stringResource(R.string.device_target_short, device.threshold),
+                color = glass.inkSecondary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
 
         // Sleek battery bar with threshold tick marker

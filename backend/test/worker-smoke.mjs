@@ -93,7 +93,7 @@ assert.equal(room.body.devices.length, 3);
 assert.equal(room.body.protocolVersion, 3);
 assert.ok(room.body.devices.every((device) => !("authHash" in device)));
 
-// 7. Alert & status-refresh without registered targets
+// 7. Alert & status-refresh without registered targets (Direct-Poll mode)
 const alert = await call("/v1/alerts", {
   token: created.body.authToken,
   body: {
@@ -107,7 +107,44 @@ const alert = await call("/v1/alerts", {
 });
 assert.equal(alert.status, 200);
 assert.equal(alert.body.sent, 0);
+assert.equal(alert.body.queuedForPoll, 2);
 assert.equal(alert.body.reason, "no_registered_targets");
+
+// Peer device-2 sees the direct-poll alert; sender device-1 does not
+const peerPoll = await call(`/v1/rooms/${created.body.roomCode}`, {
+  method: "GET",
+  token: joined.body.authToken,
+});
+assert.equal(peerPoll.status, 200);
+assert.equal(peerPoll.body.activeAlerts.length, 1);
+assert.equal(peerPoll.body.activeAlerts[0].eventId, "session-1");
+assert.equal(peerPoll.body.activeAlerts[0].sourceDeviceId, "device-1");
+
+const senderPoll = await call(`/v1/rooms/${created.body.roomCode}`, {
+  method: "GET",
+  token: created.body.authToken,
+});
+assert.equal(senderPoll.body.activeAlerts.length, 0);
+
+// Unplugging immediately clears the direct-poll alert
+const unplugRes = await call("/v1/devices/update", {
+  token: created.body.authToken,
+  body: {
+    roomCode: created.body.roomCode,
+    deviceId: "device-1",
+    deviceName: "Main Phone",
+    batteryLevel: 95,
+    threshold: 95,
+    charging: false,
+    observedAt: Date.now(),
+  },
+});
+assert.equal(unplugRes.status, 200);
+const afterUnplugPoll = await call(`/v1/rooms/${created.body.roomCode}`, {
+  method: "GET",
+  token: joined.body.authToken,
+});
+assert.equal(afterUnplugPoll.body.activeAlerts.length, 0);
 
 const statusRefreshWithoutPush = await call("/v1/status-requests", {
   token: created.body.authToken,

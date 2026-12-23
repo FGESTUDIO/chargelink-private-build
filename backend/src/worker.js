@@ -249,23 +249,55 @@ async function joinRoom(request, env) {
 async function getRoom(request, env, rawCode) {
   const bearerToken = requireBearerToken(request);
   const code = normalizeRoomCode(rawCode);
-  const { room } = await loadAuthenticatedRoom(request, env, code, bearerToken);
+  const { room, device: caller } = await loadAuthenticatedRoom(request, env, code, bearerToken);
+  const now = Date.now();
 
-  const devices = await Promise.all(
+  const entries = await Promise.all(
     Object.values(room.devices).map(async (device) => {
       const [state, push] = await Promise.all([
         loadDeviceState(env, code, device),
         loadPushRegistration(env, code, device),
       ]);
-      return publicDevice(state, Boolean(push?.token && push.token.length >= 20));
+      return { device, state, push };
     }),
   );
+
+  const devices = entries.map(({ state, push }) =>
+    publicDevice(state, Boolean(push?.token && push.token.length >= 20)),
+  );
+
+  // Direct-poll alert feed for clients without Firebase FCM (e.g. open-source public APK).
+  const activeAlerts = [];
+  for (const { device, state } of entries) {
+    if (device.id === caller.id) continue;
+    const alert = state.activeAlert;
+    if (!alert || typeof alert.eventId !== "string") continue;
+    const maxAgeMs = alert.testAlert ? 2 * 60 * 1000 : 15 * 60 * 1000;
+    if (now - (alert.createdAt || 0) > maxAgeMs) continue;
+    if (!alert.testAlert) {
+      if (!state.charging) continue;
+      if ((alert.observedAt || 0) < (state.observedAt || 0)) continue;
+    }
+    activeAlerts.push({
+      eventId: alert.eventId,
+      sourceDeviceId: device.id,
+      sourceDeviceName: alert.sourceDeviceName || state.name,
+      batteryLevel: alert.batteryLevel ?? state.batteryLevel ?? 0,
+      threshold: alert.threshold ?? state.threshold ?? 95,
+      sessionId: alert.sessionId || "",
+      observedAt: alert.observedAt || state.observedAt || 0,
+      testAlert: Boolean(alert.testAlert),
+      createdAt: alert.createdAt || 0,
+    });
+  }
+
   return json({
     roomCode: code,
     devices,
+    activeAlerts,
     maxDevices: MAX_DEVICES,
     protocolVersion: PROTOCOL_VERSION,
-    serverNow: Date.now(),
+    serverNow: now,
   });
 }
 
@@ -326,6 +358,9 @@ async function updateDevice(request, env) {
     } else if (body.monitorEnabled === false) {
       nextState.charging = false;
       nextState.sessionId = null;
+    }
+    if (ending || !nextState.charging) {
+      nextState.activeAlert = null;
     }
     if (sessionId !== undefined) nextState.sessionId = sessionId;
     if (typeof body.protocolVersion === "number" && body.protocolVersion >= 2) {
@@ -417,6 +452,7 @@ async function handleShortcutBattery(request, env) {
       threshold,
       charging: false,
       sessionId: null,
+      activeAlert: null,
       observedAt,
       lastSeen: now,
     });
@@ -645,20 +681,31 @@ async function dispatchThresholdAlert({
     )
   ).filter((target) => typeof target.token === "string" && target.token.length >= 20);
 
+  const activeAlert = {
+    eventId,
+    sourceDeviceId: source.id,
+    sourceDeviceName: sourceName,
+    batteryLevel: level,
+    threshold,
+    sessionId: sessionId || "",
+    observedAt,
+    testAlert: Boolean(testAlert),
+    createdAt: Date.now(),
+  };
+
   if (targets.length === 0) {
-    if (!testAlert) {
-      await mergeChargingAlertState(env, code, source, {
-        name: sourceName,
-        batteryLevel: level,
-        threshold,
-        observedAt,
-        sessionId,
-        eventId: null,
-        testAlert: false,
-      });
-    }
+    await mergeChargingAlertState(env, code, source, {
+      name: sourceName,
+      batteryLevel: level,
+      threshold,
+      observedAt,
+      sessionId,
+      eventId,
+      testAlert,
+      activeAlert: candidates.length > 0 ? activeAlert : null,
+    });
     console.warn({ event: "charge_alert_no_targets", candidateCount: candidates.length });
-    return { sent: 0, reason: "no_registered_targets" };
+    return { sent: 0, queuedForPoll: candidates.length, reason: "no_registered_targets" };
   }
 
   const collapseKey = await safeCollapseKey("charging", source.id);
@@ -715,10 +762,11 @@ async function dispatchThresholdAlert({
     sessionId,
     eventId,
     testAlert,
+    activeAlert,
   });
 
   console.log({ event: "charge_alert_sent", targetCount: targets.length, sent });
-  return { sent };
+  return { sent, queuedForPoll: Math.max(0, candidates.length - sent) };
 }
 
 async function mergeChargingAlertState(env, code, source, patch) {
@@ -729,7 +777,11 @@ async function mergeChargingAlertState(env, code, source, patch) {
     : recent;
 
   if (patch.testAlert) {
-    await saveDeviceState(env, code, { ...latest, recentEventIds: nextEvents });
+    await saveDeviceState(env, code, {
+      ...latest,
+      recentEventIds: nextEvents,
+      activeAlert: patch.activeAlert ?? latest.activeAlert ?? null,
+    });
     return;
   }
 
@@ -737,7 +789,7 @@ async function mergeChargingAlertState(env, code, source, patch) {
   const isNewer = patch.observedAt >= (latest.observedAt || 0);
   if (cycleStopped || !isNewer) {
     // Only persist dedup eventId; never resurrect charging: true over a newer unplug.
-    await saveDeviceState(env, code, { ...latest, recentEventIds: nextEvents });
+    await saveDeviceState(env, code, { ...latest, recentEventIds: nextEvents, activeAlert: null });
     return;
   }
 
@@ -751,6 +803,7 @@ async function mergeChargingAlertState(env, code, source, patch) {
     sessionId: patch.sessionId,
     lastSeen: Date.now(),
     recentEventIds: nextEvents,
+    activeAlert: patch.activeAlert ?? latest.activeAlert ?? null,
   });
 }
 

@@ -293,6 +293,8 @@ final class ChargeLinkViewModel: ObservableObject {
             )
             if (res.sent ?? 0) > 0 {
                 showBanner(String(format: NSLocalizedString("msg_test_sent", comment: ""), res.sent ?? 1))
+            } else if (res.queuedForPoll ?? 0) > 0 {
+                showBanner(String(format: NSLocalizedString("msg_test_queued_direct", comment: ""), res.queuedForPoll ?? 1))
             } else {
                 showBanner(NSLocalizedString("msg_test_no_targets", comment: ""), error: true)
             }

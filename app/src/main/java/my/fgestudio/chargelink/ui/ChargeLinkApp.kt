@@ -97,11 +97,13 @@ import my.fgestudio.chargelink.ui.qr.QrCodeUtils
 import my.fgestudio.chargelink.ui.screens.DevicesScreen
 import my.fgestudio.chargelink.ui.screens.HomeScreen
 import my.fgestudio.chargelink.ui.screens.LicenseSheet
+import my.fgestudio.chargelink.ui.screens.OneClickDeployDialog
 import my.fgestudio.chargelink.ui.screens.QrShareDialog
 import my.fgestudio.chargelink.ui.screens.ServerSetupDialog
 import my.fgestudio.chargelink.ui.screens.SettingsScreen
 import my.fgestudio.chargelink.ui.screens.SetupGuideSheet
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
+import java.net.URI
 import java.util.UUID
 
 @Composable
@@ -121,6 +123,7 @@ fun ChargeLinkApp(
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showServerDialog by remember { mutableStateOf(false) }
+    var showOneClickDeploy by remember { mutableStateOf(false) }
     var showGuideSheet by remember { mutableStateOf(false) }
     var showLicenseSheet by remember { mutableStateOf(false) }
     var showQrShareDialog by remember { mutableStateOf(false) }
@@ -305,7 +308,23 @@ fun ChargeLinkApp(
                     maxDevices = result.value.maxDevices
                     val peers = result.value.devices.filter { it.id != preferences.deviceId }
                     applyRemoteDevices(peers)
-                    if (peers.isNotEmpty() && peers.none { it.pushReady }) {
+                    result.value.activeAlerts.forEach { alert ->
+                        if (alert.sourceDeviceId != preferences.deviceId) {
+                            RemoteAlertTracker.show(
+                                context = context,
+                                sourceId = alert.sourceDeviceId,
+                                sourceName = alert.sourceDeviceName,
+                                level = alert.batteryLevel,
+                                threshold = alert.threshold,
+                                sessionId = alert.sessionId,
+                                revision = alert.observedAt,
+                                eventId = alert.eventId,
+                                sentAt = alert.createdAt,
+                                test = alert.testAlert,
+                            )
+                        }
+                    }
+                    if (BuildConfig.FIREBASE_CONFIGURED && peers.isNotEmpty() && peers.none { it.pushReady }) {
                         showMessage(context.getString(R.string.msg_peer_push_not_ready), true)
                     }
                 }
@@ -368,6 +387,22 @@ fun ChargeLinkApp(
                             maxDevices = status.value.maxDevices
                             latestDevices = status.value.devices.filter { it.id != preferences.deviceId }
                             applyRemoteDevices(latestDevices)
+                            status.value.activeAlerts.forEach { alert ->
+                                if (alert.sourceDeviceId != preferences.deviceId) {
+                                    RemoteAlertTracker.show(
+                                        context = context,
+                                        sourceId = alert.sourceDeviceId,
+                                        sourceName = alert.sourceDeviceName,
+                                        level = alert.batteryLevel,
+                                        threshold = alert.threshold,
+                                        sessionId = alert.sessionId,
+                                        revision = alert.observedAt,
+                                        eventId = alert.eventId,
+                                        sentAt = alert.createdAt,
+                                        test = alert.testAlert,
+                                    )
+                                }
+                            }
                             nowMs = System.currentTimeMillis()
                             remoteResponded = latestDevices.any { device ->
                                 device.id !in previousIds || device.lastSeen > (previousLastSeen[device.id] ?: 0L)
@@ -388,6 +423,7 @@ fun ChargeLinkApp(
                     latestDevices.isEmpty() -> showMessage(context.getString(R.string.msg_waiting_peer))
                     remoteResponded -> showMessage(context.getString(R.string.msg_status_refreshed))
                     !remoteRefreshSupported -> showMessage(context.getString(R.string.msg_refresh_unsupported), true)
+                    requestedCount == 0 && !BuildConfig.FIREBASE_CONFIGURED -> showMessage(context.getString(R.string.msg_status_refreshed_direct))
                     requestedCount == 0 -> showMessage(context.getString(R.string.msg_peer_cannot_wake), true)
                     else -> showMessage(context.getString(R.string.msg_peer_no_response), true)
                 }
@@ -654,6 +690,7 @@ fun ChargeLinkApp(
                         nowMs = nowMs,
                         onJoinCodeChange = { joinCode = it },
                         onOpenServerSetup = { showServerDialog = true },
+                        onOpenOneClickDeploy = { showOneClickDeploy = true },
                         onScanQr = { launchQrScan() },
                         onShareQr = { showQrShareDialog = true },
                         onCreateRoom = {
@@ -734,6 +771,9 @@ fun ChargeLinkApp(
                                                 result.value.sent > 0 -> showMessage(
                                                     context.getString(R.string.msg_test_sent, result.value.sent),
                                                 )
+                                                result.value.queuedForPoll > 0 -> showMessage(
+                                                    context.getString(R.string.msg_test_queued_direct, result.value.queuedForPoll),
+                                                )
                                                 result.value.duplicate -> showMessage(context.getString(R.string.msg_test_duplicate))
                                                 else -> showMessage(context.getString(R.string.msg_test_no_targets), true)
                                             }
@@ -766,6 +806,7 @@ fun ChargeLinkApp(
                         silentMode = silentMode,
                         restrictiveOem = restrictiveOem,
                         onOpenServerSetup = { showServerDialog = true },
+                        onOpenOneClickDeploy = { showOneClickDeploy = true },
                         onOpenGuide = { showGuideSheet = true },
                         onOpenLicenses = { showLicenseSheet = true },
                         onScanQr = { launchQrScan() },
@@ -850,6 +891,7 @@ fun ChargeLinkApp(
             notificationsReady = chargeNotificationsReady,
             onDismiss = { showGuideSheet = false },
             onOpenServerSetup = { showServerDialog = true },
+            onOpenOneClickDeploy = { showOneClickDeploy = true },
             onOpenDevicesTab = { selectedTab = 1 },
             onOpenSettingsTab = { selectedTab = 2 },
         )
@@ -877,6 +919,44 @@ fun ChargeLinkApp(
         )
     }
 
+    if (showOneClickDeploy) {
+        val guessedName = remember(backendUrl) {
+            runCatching {
+                val host = URI(backendUrl).host.orEmpty()
+                if (host.endsWith(".workers.dev")) host.substringBefore('.') else "charge-link-api"
+            }.getOrDefault("charge-link-api").ifBlank { "charge-link-api" }
+        }
+        OneClickDeployDialog(
+            initialWorkerName = guessedName,
+            initialAccessKey = serverAccessKey,
+            onDismiss = { showOneClickDeploy = false },
+            onDeployed = { deployedUrl, deployedKey, upgraded ->
+                val urlChanged = deployedUrl != backendUrl
+                backendUrl = deployedUrl
+                serverAccessKey = deployedKey
+                preferences.backendUrl = deployedUrl
+                preferences.serverAccessKey = deployedKey
+                showOneClickDeploy = false
+                if (urlChanged) {
+                    PushTokenRegistrar.invalidateCache(context)
+                    if (paired) {
+                        clearLocalPairing(context.getString(R.string.msg_server_changed_unpaired))
+                    } else {
+                        showMessage(context.getString(R.string.msg_deploy_created, deployedUrl))
+                    }
+                } else {
+                    showMessage(
+                        context.getString(
+                            if (upgraded) R.string.msg_deploy_upgraded else R.string.msg_deploy_created,
+                            deployedUrl,
+                        ),
+                    )
+                    if (paired) refreshRoom()
+                }
+            },
+        )
+    }
+
     if (showServerDialog) {
         ServerSetupDialog(
             initialUrl = backendUrl,
@@ -884,6 +964,7 @@ fun ChargeLinkApp(
             onDismiss = { showServerDialog = false },
             onOpenGuide = { showGuideSheet = true },
             onScanQr = { launchQrScan() },
+            onOpenOneClickDeploy = { showOneClickDeploy = true },
             onSave = { newUrl, newKey ->
                 val urlChanged = newUrl != backendUrl
                 backendUrl = newUrl

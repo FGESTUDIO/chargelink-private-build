@@ -74,6 +74,7 @@ fun DevicesScreen(
     nowMs: Long,
     onJoinCodeChange: (String) -> Unit,
     onOpenServerSetup: () -> Unit,
+    onOpenOneClickDeploy: () -> Unit,
     onScanQr: () -> Unit,
     onShareQr: () -> Unit,
     onCreateRoom: () -> Unit,
@@ -104,14 +105,32 @@ fun DevicesScreen(
                     },
                 )
                 Button(
-                    onClick = onScanQr,
+                    onClick = onOpenOneClickDeploy,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(vertical = 14.dp),
                 ) {
-                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.deploy_btn_entry), fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = onScanQr,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.55f)),
+                    contentPadding = PaddingValues(vertical = 13.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCodeScanner,
+                        contentDescription = null,
+                        tint = glass.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.qr_btn_scan), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = stringResource(R.string.qr_btn_scan),
+                        color = glass.accent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
                 OutlinedButton(
                     onClick = onOpenServerSetup,
@@ -133,10 +152,10 @@ fun DevicesScreen(
         if (!firebaseConfigured) {
             LiquidGlassCard {
                 Text(
-                    text = stringResource(R.string.devices_firebase_warning),
-                    color = glass.warning,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    text = stringResource(R.string.devices_direct_mode_banner),
+                    color = glass.accent,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.5.sp,
                 )
             }
         }
