@@ -79,6 +79,7 @@ fun SettingsScreen(
     silentMode: Boolean,
     restrictiveOem: Boolean,
     onOpenServerSetup: () -> Unit,
+    onOpenOneClickDeploy: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenLicenses: () -> Unit,
     onScanQr: () -> Unit,
@@ -142,14 +143,26 @@ fun SettingsScreen(
                         if (firebaseConfigured) {
                             stringResource(R.string.settings_firebase_built_in)
                         } else {
-                            stringResource(R.string.settings_firebase_missing)
+                            stringResource(R.string.device_direct_ready)
                         },
                     )
                 }
                 Text(
                     text = metaParts.joinToString(" · "),
-                    color = if (firebaseConfigured) glass.inkSecondary else glass.warning,
+                    color = glass.inkSecondary,
                     fontSize = 11.5.sp,
+                )
+            }
+
+            Button(
+                onClick = onOpenOneClickDeploy,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 11.dp),
+            ) {
+                Text(
+                    text = stringResource(if (serverReady) R.string.deploy_btn_upgrade else R.string.deploy_btn_entry),
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
 

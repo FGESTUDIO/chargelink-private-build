@@ -171,6 +171,7 @@ class BackendClient(
     ) { json ->
         AlertResult(
             sent = json.optInt("sent", 0),
+            queuedForPoll = json.optInt("queuedForPoll", 0),
             duplicate = json.optBoolean("duplicate", false),
             reason = json.optString("reason").takeIf { it.isNotBlank() },
         )
@@ -220,8 +221,31 @@ class BackendClient(
                     )
                 }
             }
+            val alertsJson = json.optJSONArray("activeAlerts") ?: JSONArray()
+            val activeAlerts = buildList {
+                for (index in 0 until alertsJson.length()) {
+                    val item = alertsJson.optJSONObject(index) ?: continue
+                    val eventId = item.optString("eventId", "").trim()
+                    val sourceId = item.optString("sourceDeviceId", "").trim()
+                    if (eventId.isEmpty() || sourceId.isEmpty()) continue
+                    add(
+                        DirectAlert(
+                            eventId = eventId,
+                            sourceDeviceId = sourceId,
+                            sourceDeviceName = item.optString("sourceDeviceName", "Device"),
+                            batteryLevel = item.optInt("batteryLevel", 0).coerceIn(0, 100),
+                            threshold = item.optInt("threshold", 95).coerceIn(50, 100),
+                            sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
+                            observedAt = item.optLong("observedAt", 0L),
+                            testAlert = item.optBoolean("testAlert", false),
+                            createdAt = item.optLong("createdAt", System.currentTimeMillis()),
+                        ),
+                    )
+                }
+            }
             RoomStatus(
                 devices = devices,
+                activeAlerts = activeAlerts,
                 maxDevices = json.optInt("maxDevices", 5),
                 protocolVersion = json.optInt("protocolVersion", 1),
                 serverNow = json.optLong("serverNow", System.currentTimeMillis()),

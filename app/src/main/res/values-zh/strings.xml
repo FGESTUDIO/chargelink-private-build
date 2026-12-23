@@ -305,4 +305,32 @@
     <string name="msg_qr_code_filled">已识别 8 位配对码，正在加入配对组…</string>
     <string name="msg_qr_invalid">未识别到有效的 ChargeLink 配置二维码</string>
     <string name="msg_qr_unsafe_url">已拦截不安全的网址：仅允许公网 https:// 服务器</string>
+
+    <!-- App 内原生一键部署 / 升级 Worker 与免 Firebase 直连模式 -->
+    <string name="device_direct_ready">直连通道在线</string>
+    <string name="devices_direct_mode_banner">⚡ 免 Firebase 直连提醒已启用：无需重新打包也能收发跨设备提醒（请保持后台守护开启，约 20 秒内送达）。如需原生系统推送，按教程填 Firebase 后打包即可。</string>
+    <string name="msg_test_queued_direct">测试提醒已通过直连通道下发给 %1$d 台设备（约 20 秒内响铃）</string>
+    <string name="msg_status_refreshed_direct">已同步云端最新状态（免 Firebase 直连模式）</string>
+    <string name="deploy_btn_entry">☁️ App 内一键部署 / 升级 Worker</string>
+    <string name="deploy_btn_upgrade">☁️ 一键升级 / 重新部署 Worker</string>
+    <string name="deploy_dialog_title">App 内一键部署 / 升级 Worker</string>
+    <string name="deploy_dialog_subtitle">无需进网页粘贴代码！自动建 CHARGE_ROOMS 数据库或无损升级你原有的 Worker（自动保留旧密钥与配对数据）。</string>
+    <string name="deploy_btn_get_token">去 Cloudflare 生成 API Token（选 Edit Cloudflare Workers 模板）</string>
+    <string name="deploy_token_tip">提示：点上方打开 Cloudflare → Create Token → 选「Edit Cloudflare Workers」模板 → Account Resources 选 All accounts → 生成后复制粘到下方即可。</string>
+    <string name="deploy_token_label">Cloudflare API Token</string>
+    <string name="deploy_token_placeholder">粘贴 Cloudflare 生成的 Token</string>
+    <string name="deploy_worker_name_label">Worker 名称</string>
+    <string name="deploy_worker_name_hint">填你原有的名字（默认 charge-link-api）即可自动热升级并保留旧数据</string>
+    <string name="deploy_access_key_label">私密访问口令（可选 · 推荐设置）</string>
+    <string name="deploy_access_key_placeholder">留空则保持原设置；点右侧魔棒可随机生成</string>
+    <string name="deploy_btn_gen_key">随机生成强口令</string>
+    <string name="deploy_btn_pick_firebase">可选：导入 Firebase 服务账号 JSON（不选也能用免 Firebase 直连提醒）</string>
+    <string name="deploy_firebase_loaded">已导入 Firebase 项目：%1$s</string>
+    <string name="deploy_firebase_json_invalid">这不是有效的 Firebase 服务账号私钥 JSON（缺少 project_id / client_email / private_key）。</string>
+    <string name="deploy_privacy_note">安全承诺：API Token 仅在本次内存直连 api.cloudflare.com 使用，绝不保存到本地，也不经过任何第三方服务器。</string>
+    <string name="deploy_starting">正在准备部署…</string>
+    <string name="deploy_btn_start">一键部署 / 升级</string>
+    <string name="deploy_btn_working">正在部署…</string>
+    <string name="msg_deploy_created">部署成功！已自动配置你的私人 Worker：%1$s</string>
+    <string name="msg_deploy_upgraded">Worker 升级成功（原有 KV 与密钥已完整保留）！</string>
 </resources>

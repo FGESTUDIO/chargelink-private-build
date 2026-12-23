@@ -27,6 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import my.fgestudio.chargelink.BuildConfig
 import my.fgestudio.chargelink.MainActivity
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.ApiResult
@@ -127,6 +128,7 @@ class BatteryMonitorService : Service() {
                 pollRemoteThresholds()
                 delay(
                     when {
+                        !BuildConfig.FIREBASE_CONFIGURED -> DIRECT_POLL_INTERVAL_MS
                         fastFallback -> FALLBACK_POLL_INTERVAL_MS
                         modernBackend -> IDLE_POLL_INTERVAL_MS
                         else -> LEGACY_IDLE_POLL_INTERVAL_MS
@@ -322,11 +324,32 @@ class BatteryMonitorService : Service() {
         if (result !is ApiResult.Success) return
         modernBackend = result.value.protocolVersion >= 2
         fastFallback = false
+
+        // 1. Direct-poll alerts from Worker (works without Firebase / google-services.json, including test alerts!)
+        val deliveredSourceIds = mutableSetOf<String>()
+        result.value.activeAlerts.forEach { alert ->
+            if (alert.sourceDeviceId == preferences.deviceId) return@forEach
+            deliveredSourceIds += alert.sourceDeviceId
+            RemoteAlertTracker.show(
+                context = this,
+                sourceId = alert.sourceDeviceId,
+                sourceName = alert.sourceDeviceName,
+                level = alert.batteryLevel,
+                threshold = alert.threshold,
+                sessionId = alert.sessionId,
+                revision = alert.observedAt,
+                eventId = alert.eventId,
+                sentAt = alert.createdAt,
+                test = alert.testAlert,
+            )
+        }
+
+        // 2. Reconcile charging state & clear notifications immediately upon unplug
         result.value.devices.filter { it.id != preferences.deviceId }.forEach { device ->
             if (!device.charging) {
                 RemoteAlertTracker.stopped(this, device.id, device.sessionId, device.observedAt)
             } else if (device.batteryLevel >= device.threshold) {
-                if (RemoteAlertTracker.hasRecentThresholdPush(device.id)) return@forEach
+                if (device.id in deliveredSourceIds || RemoteAlertTracker.hasRecentThresholdPush(device.id)) return@forEach
                 val age = result.value.serverNow - device.lastSeen
                 if (age in 0..REMOTE_STATUS_MAX_AGE_MS) {
                     fastFallback = true
@@ -404,6 +427,7 @@ class BatteryMonitorService : Service() {
         private const val MONITOR_NOTIFICATION_ID = 101
         private const val DISCONNECT_GUARD_MS = 2_500L
         private const val PLUG_IN_DEBOUNCE_MS = 4_000L
+        private const val DIRECT_POLL_INTERVAL_MS = 20_000L
         private const val FALLBACK_POLL_INTERVAL_MS = 60_000L
         private const val IDLE_POLL_INTERVAL_MS = 15 * 60_000L
         private const val LEGACY_IDLE_POLL_INTERVAL_MS = 5 * 60_000L

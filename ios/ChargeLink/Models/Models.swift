@@ -49,6 +49,7 @@ struct RoomStatus: Codable, Sendable {
 struct AlertResult: Codable, Sendable {
     let ok: Bool?
     let sent: Int?
+    let queuedForPoll: Int?
     let duplicate: Bool?
     let reason: String?
 }

@@ -305,4 +305,32 @@
     <string name="msg_qr_code_filled">Pairing code scanned — joining group…</string>
     <string name="msg_qr_invalid">Not a valid ChargeLink setup QR code</string>
     <string name="msg_qr_unsafe_url">Blocked unsafe URL: only public https:// servers are allowed</string>
+
+    <!-- In-App 1-Click Cloudflare Worker Deploy / Upgrade & Direct-Poll Mode -->
+    <string name="device_direct_ready">Direct link active</string>
+    <string name="devices_direct_mode_banner">⚡ Firebase-free Direct Alert mode active: alerts &amp; unplug cancels work right out of the box (~20s poll while background monitor is on). Add Firebase later anytime for instant FCM wake-ups.</string>
+    <string name="msg_test_queued_direct">Test alert queued via Direct Link for %1$d device(s) (~20s delivery)</string>
+    <string name="msg_status_refreshed_direct">Synced latest cloud status (Direct Link mode)</string>
+    <string name="deploy_btn_entry">☁️ 1-Click Deploy / Upgrade Worker In-App</string>
+    <string name="deploy_btn_upgrade">☁️ Upgrade / Redeploy Worker In-App</string>
+    <string name="deploy_dialog_title">In-App Worker Deploy &amp; Upgrade</string>
+    <string name="deploy_dialog_subtitle">No dashboard copy-paste needed! Auto-creates CHARGE_ROOMS KV or safely upgrades your existing Worker while preserving all KV data &amp; secrets.</string>
+    <string name="deploy_btn_get_token">Create Cloudflare API Token (Edit Cloudflare Workers template)</string>
+    <string name="deploy_token_tip">Tip: Open Cloudflare → Create Token → pick the \"Edit Cloudflare Workers\" template → set Account Resources to All accounts → paste the token below.</string>
+    <string name="deploy_token_label">Cloudflare API Token</string>
+    <string name="deploy_token_placeholder">Paste your Cloudflare API Token</string>
+    <string name="deploy_worker_name_label">Worker Name</string>
+    <string name="deploy_worker_name_hint">Use your existing Worker name (default: charge-link-api) to upgrade in place</string>
+    <string name="deploy_access_key_label">Private Access Key (Optional · Recommended)</string>
+    <string name="deploy_access_key_placeholder">Leave blank to keep existing; tap wand to generate</string>
+    <string name="deploy_btn_gen_key">Generate strong key</string>
+    <string name="deploy_btn_pick_firebase">Optional: Import Firebase Service Account JSON (Direct mode works without it)</string>
+    <string name="deploy_firebase_loaded">Firebase project loaded: %1$s</string>
+    <string name="deploy_firebase_json_invalid">Invalid Firebase Service Account JSON (missing project_id, client_email, or private_key).</string>
+    <string name="deploy_privacy_note">Privacy: Your API Token is used strictly in memory directly against api.cloudflare.com and is NEVER saved to disk.</string>
+    <string name="deploy_starting">Preparing deployment…</string>
+    <string name="deploy_btn_start">Deploy / Upgrade Now</string>
+    <string name="deploy_btn_working">Deploying…</string>
+    <string name="msg_deploy_created">Deployed! Auto-configured your Worker: %1$s</string>
+    <string name="msg_deploy_upgraded">Worker upgraded safely (existing KV &amp; secrets preserved)!</string>
 </resources>

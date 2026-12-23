@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -72,6 +73,7 @@ fun SetupGuideSheet(
     notificationsReady: Boolean,
     onDismiss: () -> Unit,
     onOpenServerSetup: () -> Unit,
+    onOpenOneClickDeploy: () -> Unit = {},
     onOpenDevicesTab: () -> Unit,
     onOpenSettingsTab: () -> Unit,
 ) {
@@ -185,22 +187,44 @@ fun SetupGuideSheet(
                 )
                 Button(
                     onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(guideUrl)))
-                        }
+                        onDismiss()
+                        onOpenOneClickDeploy()
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(13.dp),
                     contentPadding = PaddingValues(vertical = 11.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        imageVector = Icons.Rounded.CloudUpload,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
+                        text = stringResource(R.string.deploy_btn_entry),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(guideUrl)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp),
+                    border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.45f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = glass.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
                         text = stringResource(R.string.guide_step1_open_doc),
+                        color = glass.accent,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }

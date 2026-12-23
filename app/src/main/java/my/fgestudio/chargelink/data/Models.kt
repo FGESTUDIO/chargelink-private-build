@@ -35,8 +35,21 @@ data class RemoteDevice(
     val sessionId: String? = null,
 )
 
+data class DirectAlert(
+    val eventId: String,
+    val sourceDeviceId: String,
+    val sourceDeviceName: String,
+    val batteryLevel: Int,
+    val threshold: Int,
+    val sessionId: String? = null,
+    val observedAt: Long = 0L,
+    val testAlert: Boolean = false,
+    val createdAt: Long = 0L,
+)
+
 data class RoomStatus(
     val devices: List<RemoteDevice>,
+    val activeAlerts: List<DirectAlert> = emptyList(),
     val maxDevices: Int = 5,
     val protocolVersion: Int = 1,
     val serverNow: Long = System.currentTimeMillis(),
@@ -58,6 +71,7 @@ data class BatterySnapshot(
 
 data class AlertResult(
     val sent: Int,
+    val queuedForPoll: Int = 0,
     val duplicate: Boolean,
     val reason: String?,
 )

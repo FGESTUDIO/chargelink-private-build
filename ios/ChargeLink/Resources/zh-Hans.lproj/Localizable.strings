@@ -180,3 +180,4 @@
 "msg_qr_server_and_joined" = "扫码成功：已自动配置服务器并完成配对！";
 "msg_qr_invalid" = "未识别到有效的 ChargeLink 配置二维码";
 "msg_qr_unsafe_url" = "已拦截不安全的网址：仅允许公网 https:// 服务器";
+"msg_test_queued_direct" = "测试提醒已通过直连通道下发给 %d 台设备（约 20 秒内响铃）";

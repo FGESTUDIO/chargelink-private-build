@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -73,6 +74,7 @@ fun ServerSetupDialog(
     onDismiss: () -> Unit,
     onOpenGuide: () -> Unit = {},
     onScanQr: () -> Unit = {},
+    onOpenOneClickDeploy: () -> Unit = {},
     onSave: (url: String, accessKey: String) -> Unit,
 ) {
     val glass = LocalGlassPalette.current
@@ -164,6 +166,28 @@ fun ServerSetupDialog(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
+                )
+            }
+
+            // In-app 1-click deploy or upgrade Worker shortcut
+            Button(
+                onClick = {
+                    onDismiss()
+                    onOpenOneClickDeploy()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(vertical = 11.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudUpload,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.deploy_btn_entry),
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
 
