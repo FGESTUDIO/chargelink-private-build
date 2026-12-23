@@ -1,6 +1,12 @@
-# ChargeLink（充电互联）自托管部署教程
+# ChargeLink（充电互联）自托管保姆级教程
 
-本教程将一步步带你用**你自己的免费 Firebase 和 Cloudflare 账号**部署 ChargeLink，并编译出只属于你的 Android 安装包（**无需本地安装 Android Studio**）。
+> **给新手的一句话说明**：你不需要买服务器、也不需要懂编程，全程使用 **Firebase 免费版 + Cloudflare 免费版**，照着下面 3 步做，约 **5–10 分钟**就能拥有只属于你自己的跨设备防过充提醒通道（无需本地装 Android Studio / Xcode）。
+
+| 步骤 | 要做什么 | 完成后拿到什么 | 预计耗时 |
+| :--- | :--- | :--- | :--- |
+| **第 1 步** | 新建免费 Firebase 项目 | 推送配置文件 + 3 行推送密钥 | 约 3 分钟 |
+| **第 2 步** | 运行 `cd backend && npm run setup` 部署免费 Cloudflare 中转 | 一个 `https://xxx.workers.dev` 网址 | 约 2 分钟 |
+| **第 3 步** | 打开 App 粘贴网址测通，再用 8 位配对码连两台设备 | 插电达标提醒，拔电立刻停止 | 约 1 分钟 |
 
 ---
 

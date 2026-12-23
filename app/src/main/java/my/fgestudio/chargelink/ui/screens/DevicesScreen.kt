@@ -53,6 +53,7 @@ import my.fgestudio.chargelink.ui.components.GlassSectionHeader
 import my.fgestudio.chargelink.ui.components.LiquidGlassCard
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.PeerDeviceItem
+import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 import java.util.Locale
 
@@ -233,6 +234,7 @@ fun DevicesScreen(
                             .clip(codeBoxShape)
                             .background(glass.accentContainer)
                             .border(1.dp, glass.accent.copy(alpha = 0.4f), codeBoxShape)
+                            .liquidPressable(onClick = { onCopyCode(displayCode) })
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

@@ -239,4 +239,32 @@
     <string name="remove_peer_body">Its pairing token will be revoked immediately. It will need a new invite code to rejoin.</string>
     <string name="remove_peer_confirm">Remove Device</string>
     <string name="msg_peer_removed">Removed \"%1$s\" and revoked its access</string>
+
+    <!-- Beginner 3-Step Setup Guide & Quick-Start UX -->
+    <string name="guide_btn_cd">Open 3-step setup guide</string>
+    <string name="guide_title">3-Step Quick Setup</string>
+    <string name="guide_subtitle" formatted="false">About 5 minutes · 100% free · Runs on your own private cloud</string>
+    <string name="guide_step1_title">1. Deploy your free cloud relay</string>
+    <string name="guide_step1_summary">Cloudflare Workers (Free Tier) forwards charging alerts between your phones privately.</string>
+    <string name="guide_step1_detail">Run the one-line setup wizard on a computer, or follow our illustrated guide to deploy in your browser for free. When finished, copy your https://….workers.dev link.</string>
+    <string name="guide_step1_copy_cmd">Copy setup command</string>
+    <string name="guide_step1_copied">Command copied</string>
+    <string name="guide_step1_open_doc">Open Step-by-Step Guide</string>
+    <string name="guide_step2_title">2. Paste your server link &amp; test</string>
+    <string name="guide_step2_summary">Paste the workers.dev link into Server Settings and tap Test Connection.</string>
+    <string name="guide_step2_detail">If you set an Access Key during deployment, enter the same key so strangers cannot use your server. Seeing a green check means you are ready.</string>
+    <string name="guide_step2_action">Open Server Settings</string>
+    <string name="guide_step3_title">3. Pair devices &amp; allow notifications</string>
+    <string name="guide_step3_summary">Create an 8-character code on Phone A, enter it on Phone B (Android or iOS).</string>
+    <string name="guide_step3_detail">Allow notifications and disable battery optimization so lock-screen charging checks stay reliable. Plug in to test!</string>
+    <string name="guide_step3_action">Go to Device Pairing</string>
+    <string name="guide_done">Got It</string>
+    <string name="guide_url">https://github.com/FGESTUDIO/chargelink-private-build/blob/main/docs/SELF_HOSTING.md</string>
+    <string name="quickstart_title">Quick Start</string>
+    <string name="quickstart_guide_link">3-Step Guide</string>
+    <string name="quickstart_step_server">Connect Server</string>
+    <string name="quickstart_step_pair">Pair Device</string>
+    <string name="quickstart_step_notif">Allow Alerts</string>
+    <string name="server_need_help_guide">New here? Open the 3-step illustrated setup guide</string>
+    <string name="settings_open_guide">3-Step Setup Guide</string>
 </resources>

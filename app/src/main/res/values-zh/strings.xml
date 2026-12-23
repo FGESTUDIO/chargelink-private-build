@@ -239,4 +239,32 @@
     <string name="remove_peer_body">移出后该设备的配对令牌会立即失效，需要新的邀请码才能重新加入。</string>
     <string name="remove_peer_confirm">确认移出</string>
     <string name="msg_peer_removed">已移出“%1$s”并吊销其访问权限</string>
+
+    <!-- 新手 3 步配置向导与快捷引导 -->
+    <string name="guide_btn_cd">打开 3 步新手配置向导</string>
+    <string name="guide_title">3 步轻松上手</string>
+    <string name="guide_subtitle">约 5 分钟搞定 · 完全免费 · 数据只走你的私人通道</string>
+    <string name="guide_step1_title">第 1 步 · 准备免费云端中转</string>
+    <string name="guide_step1_summary">用自己的免费 Cloudflare 账号建一条私人通知通道，不经过任何第三方。</string>
+    <string name="guide_step1_detail">在电脑终端运行一行向导命令，或直接点下方按钮看中文图文保姆级教程。完成后会得到一个 https://xxx.workers.dev 开头的网址。</string>
+    <string name="guide_step1_copy_cmd">复制一键部署命令</string>
+    <string name="guide_step1_copied">命令已复制</string>
+    <string name="guide_step1_open_doc">查看完整图文教程</string>
+    <string name="guide_step2_title">第 2 步 · 粘入服务器网址并测通</string>
+    <string name="guide_step2_summary">把拿到的 workers.dev 网址粘进来，点「测试连接」亮绿灯就行。</string>
+    <string name="guide_step2_detail">如果你设置了访问口令，在这里填同一份口令防止陌生人蹭额度；没设就留空即可。</string>
+    <string name="guide_step2_action">去填写服务器地址</string>
+    <string name="guide_step3_title">第 3 步 · 两台设备配对并允许通知</string>
+    <string name="guide_step3_summary">手机 A 生成 8 位配对码 → 手机 B（安卓或 iPhone）输入配对码即可互通。</string>
+    <string name="guide_step3_detail">最后允许通知并关闭电池优化，锁屏充电达标就会自动提醒另一台设备，拔电立刻停止！</string>
+    <string name="guide_step3_action">前往设备配对</string>
+    <string name="guide_done">我知道了</string>
+    <string name="guide_url">https://github.com/FGESTUDIO/chargelink-private-build/blob/main/docs/SELF_HOSTING_CN.md</string>
+    <string name="quickstart_title">快速开始</string>
+    <string name="quickstart_guide_link">3 步图文向导</string>
+    <string name="quickstart_step_server">填服务器</string>
+    <string name="quickstart_step_pair">配对设备</string>
+    <string name="quickstart_step_notif">允许提醒</string>
+    <string name="server_need_help_guide">不知道网址从哪来？点我看 3 步极简图文教程</string>
+    <string name="settings_open_guide">3 步新手配置向导</string>
 </resources>

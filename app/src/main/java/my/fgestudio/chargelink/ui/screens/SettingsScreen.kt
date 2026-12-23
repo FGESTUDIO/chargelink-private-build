@@ -16,25 +16,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +55,7 @@ import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.ui.components.GlassSectionHeader
 import my.fgestudio.chargelink.ui.components.LiquidGlassCard
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
+import my.fgestudio.chargelink.ui.components.LiquidSegmentedBar
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 
 @Composable
@@ -81,6 +76,7 @@ fun SettingsScreen(
     silentMode: Boolean,
     restrictiveOem: Boolean,
     onOpenServerSetup: () -> Unit,
+    onOpenGuide: () -> Unit,
     onDeviceNameChange: (String) -> Unit,
     onSaveDeviceName: () -> Unit,
     onDeviceIconChange: (String) -> Unit,
@@ -151,24 +147,49 @@ fun SettingsScreen(
                 )
             }
 
-            OutlinedButton(
-                onClick = onOpenServerSetup,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.5f)),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null,
-                    tint = glass.accent,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.settings_server_btn_edit),
-                    color = glass.accent,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                OutlinedButton(
+                    onClick = onOpenServerSetup,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.5f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = null,
+                        tint = glass.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_server_btn_edit),
+                        color = glass.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenGuide,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, glass.divider),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                        contentDescription = null,
+                        tint = glass.ink,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.quickstart_guide_link),
+                        color = glass.ink,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
@@ -176,7 +197,6 @@ fun SettingsScreen(
         LiquidGlassCard {
             GlassSectionHeader(
                 title = stringResource(R.string.settings_device_title),
-                subtitle = stringResource(R.string.settings_device_subtitle),
             )
 
             OutlinedTextField(
@@ -188,38 +208,20 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(16.dp),
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    Triple("phone", stringResource(R.string.icon_phone), Icons.Rounded.PhoneAndroid),
-                    Triple("tablet", stringResource(R.string.icon_tablet), Icons.Rounded.TabletAndroid),
-                ).forEach { (key, label, icon) ->
-                    val selected = deviceIcon == key
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onDeviceIconChange(key) },
-                        leadingIcon = {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text(label, fontSize = 13.sp) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = glass.accentContainer,
-                            selectedLabelColor = glass.accent,
-                            selectedLeadingIconColor = glass.accent,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+            LiquidSegmentedBar(
+                options = listOf(
+                    "phone" to stringResource(R.string.icon_phone),
+                    "tablet" to stringResource(R.string.icon_tablet),
+                ),
+                selected = if (deviceIcon == "tablet") "tablet" else "phone",
+                onSelect = onDeviceIconChange,
+            )
 
             Button(
                 onClick = onSaveDeviceName,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(vertical = 13.dp),
+                contentPadding = PaddingValues(vertical = 12.dp),
             ) {
                 Text(stringResource(R.string.settings_device_save), fontWeight = FontWeight.SemiBold)
             }
@@ -229,35 +231,16 @@ fun SettingsScreen(
         LiquidGlassCard {
             GlassSectionHeader(
                 title = stringResource(R.string.settings_appearance_title),
-                subtitle = stringResource(R.string.settings_appearance_subtitle),
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    Triple(AppPreferences.THEME_SYSTEM, stringResource(R.string.theme_system), Icons.Rounded.SettingsBrightness),
-                    Triple(AppPreferences.THEME_DARK, stringResource(R.string.theme_dark), Icons.Rounded.DarkMode),
-                    Triple(AppPreferences.THEME_LIGHT, stringResource(R.string.theme_light), Icons.Rounded.LightMode),
-                ).forEach { (mode, label, icon) ->
-                    val selected = themeMode == mode
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onThemeModeChange(mode) },
-                        leadingIcon = {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
-                        },
-                        label = { Text(label, fontSize = 12.sp, maxLines = 1) },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = glass.accentContainer,
-                            selectedLabelColor = glass.accent,
-                            selectedLeadingIconColor = glass.accent,
-                        ),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+            LiquidSegmentedBar(
+                options = listOf(
+                    AppPreferences.THEME_SYSTEM to stringResource(R.string.theme_system),
+                    AppPreferences.THEME_DARK to stringResource(R.string.theme_dark),
+                    AppPreferences.THEME_LIGHT to stringResource(R.string.theme_light),
+                ),
+                selected = themeMode,
+                onSelect = onThemeModeChange,
+            )
         }
 
         // 4. Background Reliability & Notification Diagnostics Card

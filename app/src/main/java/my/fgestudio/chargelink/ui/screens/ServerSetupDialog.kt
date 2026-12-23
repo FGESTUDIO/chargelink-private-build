@@ -1,5 +1,6 @@
 package my.fgestudio.chargelink.ui.screens
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,7 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -40,7 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,6 +61,7 @@ import my.fgestudio.chargelink.data.ApiResult
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.HealthStatus
+import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.localizeApiError
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 
@@ -64,10 +70,12 @@ fun ServerSetupDialog(
     initialUrl: String,
     initialAccessKey: String,
     onDismiss: () -> Unit,
+    onOpenGuide: () -> Unit = {},
     onSave: (url: String, accessKey: String) -> Unit,
 ) {
     val glass = LocalGlassPalette.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     var urlInput by remember { mutableStateOf(initialUrl) }
@@ -94,7 +102,7 @@ fun ServerSetupDialog(
                 .background(
                     Brush.verticalGradient(
                         if (glass.isDark) {
-                            listOf(glass.heroFillTop, glass.heroFillBottom)
+                            listOf(glass.dockFillTop, glass.dockFillBottom)
                         } else {
                             listOf(glass.glassStrongTop, glass.glassStrongBottom)
                         },
@@ -124,6 +132,39 @@ fun ServerSetupDialog(
                 lineHeight = 19.sp,
             )
 
+            // Beginner-friendly 3-step guide banner inside dialog
+            val guideChipShape = RoundedCornerShape(14.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(guideChipShape)
+                    .background(glass.accentContainer)
+                    .border(0.8.dp, glass.accent.copy(alpha = 0.35f), guideChipShape)
+                    .liquidPressable(
+                        onClick = {
+                            onDismiss()
+                            onOpenGuide()
+                        },
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                    contentDescription = null,
+                    tint = glass.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.server_need_help_guide),
+                    color = glass.accent,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
             OutlinedTextField(
                 value = urlInput,
                 onValueChange = {
@@ -133,11 +174,36 @@ fun ServerSetupDialog(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.server_url_label)) },
-                placeholder = { Text("https://charge-link-api.your-subdomain.workers.dev") },
+                placeholder = { Text("https://charge-link-api.your-name.workers.dev") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 shape = RoundedCornerShape(14.dp),
                 isError = urlInput.isNotBlank() && !urlValid,
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            val cm = context.getSystemService(ClipboardManager::class.java)
+                            val clip = cm?.primaryClip
+                            val pasted = if (clip != null && clip.itemCount > 0) {
+                                clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
+                            } else {
+                                ""
+                            }
+                            if (pasted.isNotEmpty()) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                urlInput = pasted
+                                healthResult = null
+                                errorText = null
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentPaste,
+                            contentDescription = stringResource(R.string.common_paste),
+                            tint = glass.accent,
+                        )
+                    }
+                },
                 supportingText = if (urlInput.isNotBlank() && !urlValid) {
                     { Text(stringResource(R.string.server_url_https_only)) }
                 } else null,
