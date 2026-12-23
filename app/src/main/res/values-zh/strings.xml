@@ -267,4 +267,18 @@
     <string name="quickstart_step_notif">允许提醒</string>
     <string name="server_need_help_guide">不知道网址从哪来？点我看 3 步极简图文教程</string>
     <string name="settings_open_guide">3 步新手配置向导</string>
+
+    <!-- 开源协议与第三方许可 -->
+    <string name="about_license_badge">MIT License 开源项目</string>
+    <string name="about_btn_licenses">查看开源协议与第三方许可</string>
+    <string name="license_sheet_title">开源协议与第三方许可</string>
+    <string name="license_sheet_subtitle">采用 MIT License 开源 · FGESTUDIO 出品</string>
+    <string name="license_mit_heading">本项目协议：MIT License</string>
+    <string name="license_mit_summary">允许任何人免费使用、自托管、二次修改开发、自由分发及商业使用；唯一要求是在副本或重要衍生部分中保留 FGESTUDIO 原始版权声明与 MIT 许可文本。软件按“现状”提供，不附带担保责任。</string>
+    <string name="license_brand_note">品牌说明：源代码按 MIT 协议开源；FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）工作室名称及官方 Logo 归 FGESTUDIO 所有。</string>
+    <string name="license_toggle_full_text">展开查看 MIT 协议完整原文</string>
+    <string name="license_hide_full_text">收起 MIT 协议完整原文</string>
+    <string name="license_third_party_heading">第三方开源组件与协议清单</string>
+    <string name="license_open_repo">访问 GitHub 开源仓库</string>
+    <string name="repo_url">https://github.com/FGESTUDIO/chargelink-private-build</string>
 </resources>

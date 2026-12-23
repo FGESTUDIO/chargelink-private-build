@@ -109,6 +109,10 @@ Follow the complete step-by-step guide (covers both Android & iOS):
 
 ---
 
-## License
+## License & Open-Source Notices
 
-Released under the [MIT License](LICENSE).
+ChargeLink is open-sourced under the **[MIT License](LICENSE)** by **FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO)**.
+
+- **What you can do**: Free to use, self-host, modify, fork, redistribute, and use commercially.
+- **What is required**: Retain the original copyright notice (`FGESTUDIO`) and MIT License text in copies or substantial portions.
+- **Third-Party Libraries**: AndroidX Jetpack Compose, Kotlin Coroutines, and Firebase SDKs are licensed under **Apache-2.0**; Cloudflare Worker runtime has zero third-party runtime dependencies. See **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for the full list and brand notice.
