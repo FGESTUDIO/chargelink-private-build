@@ -24,6 +24,8 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +74,8 @@ fun DevicesScreen(
     nowMs: Long,
     onJoinCodeChange: (String) -> Unit,
     onOpenServerSetup: () -> Unit,
+    onScanQr: () -> Unit,
+    onShareQr: () -> Unit,
     onCreateRoom: () -> Unit,
     onJoinRoom: () -> Unit,
     onGenerateInvite: () -> Unit,
@@ -100,12 +104,27 @@ fun DevicesScreen(
                     },
                 )
                 Button(
-                    onClick = onOpenServerSetup,
+                    onClick = onScanQr,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(vertical = 14.dp),
                 ) {
-                    Text(stringResource(R.string.setup_banner_action), fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.qr_btn_scan), fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = onOpenServerSetup,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, glass.divider),
+                    contentPadding = PaddingValues(vertical = 13.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.setup_banner_action),
+                        color = glass.ink,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
             return@Column
@@ -153,6 +172,28 @@ fun DevicesScreen(
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                     HorizontalDivider(Modifier.weight(1f), color = glass.divider)
+                }
+
+                OutlinedButton(
+                    onClick = onScanQr,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.55f)),
+                    contentPadding = PaddingValues(vertical = 13.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCodeScanner,
+                        contentDescription = null,
+                        tint = glass.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.qr_btn_scan_pair),
+                        color = glass.accent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
 
                 OutlinedTextField(
@@ -288,6 +329,28 @@ fun DevicesScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
+                }
+
+                // 3-second QR clone & pair shortcut for adding Phone B (Android or iOS)
+                OutlinedButton(
+                    onClick = onShareQr,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.42f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = null,
+                        tint = glass.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.qr_btn_share),
+                        color = glass.accent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
 
                 if (remoteDevices.isEmpty()) {

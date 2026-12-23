@@ -160,3 +160,23 @@
 "license_mit_summary" = "Free to use, self-host, modify, redistribute, and use commercially. Copies or substantial portions must retain the FGESTUDIO copyright and MIT license notice. Provided as-is without warranty.";
 "license_brand_note" = "Source code is MIT-licensed. The FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) name and official logo remain the property of FGESTUDIO.";
 "license_third_party_heading" = "Third-Party Open-Source Components";
+
+"common_done" = "Done";
+"qr_btn_scan" = "Scan Setup QR (3-Sec)";
+"qr_btn_scan_pair" = "Scan QR to Pair / Clone Setup";
+"qr_btn_share" = "Show Setup & Pairing QR";
+"qr_btn_share_server" = "Show Setup QR";
+"qr_scan_prompt" = "Point camera at a ChargeLink QR code on another phone or PC helper";
+"qr_share_title" = "Scan to Clone Setup";
+"qr_share_subtitle" = "Scan with ChargeLink on another Android or iPhone to auto-fill server & key";
+"qr_includes_server" = "Includes Cloudflare Worker URL";
+"qr_includes_key" = "Includes private Access Key";
+"qr_includes_code" = "Includes pairing code:";
+"qr_btn_attach_invite" = "Attach 8-char invite code (auto-pair on scan)";
+"qr_privacy_warning" = "This QR contains your server URL and Access Key. Only scan with your own devices.";
+"qr_camera_unavailable" = "Camera is unavailable on this device. Please paste the configuration manually.";
+"qr_camera_denied" = "Camera permission is disabled. Enable Camera access in iOS Settings to scan QR codes.";
+"msg_qr_server_applied" = "QR scanned: server configuration saved";
+"msg_qr_server_and_joined" = "QR scanned: server configured & paired!";
+"msg_qr_invalid" = "Not a valid ChargeLink setup QR code";
+"msg_qr_unsafe_url" = "Blocked unsafe URL: only public https:// servers are allowed";

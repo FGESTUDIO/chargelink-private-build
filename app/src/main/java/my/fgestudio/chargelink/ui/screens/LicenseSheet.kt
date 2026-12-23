@@ -86,6 +86,11 @@ private val THIRD_PARTY_LICENSES = listOf(
         license = "Apache-2.0",
     ),
     ThirdPartyLicenseEntry(
+        name = "ZXing & ZXing Android Embedded",
+        detail = "ZXing Authors & JourneyApps · Offline QR encode/scan",
+        license = "Apache-2.0",
+    ),
+    ThirdPartyLicenseEntry(
         name = "ChargeLink Cloudflare Worker",
         detail = "FGESTUDIO · Zero runtime dependencies",
         license = "MIT",

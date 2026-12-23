@@ -286,4 +286,23 @@
     <string name="license_third_party_heading">第三方开源组件与协议清单</string>
     <string name="license_open_repo">访问 GitHub 开源仓库</string>
     <string name="repo_url">https://github.com/FGESTUDIO/chargelink-private-build</string>
+
+    <!-- 扫码 3 秒一键配置与配对 -->
+    <string name="qr_btn_scan">扫码 3 秒一键配置</string>
+    <string name="qr_btn_scan_pair">扫码一键配对 / 克隆配置</string>
+    <string name="qr_btn_share">生成配置与配对二维码</string>
+    <string name="qr_btn_share_server">生成配置二维码</string>
+    <string name="qr_scan_prompt">对准另一台手机或电脑助手上的 ChargeLink 二维码</string>
+    <string name="qr_share_title">扫一扫 · 3 秒克隆配置</string>
+    <string name="qr_share_subtitle">用你的另一台 Android 或 iPhone 打开充电互联扫此码，自动填好服务器与口令</string>
+    <string name="qr_includes_server">已包含 Cloudflare Worker 网址</string>
+    <string name="qr_includes_key">已包含私密访问口令（SERVER_ACCESS_KEY）</string>
+    <string name="qr_includes_code">已附带配对码：</string>
+    <string name="qr_btn_attach_invite">附带 8 位一次性邀请码（扫码顺便自动配对）</string>
+    <string name="qr_privacy_warning">此二维码包含你的服务器配置与访问口令，请仅给自己或家人设备扫描，不要发到公开群聊。</string>
+    <string name="msg_qr_server_applied">扫码成功：已自动填入服务器配置</string>
+    <string name="msg_qr_server_and_joined">扫码成功：已自动配置服务器并完成配对！</string>
+    <string name="msg_qr_code_filled">已识别 8 位配对码，正在加入配对组…</string>
+    <string name="msg_qr_invalid">未识别到有效的 ChargeLink 配置二维码</string>
+    <string name="msg_qr_unsafe_url">已拦截不安全的网址：仅允许公网 https:// 服务器</string>
 </resources>

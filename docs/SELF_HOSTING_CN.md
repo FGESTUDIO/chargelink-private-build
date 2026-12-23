@@ -47,54 +47,36 @@
 
 ---
 
-### 第 2 步：在 Cloudflare 网页建你的私人中转（约 3 分钟，零代码）
+### 第 2 步：一键部署到 Cloudflare（约 2 分钟，自动建 KV，零代码！）
 
-完全不用装 Node.js，全部在网页里点几下完成：
+> **💡 懒人神器**：下载并双击打开本仓库的离线小工具 **[`docs/tools/firebase-key-helper.html`](tools/firebase-key-helper.html)**（100% 断网本地运行，绝不上传密钥）：
+> 1. 把第 1 步下载的私钥 `.json` 文件**直接拖进网页**，自动帮你拆好 3 个字段并提供「一键复制」；
+> 2. 点一下「随机生成」自动生成私密口令 **`SERVER_ACCESS_KEY`**；
+> 3. 直接点网页里的橙色 **「一键部署到 Cloudflare」** 按钮，或直接点下面这个官方按钮：
 
-#### 2.1 建一个用来存配对状态的免费小账本（KV）
-1. 打开 **[Cloudflare 控制台](https://dash.cloudflare.com/)** 并登录。
-2. 左侧菜单点击 **存储和数据库（Storage & Databases）→ KV**。
-3. 点击 **创建命名空间（Create a namespace）** → 名称填 **`CHARGE_ROOMS`** → 点 **添加（Add）**。
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/FGESTUDIO/chargelink-private-build/tree/main/backend)
 
-#### 2.2 建你的中转 Worker 并粘贴代码
-1. 左侧菜单点击 **Workers 和 Pages（Compute (Workers) → Workers & Pages）** → 点击 **创建（Create）** → 选择 **从 Hello World 开始（Start with Hello World!）**。
-2. 名称填 **`charge-link-api`**（或你喜欢的英文名）→ 点击 **部署（Deploy）**。
-3. 部署好后点 **编辑代码（Edit code）**：
-   - 打开本仓库的 **[backend/src/worker.js](../backend/src/worker.js)**，点击右上角 **复制全部代码（Copy raw file）**。
-   - 回到 Cloudflare 编辑器，把原本的几行示例代码全删掉，粘贴刚刚复制的全部代码 → 点右上角 **部署（Deploy）**！
+1. 点击上面的 **Deploy to Cloudflare** 按钮并登录你的免费 Cloudflare 账号（首次使用需授权连接 GitHub）。
+2. Cloudflare 会**自动帮你建好 `CHARGE_ROOMS` KV 数据库**，并在同一页弹出 4 个机密输入框，直接从离线小工具一键复制粘贴进去：
 
-#### 2.3 把小账本（KV）和第 1 步的 3 个密钥绑上去
-1. 点左上角返回到这个 Worker 的管理页 → 点击顶部 **设置（Settings）**。
-2. 找到 **绑定（Bindings）** → 点 **添加（Add）→ KV 命名空间**：
-   - 变量名称（Variable name）必须填：**`CHARGE_ROOMS`**
-   - KV 命名空间下拉选你刚刚建的 **`CHARGE_ROOMS`** → 点部署/保存。
-3. 找到 **变量和机密（Variables and Secrets）** → 点 **添加（Add）**，类型全部选 **机密（Secret）**，依次添加以下 4 项：
-
-| 变量名称（必须完全一致） | 填什么内容？ |
+| 变量名称 | 填什么内容？ |
 | :--- | :--- |
-| `FIREBASE_PROJECT_ID` | 第 1 步记事本里的 `project_id` |
-| `FIREBASE_CLIENT_EMAIL` | 第 1 步记事本里的 `client_email` |
-| `FIREBASE_PRIVATE_KEY` | 第 1 步记事本里的 `private_key` 整段（包含首尾 `-----BEGIN/END PRIVATE KEY-----`） |
-| `SERVER_ACCESS_KEY` | **强烈推荐**：自己随便编一个密码（例如 `MyCharge2026!`），防止别人扫到网址蹭你额度 |
+| `FIREBASE_PROJECT_ID` | 离线助手自动提取的 `project_id` |
+| `FIREBASE_CLIENT_EMAIL` | 离线助手自动提取的 `client_email` |
+| `FIREBASE_PRIVATE_KEY` | 离线助手自动提取的完整 `private_key` |
+| `SERVER_ACCESS_KEY` | **强烈推荐**：离线助手随机生成的口令（或你自编密码），防止陌生人蹭你的免费额度 |
 
-4. 点 **部署（Deploy）** 保存全部机密。
+3. 点 **Deploy** 等待十几秒部署完成，复制页面显示的专属网址（形如 `https://charge-link-api.xxxx.workers.dev`），在后面加上 `/health` 打开确认看到 `"ok": true` 和 `"firebaseConfigured": true`！
 
-#### 2.4 测一下中转通没通！
-在 Worker 概览页顶部复制你的专属网址（形如 `https://charge-link-api.xxxx.workers.dev`），在后面加上 `/health` 用浏览器打开：
-```text
-https://charge-link-api.xxxx.workers.dev/health
-```
-> ✅ **第 2 步自检**：网页里看到 `"ok": true` 且 `"firebaseConfigured": true`，说明你的私人云端通道 **100% 搭好了**！（桌面上那个服务账号私钥文件现在就可以删掉了，更安全。）
+> ✅ **第 2 步自检**：`/health` 显示双 `true` 就说明私人中转 **100% 搭好了**！现在就可以把桌面上那个服务账号私钥文件删掉，更安全。
 
 <details>
-<summary>💻 开发者快捷方式：如果你电脑装了 Node.js，一行命令自动完成第 2 步</summary>
+<summary>🛠️ 备用方式：不使用一键按钮，在 Cloudflare 网页手动粘贴部署 / 开发者命令行</summary>
 
-```bash
-cd backend
-npm install
-npm run setup
-```
-脚本会自动引导你登录 Cloudflare、创建 KV、部署 Worker、读取私钥 JSON 写入 Secrets 并设置 `SERVER_ACCESS_KEY`。
+1. 打开 [Cloudflare 控制台](https://dash.cloudflare.com/) → **存储和数据库 → KV** → 创建命名空间 **`CHARGE_ROOMS`**。
+2. 打开 **Workers 和 Pages → 创建 → Start with Hello World!** → 命名为 **`charge-link-api`** → **编辑代码** → 全选替换为 [backend/src/worker.js](../backend/src/worker.js) → 点部署。
+3. 进 Worker **设置 → 绑定** 绑定 KV 变量 **`CHARGE_ROOMS`**；进 **变量和机密** 以 Secret 类型添加上面的 4 个变量并部署。
+4. 若电脑已装 Node.js，也可运行：`cd backend && npm install && npm run setup`。
 
 </details>
 
@@ -119,25 +101,25 @@ npm run setup
 <summary>💻 开发者本地编译 / 正式签名配置说明</summary>
 
 - **本地编译**：把 `google-services.json` 放进 `app/google-services.json`（已被 `.gitignore` 忽略），运行 `./gradlew assembleDebug` 即可。
-- **长期覆盖更新（正式签名）**：可在 Secrets 额外添加 `KEYSTORE_B64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 自动输出已签名的 Release APK（2.1 MB 瘦身版）。
+- **长期覆盖更新（正式签名）**：可在 Secrets 额外添加 `KEYSTORE_B64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 自动输出已签名的 Release APK（瘦身版）。
 - 旧版 `GOOGLE_SERVICES_JSON_B64`（Base64 编码）同样继续兼容。
 
 </details>
 
 ---
 
-### 第 4 步：打开 App 填地址、配对、开保活（约 1 分钟）
+### 第 4 步：扫二维码 3 秒搞定所有手机配置与配对！（约 30 秒）
 
-1. **连接你的服务器**：
-   - 打开 **充电互联** → 点首页「快速开始」里的 **「1 填服务器」**（或进 **设置 → 自托管服务器**）。
-   - 点输入框右侧的 **粘贴图标** 粘入第 2 步的 `https://xxxx.workers.dev`。
-   - 如果设了 `SERVER_ACCESS_KEY`，填进「访问口令」。
-   - 点 **测试服务器连接** → 看到绿色「连接成功」后点 **保存**！
-2. **两台设备输入同一个 8 位配对码**：
-   - 切到底部 **设备** 页：
-   - **手机 A** 点 **创建配对组** → 会出现 8 位配对码（点击整张卡片就能复制）。
-   - **手机 B** 点 **粘贴** → 点 **加入配对组** → 立刻就能看到对方电量！
-   - 点 **发测试提醒**，手机 B 立刻响起通知就大功告成！
+告别每台手机手打网址和口令：
+
+1. **手机 A（扫电脑屏幕 3 秒填好服务器）**：
+   - 把第 2 步拿到的 `https://xxxx.workers.dev` 粘进离线小工具 **[`firebase-key-helper.html`](tools/firebase-key-helper.html)** 第 3 步，电脑屏幕立刻出现你的专属二维码。
+   - 打开手机 A 上的 **充电互联** → 点 **「扫码 3 秒一键配置」** → 对准电脑屏幕一扫，**网址与访问口令自动填好保存**！（也可以点配置弹窗里的粘贴图标手动填入。）
+   - 切到底部 **设备** 页 → 点 **创建配对组** → 再点 **「生成配置与配对二维码」**！
+2. **手机 B / C / D / E（安卓或 iPhone 扫手机 A，3 秒配置 + 配对一步到位！）**：
+   - 打开手机 B 的 **充电互联** → 点 **「扫码 3 秒一键配置」** 对准手机 A 的二维码。
+   - **自动填好服务器网址 + 自动填好访问口令 + 自动加入配对组**，3 秒全通！
+   - 点一下 **发测试提醒**，另一台手机立刻响铃就大功告成！
 3. **开启防杀后台（非常关键，不然锁屏久了会收不到）**：
    - 切到底部 **设置 → 后台保活与通知诊断**：
    - 点 **电池优化设置** → 选 **不受限制 / 不优化**。

@@ -65,15 +65,17 @@ When any of your phones or tablets reaches your custom battery target (50%–100
 
 Because ChargeLink uses **your own** Cloudflare Worker and Firebase project, **nothing connects to the author's servers**.
 
-Follow the complete step-by-step guide (covers both Android & iOS):
-- **English Guide**: [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/FGESTUDIO/chargelink-private-build/tree/main/backend)
+
+- **English Zero-Code Guide**: [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)
+- **Offline Key Extractor & Setup QR Helper**: [docs/tools/firebase-key-helper.html](docs/tools/firebase-key-helper.html) (100% local in-browser parsing + instant phone QR)
 - **中文保姆级教程**: [docs/SELF_HOSTING_CN.md](docs/SELF_HOSTING_CN.md)
 
-### 4-Step Zero-Code Overview (100% in Browser — No Local IDE or CLI Needed)
-1. **Firebase (Free)**: Create a Firebase project, download `google-services.json` (Android) / `GoogleService-Info.plist` (iOS), and generate a Service Account JSON key.
-2. **Cloudflare (Free)**: Create a `CHARGE_ROOMS` KV and Worker in the Cloudflare dashboard, paste `backend/src/worker.js`, and add the 4 secrets (or run `cd backend && npm run setup`).
-3. **Cloud Build in GitHub (No Base64 Required)**: Fork this repo, paste raw `google-services.json` into secret **`GOOGLE_SERVICES_JSON`** (or `GOOGLE_SERVICE_INFO_PLIST` for iOS), and run **Actions → Build ChargeLink APK / iOS**.
-4. **Open App & Pair**: Paste your Worker URL in **Settings → Self-Hosted Backend**, tap **Test Connection**, and pair your Android & Apple devices with one 8-character code!
+### 4-Step Lazy Flow (1-Click Deploy + 3-Second QR Setup)
+1. **Firebase (Free)**: Create a Firebase project, download `google-services.json` (Android) / `GoogleService-Info.plist` (iOS) and a Service Account key JSON; drop the key JSON into our offline helper to copy all fields cleanly.
+2. **1-Click Cloudflare Deploy (Free)**: Click **Deploy to Cloudflare** above to auto-create the `CHARGE_ROOMS` KV namespace, deploy the Worker, and enter your secrets.
+3. **Cloud Build in GitHub (No Base64)**: Fork this repo, paste raw `google-services.json` into secret **`GOOGLE_SERVICES_JSON`** (or `GOOGLE_SERVICE_INFO_PLIST` for iOS), and run **Actions → Build ChargeLink APK / iOS**.
+4. **Scan QR in 3 Seconds**: Scan the QR from the offline helper on Phone A, then tap **Show Setup & Pairing QR** on Phone A and scan it with Phone B (Android or iOS) to auto-configure server, Access Key, and pair in one shot!
 
 ---
 

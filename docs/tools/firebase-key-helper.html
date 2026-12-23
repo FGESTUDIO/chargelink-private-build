@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ChargeLink 离线配置助手 · Firebase 密钥提取 & 扫码配置</title>
+<style>
+  :root {
+    --bg: #080b10;
+    --card: rgba(255, 255, 255, 0.06);
+    --card-strong: rgba(255, 255, 255, 0.09);
+    --border: rgba(255, 255, 255, 0.14);
+    --ink: #f3f7fa;
+    --muted: #93a0ae;
+    --accent: #28ec9e;
+    --accent-bg: rgba(40, 236, 158, 0.14);
+    --accent-ink: #041d13;
+    --warn: #fbbf24;
+    --danger: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background:
+      radial-gradient(620px 420px at 12% 8%, rgba(40, 236, 158, 0.14), transparent 60%),
+      radial-gradient(540px 380px at 88% 18%, rgba(82, 55, 254, 0.16), transparent 60%),
+      var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.55;
+    padding: 28px 16px 64px;
+  }
+  .wrap { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -0.4px; }
+  .subtitle { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px; border-radius: 999px;
+    background: var(--accent-bg); color: var(--accent);
+    border: 1px solid rgba(40, 236, 158, 0.35);
+    font-size: 12px; font-weight: 600;
+  }
+  .lang-btn {
+    background: var(--card); color: var(--ink); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 10px; font-size: 12.5px; cursor: pointer;
+  }
+  .card {
+    background: linear-gradient(180deg, rgba(255,255,255,0.085), rgba(255,255,255,0.035));
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 20px 22px;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .step-head { display: flex; align-items: center; gap: 11px; }
+  .step-num {
+    width: 30px; height: 30px; border-radius: 50%; flex-shrink: 0;
+    background: var(--accent-bg); color: var(--accent);
+    border: 1px solid rgba(40, 236, 158, 0.4);
+    display: grid; place-items: center; font-weight: 800; font-size: 14px;
+  }
+  .step-title { font-size: 16.5px; font-weight: 700; }
+  .step-sub { font-size: 12.5px; color: var(--muted); }
+  .dropzone {
+    border: 1.5px dashed rgba(40, 236, 158, 0.45);
+    border-radius: 16px;
+    padding: 26px 18px;
+    text-align: center;
+    background: rgba(40, 236, 158, 0.05);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .dropzone.over { background: rgba(40, 236, 158, 0.14); border-color: var(--accent); }
+  .dropzone input { display: none; }
+  .dropzone strong { display: block; font-size: 15px; margin-bottom: 4px; }
+  .dropzone span { font-size: 12.5px; color: var(--muted); }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .field-label { font-size: 12.5px; font-weight: 700; font-family: var(--mono); color: var(--accent); }
+  .field-hint { font-size: 12px; color: var(--muted); }
+  .row { display: flex; gap: 8px; align-items: stretch; }
+  input[type="text"], textarea {
+    width: 100%;
+    background: rgba(0, 0, 0, 0.34);
+    color: var(--ink);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    outline: none;
+  }
+  input[type="text"]:focus, textarea:focus { border-color: var(--accent); }
+  textarea { resize: vertical; min-height: 76px; }
+  .btn {
+    border: none; border-radius: 12px; padding: 10px 15px;
+    font-weight: 700; font-size: 13px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    white-space: nowrap; text-decoration: none; transition: transform 0.1s, opacity 0.15s;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: var(--accent); color: var(--accent-ink); }
+  .btn-outline { background: transparent; color: var(--ink); border: 1px solid var(--border); }
+  .btn-accent-outline { background: var(--accent-bg); color: var(--accent); border: 1px solid rgba(40, 236, 158, 0.42); }
+  .btn-cf { background: #f38020; color: #1a0c00; padding: 13px 20px; font-size: 14.5px; width: 100%; }
+  .status { font-size: 12.5px; padding: 9px 12px; border-radius: 12px; display: none; }
+  .status.ok { display: block; background: var(--accent-bg); color: var(--accent); border: 1px solid rgba(40, 236, 158, 0.35); }
+  .status.err { display: block; background: rgba(248, 113, 113, 0.14); color: var(--danger); border: 1px solid rgba(248, 113, 113, 0.35); }
+  .qr-box {
+    display: flex; flex-wrap: wrap; gap: 18px; align-items: center;
+    background: rgba(0, 0, 0, 0.28); border: 1px solid var(--border);
+    border-radius: 18px; padding: 16px;
+  }
+  .qr-frame {
+    background: #ffffff; padding: 12px; border-radius: 16px;
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 224px; min-height: 224px;
+  }
+  .qr-meta { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 10px; }
+  .warn-note {
+    font-size: 12px; color: var(--warn);
+    background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.28);
+    padding: 9px 12px; border-radius: 12px;
+  }
+  footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1 data-i18n="title">⚡ ChargeLink 离线配置助手</h1>
+      <div class="subtitle" data-i18n="subtitle">拖入 Firebase 密钥自动提取 · 一键部署 Cloudflare · 生成手机扫码配置二维码</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <span class="badge" data-i18n="offlineBadge">🔒 100% 本地离线运行 · 绝不上传密钥</span>
+      <button class="lang-btn" id="langToggle" type="button">English</button>
+    </div>
+  </div>
+
+  <!-- Step 1: Extract Firebase Service Account JSON -->
+  <section class="card">
+    <div class="step-head">
+      <div class="step-num">1</div>
+      <div>
+        <div class="step-title" data-i18n="s1Title">拖入 Firebase 密钥 JSON，自动拆出 3 个字段</div>
+        <div class="step-sub" data-i18n="s1Sub">把从 Firebase「服务账号 → 生成新的私钥」下载的 .json 文件拖进来，免去手抄漏字符。</div>
+      </div>
+    </div>
+
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="jsonFile" accept=".json,application/json" />
+      <strong data-i18n="dropTitle">📂 点击选择或把 *-firebase-adminsdk-*.json 拖到这里</strong>
+      <span data-i18n="dropSub">文件仅在你的浏览器内存中解析，断网也能正常使用</span>
+    </label>
+    <div id="parseStatus" class="status"></div>
+
+    <div class="field">
+      <div class="field-head">
+        <span class="field-label">FIREBASE_PROJECT_ID</span>
+        <span class="field-hint" data-i18n="copyHint1">填到 Cloudflare 同名密钥框</span>
+      </div>
+      <div class="row">
+        <input type="text" id="projectId" readonly placeholder="my-chargelink-xxxxx" />
+        <button class="btn btn-accent-outline" type="button" data-copy="projectId" data-i18n="copy">复制</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="field-head">
+        <span class="field-label">FIREBASE_CLIENT_EMAIL</span>
+        <span class="field-hint" data-i18n="copyHint1">填到 Cloudflare 同名密钥框</span>
+      </div>
+      <div class="row">
+        <input type="text" id="clientEmail" readonly placeholder="firebase-adminsdk-xxxx@....iam.gserviceaccount.com" />
+        <button class="btn btn-accent-outline" type="button" data-copy="clientEmail" data-i18n="copy">复制</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="field-head">
+        <span class="field-label">FIREBASE_PRIVATE_KEY</span>
+        <span class="field-hint" data-i18n="pkHint">已保留完整 BEGIN / END 与换行，直接点复制粘贴即可</span>
+      </div>
+      <div class="row">
+        <textarea id="privateKey" readonly placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
+        <button class="btn btn-accent-outline" type="button" data-copy="privateKey" data-i18n="copy">复制</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Step 2: Access Key + One-Click Deploy to Cloudflare -->
+  <section class="card">
+    <div class="step-head">
+      <div class="step-num">2</div>
+      <div>
+        <div class="step-title" data-i18n="s2Title">生成私密口令 & 一键部署 Cloudflare Worker</div>
+        <div class="step-sub" data-i18n="s2Sub">点按钮登录 Cloudflare，它会自动建好免费 KV 数据库和 Worker，并弹出上面 4 个密钥框让你直接粘贴。</div>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="field-head">
+        <span class="field-label">SERVER_ACCESS_KEY</span>
+        <span class="field-hint" data-i18n="keyHint">强烈建议设置：只有你自己的手机能连，防陌生人蹭免费额度</span>
+      </div>
+      <div class="row">
+        <input type="text" id="accessKey" placeholder="点击右侧自动生成，或自己输入一串密码" />
+        <button class="btn btn-outline" type="button" id="genKeyBtn" data-i18n="genKey">随机生成</button>
+        <button class="btn btn-accent-outline" type="button" data-copy="accessKey" data-i18n="copy">复制</button>
+      </div>
+    </div>
+
+    <a class="btn btn-cf" target="_blank" rel="noopener noreferrer"
+       href="https://deploy.workers.cloudflare.com/?url=https://github.com/FGESTUDIO/chargelink-private-build/tree/main/backend"
+       data-i18n="deployBtn">
+      🚀 一键部署到 Cloudflare Workers（自动建 KV 数据库）
+    </a>
+  </section>
+
+  <!-- Step 3: Instant QR Code for Phone A & Phone B -->
+  <section class="card">
+    <div class="step-head">
+      <div class="step-num">3</div>
+      <div>
+        <div class="step-title" data-i18n="s3Title">手机扫码 3 秒自动填好服务器与口令</div>
+        <div class="step-sub" data-i18n="s3Sub">Cloudflare 部署完成后，把拿到的 https://xxx.workers.dev 粘到下面，用手机打开 ChargeLink 扫一扫即刻搞定！</div>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="field-head">
+        <span class="field-label" data-i18n="workerUrlLabel">你的 Worker 网址</span>
+        <span class="field-hint">https://charge-link-api.xxxx.workers.dev</span>
+      </div>
+      <input type="text" id="workerUrl" placeholder="https://charge-link-api.your-name.workers.dev" />
+    </div>
+
+    <div class="field">
+      <div class="field-head">
+        <span class="field-label" data-i18n="pairCodeLabel">8 位配对码 / 邀请码（可选）</span>
+        <span class="field-hint" data-i18n="pairCodeHint">留空只配置服务器；填入可让手机扫码同时自动加入配对组</span>
+      </div>
+      <input type="text" id="pairCode" maxlength="8" placeholder="可选，例如 A7K9M2P4" />
+    </div>
+
+    <div id="qrSection" class="qr-box" style="display:none;">
+      <div class="qr-frame"><canvas id="qrCanvas" width="200" height="200"></canvas></div>
+      <div class="qr-meta">
+        <div style="font-weight:700;font-size:14.5px;" data-i18n="qrReadyTitle">📱 打开手机上的 ChargeLink 扫一扫</div>
+        <div class="step-sub" data-i18n="qrReadySub">在「配置服务器弹窗」或「设备页」点击「扫码一键配置」，对准此二维码即可自动填入网址和口令。</div>
+        <div class="warn-note" data-i18n="qrWarn">⚠️ 二维码内含你的访问口令，请仅给自己或家人设备扫描，不要发到公开群聊。</div>
+      </div>
+    </div>
+    <div id="qrErr" class="status"></div>
+  </section>
+
+  <footer>ChargeLink · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT License</footer>
+</div>
+
+<script>
+/* ============================================================================
+ * Minimal Self-Contained ISO/IEC 18004 QR Code Encoder (Byte Mode, ECC Level M)
+ * Supports Versions 1..14 (up to 362 UTF-8 bytes) with 0 external dependencies.
+ * ============================================================================ */
+const MiniQR = (() => {
+  const GF_EXP = new Uint8Array(512);
+  const GF_LOG = new Uint8Array(256);
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    GF_EXP[i] = x; GF_LOG[x] = i;
+    x <<= 1; if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+  const gfMul = (a, b) => (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+
+  function rsGenerator(deg) {
+    let poly = [1];
+    for (let i = 0; i < deg; i++) {
+      const next = new Array(poly.length + 1).fill(0);
+      for (let j = 0; j < poly.length; j++) {
+        next[j] ^= poly[j];
+        next[j + 1] ^= gfMul(poly[j], GF_EXP[i]);
+      }
+      poly = next;
+    }
+    return poly;
+  }
+
+  function rsRemainder(data, ecLen) {
+    const gen = rsGenerator(ecLen);
+    const rem = new Uint8Array(ecLen);
+    for (const byte of data) {
+      const factor = byte ^ rem[0];
+      rem.copyWithin(0, 1);
+      rem[ecLen - 1] = 0;
+      if (factor !== 0) {
+        for (let i = 0; i < ecLen; i++) rem[i] ^= gfMul(gen[i + 1], factor);
+      }
+    }
+    return rem;
+  }
+
+  // [version]: [totalDataCodewords, ecPerBlock, [[blockCount, dataPerBlock], ...], alignmentCenters]
+  const SPECS = {
+    1:  [16,  10, [[1, 16]], []],
+    2:  [28,  16, [[1, 28]], [6, 18]],
+    3:  [44,  26, [[1, 44]], [6, 22]],
+    4:  [64,  18, [[2, 32]], [6, 26]],
+    5:  [86,  24, [[2, 43]], [6, 30]],
+    6:  [108, 16, [[4, 27]], [6, 34]],
+    7:  [124, 18, [[4, 31]], [6, 22, 38]],
+    8:  [154, 22, [[2, 38], [2, 39]], [6, 24, 42]],
+    9:  [182, 22, [[3, 36], [2, 37]], [6, 26, 46]],
+    10: [216, 26, [[4, 43], [1, 44]], [6, 28, 50]],
+    11: [254, 30, [[1, 50], [4, 51]], [6, 30, 54]],
+    12: [290, 22, [[6, 36], [2, 37]], [6, 32, 58]],
+    13: [334, 22, [[8, 37], [1, 38]], [6, 34, 62]],
+    14: [365, 24, [[4, 40], [5, 41]], [6, 26, 46, 66]],
+  };
+
+  function encode(text) {
+    const bytes = new TextEncoder().encode(text);
+    let version = 0;
+    for (let v = 1; v <= 14; v++) {
+      const cap = SPECS[v][0];
+      const headerBits = 4 + (v < 10 ? 8 : 16);
+      if (headerBits + bytes.length * 8 <= cap * 8) { version = v; break; }
+    }
+    if (!version) throw new Error("QR payload too long");
+
+    const [totalData, ecLen, groups, align] = SPECS[version];
+    const bits = [];
+    const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
+    pushBits(0b0100, 4); // Byte mode
+    pushBits(bytes.length, version < 10 ? 8 : 16);
+    for (const b of bytes) pushBits(b, 8);
+    const maxBits = totalData * 8;
+    for (let i = 0; i < 4 && bits.length < maxBits; i++) bits.push(0);
+    while (bits.length % 8 !== 0) bits.push(0);
+    const padBytes = [0xec, 0x11];
+    let padIdx = 0;
+    while (bits.length < maxBits) { pushBits(padBytes[padIdx++ & 1], 8); }
+
+    const dataBytes = new Uint8Array(totalData);
+    for (let i = 0; i < totalData; i++) {
+      let b = 0;
+      for (let j = 0; j < 8; j++) b = (b << 1) | bits[i * 8 + j];
+      dataBytes[i] = b;
+    }
+
+    const dataBlocks = [], ecBlocks = [];
+    let offset = 0;
+    for (const [count, len] of groups) {
+      for (let i = 0; i < count; i++) {
+        const blk = dataBytes.slice(offset, offset + len);
+        offset += len;
+        dataBlocks.push(blk);
+        ecBlocks.push(rsRemainder(blk, ecLen));
+      }
+    }
+
+    const codewords = [];
+    const maxDataLen = Math.max(...dataBlocks.map(b => b.length));
+    for (let i = 0; i < maxDataLen; i++) {
+      for (const blk of dataBlocks) if (i < blk.length) codewords.push(blk[i]);
+    }
+    for (let i = 0; i < ecLen; i++) {
+      for (const blk of ecBlocks) codewords.push(blk[i]);
+    }
+
+    const size = version * 4 + 17;
+    const mat = Array.from({ length: size }, () => new Int8Array(size));
+    const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+    const setFunc = (r, c, v) => {
+      if (r >= 0 && r < size && c >= 0 && c < size) { mat[r][c] = v ? 1 : 0; isFunc[r][c] = 1; }
+    };
+
+    // Finder patterns + separators
+    const drawFinder = (r0, c0) => {
+      for (let dr = -1; dr <= 7; dr++) {
+        for (let dc = -1; dc <= 7; dc++) {
+          const on = (dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6) &&
+            (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+          setFunc(r0 + dr, c0 + dc, on);
+        }
+      }
+    };
+    drawFinder(0, 0);
+    drawFinder(0, size - 7);
+    drawFinder(size - 7, 0);
+
+    // Alignment patterns
+    for (const r of align) {
+      for (const c of align) {
+        if (isFunc[r][c]) continue;
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            const on = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;
+            setFunc(r + dr, c + dc, on);
+          }
+        }
+      }
+    }
+
+    // Timing patterns
+    for (let i = 8; i < size - 8; i++) {
+      setFunc(6, i, i % 2 === 0);
+      setFunc(i, 6, i % 2 === 0);
+    }
+
+    // Reserve format & version areas
+    for (let i = 0; i < 9; i++) {
+      if (!isFunc[8][i]) setFunc(8, i, 0);
+      if (!isFunc[i][8]) setFunc(i, 8, 0);
+    }
+    for (let i = 0; i < 8; i++) {
+      setFunc(8, size - 1 - i, 0);
+      if (i < 7) setFunc(size - 1 - i, 8, 0);
+    }
+    // ISO/IEC 18004 fixed dark module
+    setFunc(size - 8, 8, 1);
+    if (version >= 7) {
+      let rem = version;
+      for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >> 11) * 0x1f25);
+      const vBits = (version << 12) | rem;
+      for (let i = 0; i < 18; i++) {
+        const bit = (vBits >> i) & 1;
+        const a = Math.floor(i / 3), b = size - 11 + (i % 3);
+        setFunc(a, b, bit);
+        setFunc(b, a, bit);
+      }
+    }
+
+    // Place data bits (zigzag)
+    let bitIdx = 0;
+    const totalBits = codewords.length * 8;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      const upward = ((right + 1) & 2) === 0;
+      for (let vert = 0; vert < size; vert++) {
+        const r = upward ? size - 1 - vert : vert;
+        for (let j = 0; j < 2; j++) {
+          const c = right - j;
+          if (!isFunc[r][c]) {
+            const bit = bitIdx < totalBits ? ((codewords[bitIdx >> 3] >> (7 - (bitIdx & 7))) & 1) : 0;
+            mat[r][c] = bit;
+            bitIdx++;
+          }
+        }
+      }
+    }
+
+    // Apply best mask (0..7) using penalty score
+    const maskFn = [
+      (r, c) => (r + c) % 2 === 0,
+      (r, c) => r % 2 === 0,
+      (r, c) => c % 3 === 0,
+      (r, c) => (r + c) % 3 === 0,
+      (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+      (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0,
+      (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0,
+      (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0,
+    ];
+
+    function formatBits(mask) {
+      // ECC Level M = 0b00
+      const data = (0b00 << 3) | mask;
+      let rem = data;
+      for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >> 9) * 0x537);
+      return ((data << 10) | rem) ^ 0x5412;
+    }
+
+    function applyFormat(grid, mask) {
+      const f = formatBits(mask);
+      const coords1 = [
+        [8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],
+        [7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]
+      ];
+      for (let i = 0; i < 15; i++) {
+        const bit = (f >> (14 - i)) & 1;
+        const [r1, c1] = coords1[i];
+        grid[r1][c1] = bit;
+        if (i < 7) grid[size - 1 - i][8] = bit;
+        else grid[8][size - 15 + i] = bit;
+      }
+    }
+
+    function penalty(grid) {
+      let score = 0;
+      for (let r = 0; r < size; r++) {
+        let run = 1;
+        for (let c = 1; c < size; c++) {
+          if (grid[r][c] === grid[r][c - 1]) run++;
+          else { if (run >= 5) score += run - 2; run = 1; }
+        }
+        if (run >= 5) score += run - 2;
+      }
+      for (let c = 0; c < size; c++) {
+        let run = 1;
+        for (let r = 1; r < size; r++) {
+          if (grid[r][c] === grid[r - 1][c]) run++;
+          else { if (run >= 5) score += run - 2; run = 1; }
+        }
+        if (run >= 5) score += run - 2;
+      }
+      for (let r = 0; r < size - 1; r++) {
+        for (let c = 0; c < size - 1; c++) {
+          const v = grid[r][c];
+          if (v === grid[r][c+1] && v === grid[r+1][c] && v === grid[r+1][c+1]) score += 3;
+        }
+      }
+      return score;
+    }
+
+    let bestGrid = null, bestScore = Infinity;
+    for (let m = 0; m < 8; m++) {
+      const grid = mat.map(row => Int8Array.from(row));
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (!isFunc[r][c] && maskFn[m](r, c)) grid[r][c] ^= 1;
+        }
+      }
+      applyFormat(grid, m);
+      const sc = penalty(grid);
+      if (sc < bestScore) { bestScore = sc; bestGrid = grid; }
+    }
+    return bestGrid;
+  }
+
+  function renderCanvas(canvas, text) {
+    const grid = encode(text);
+    const n = grid.length;
+    const quiet = 4;
+    const scale = Math.max(4, Math.floor(240 / (n + quiet * 2)));
+    const dim = (n + quiet * 2) * scale;
+    canvas.width = dim;
+    canvas.height = dim;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, dim, dim);
+    ctx.fillStyle = "#080b10";
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (grid[r][c]) ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+      }
+    }
+  }
+  return { renderCanvas };
+})();
+
+/* ============================================================================
+ * UI Logic + Bilingual i18n
+ * ============================================================================ */
+const I18N = {
+  zh: {
+    title: "⚡ ChargeLink 离线配置助手",
+    subtitle: "拖入 Firebase 密钥自动提取 · 一键部署 Cloudflare · 生成手机扫码配置二维码",
+    offlineBadge: "🔒 100% 本地离线运行 · 绝不上传密钥",
+    s1Title: "拖入 Firebase 密钥 JSON，自动拆出 3 个字段",
+    s1Sub: "把从 Firebase「服务账号 → 生成新的私钥」下载的 .json 文件拖进来，免去手抄漏字符。",
+    dropTitle: "📂 点击选择或把 *-firebase-adminsdk-*.json 拖到这里",
+    dropSub: "文件仅在你的浏览器内存中解析，断网也能正常使用",
+    copyHint1: "填到 Cloudflare 同名密钥框",
+    pkHint: "已保留完整 BEGIN / END 与换行，直接点复制粘贴即可",
+    copy: "复制",
+    copied: "已复制 ✓",
+    s2Title: "生成私密口令 & 一键部署 Cloudflare Worker",
+    s2Sub: "点按钮登录 Cloudflare，它会自动建好免费 KV 数据库和 Worker，并弹出上面 4 个密钥框让你直接粘贴。",
+    keyHint: "强烈建议设置：只有你自己的手机能连，防陌生人蹭免费额度",
+    genKey: "随机生成",
+    deployBtn: "🚀 一键部署到 Cloudflare Workers（自动建 KV 数据库）",
+    s3Title: "手机扫码 3 秒自动填好服务器与口令",
+    s3Sub: "Cloudflare 部署完成后，把拿到的 https://xxx.workers.dev 粘到下面，用手机打开 ChargeLink 扫一扫即刻搞定！",
+    workerUrlLabel: "你的 Worker 网址",
+    pairCodeLabel: "8 位配对码 / 邀请码（可选）",
+    pairCodeHint: "留空只配置服务器；填入可让手机扫码同时自动加入配对组",
+    qrReadyTitle: "📱 打开手机上的 ChargeLink 扫一扫",
+    qrReadySub: "在「配置服务器弹窗」或「设备页」点击「扫码一键配置」，对准此二维码即可自动填入网址和口令。",
+    qrWarn: "⚠️ 二维码内含你的访问口令，请仅给自己或家人设备扫描，不要发到公开群聊。",
+    parseOk: "✅ 解析成功！已自动提取 3 个 Firebase 密钥字段，点击右侧复制粘进 Cloudflare 即可。",
+    parseErr: "❌ 这不是有效的 Firebase 服务账号 JSON（缺少 project_id / client_email / private_key）。请确认你下载的是「服务账号 → 生成新的私钥」文件，而不是 google-services.json。",
+    urlErr: "请输入以 https:// 开头的有效 Cloudflare Worker 网址。",
+    langBtn: "English",
+  },
+  en: {
+    title: "⚡ ChargeLink Offline Setup Helper",
+    subtitle: "Drop Firebase key JSON · 1-click Cloudflare deploy · Instant phone QR setup",
+    offlineBadge: "🔒 100% Local Offline · Zero Uploads",
+    s1Title: "Drop your Firebase Service Account JSON to extract 3 fields",
+    s1Sub: "Drag the .json downloaded from Firebase Service Accounts → Generate new private key.",
+    dropTitle: "📂 Click or drop *-firebase-adminsdk-*.json here",
+    dropSub: "Parsed strictly inside your browser memory — works even with Wi-Fi off",
+    copyHint1: "Paste into the matching Cloudflare Secret box",
+    pkHint: "Full BEGIN / END block preserved — just click Copy & Paste",
+    copy: "Copy",
+    copied: "Copied ✓",
+    s2Title: "Create a Private Access Key & 1-Click Deploy Worker",
+    s2Sub: "Click below to auto-create the free KV namespace, Worker, and secret prompts on Cloudflare.",
+    keyHint: "Strongly recommended so only your own devices can use your Worker",
+    genKey: "Generate",
+    deployBtn: "🚀 Deploy to Cloudflare Workers (Auto-Creates KV)",
+    s3Title: "Scan QR on Your Phone to Configure in 3 Seconds",
+    s3Sub: "Paste your deployed https://xxx.workers.dev URL below, then scan this QR in ChargeLink.",
+    workerUrlLabel: "Your Worker URL",
+    pairCodeLabel: "8-Char Pairing / Invite Code (Optional)",
+    pairCodeHint: "Leave blank for server-only setup, or include a code to auto-join",
+    qrReadyTitle: "📱 Scan with ChargeLink (Android or iOS)",
+    qrReadySub: "Tap \"Scan Setup QR\" in Server Settings or the Devices tab to auto-fill URL & Access Key.",
+    qrWarn: "⚠️ This QR contains your Access Key. Only scan with your own devices.",
+    parseOk: "✅ Extracted all 3 Firebase fields! Copy each into Cloudflare's setup page.",
+    parseErr: "❌ Invalid Firebase Service Account JSON (missing project_id, client_email, or private_key). Make sure you chose the Service Account private key, not google-services.json.",
+    urlErr: "Please enter a valid https:// Cloudflare Worker URL.",
+    langBtn: "中文",
+  },
+};
+
+let lang = (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+function applyLang() {
+  const dict = I18N[lang];
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const key = el.getAttribute("data-i18n");
+    if (dict[key]) el.textContent = dict[key];
+  });
+  document.getElementById("langToggle").textContent = dict.langBtn;
+}
+document.getElementById("langToggle").addEventListener("click", () => {
+  lang = lang === "zh" ? "en" : "zh";
+  applyLang();
+});
+applyLang();
+
+function handleJsonText(text) {
+  const status = document.getElementById("parseStatus");
+  try {
+    const obj = JSON.parse(text);
+    if (!obj.project_id || !obj.client_email || !obj.private_key) throw new Error("missing");
+    document.getElementById("projectId").value = String(obj.project_id).trim();
+    document.getElementById("clientEmail").value = String(obj.client_email).trim();
+    document.getElementById("privateKey").value = String(obj.private_key).trim();
+    status.className = "status ok";
+    status.textContent = I18N[lang].parseOk;
+  } catch {
+    status.className = "status err";
+    status.textContent = I18N[lang].parseErr;
+  }
+}
+
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("jsonFile");
+fileInput.addEventListener("change", e => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  file.text().then(handleJsonText);
+});
+dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("over"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("over"));
+dropzone.addEventListener("drop", e => {
+  e.preventDefault();
+  dropzone.classList.remove("over");
+  const file = e.dataTransfer?.files?.[0];
+  if (file) file.text().then(handleJsonText);
+});
+
+document.querySelectorAll("[data-copy]").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    const target = document.getElementById(btn.getAttribute("data-copy"));
+    if (!target || !target.value) return;
+    await navigator.clipboard.writeText(target.value);
+    const old = I18N[lang].copy;
+    btn.textContent = I18N[lang].copied;
+    setTimeout(() => { btn.textContent = old; }, 1600);
+  });
+});
+
+document.getElementById("genKeyBtn").addEventListener("click", () => {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const buf = new Uint8Array(24);
+  crypto.getRandomValues(buf);
+  let out = "CL-";
+  for (const b of buf) out += chars[b % chars.length];
+  document.getElementById("accessKey").value = out;
+  updateQr();
+});
+
+function updateQr() {
+  const rawUrl = document.getElementById("workerUrl").value.trim().replace(/\/+$/, "");
+  const key = document.getElementById("accessKey").value.trim();
+  const code = document.getElementById("pairCode").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const sec = document.getElementById("qrSection");
+  const err = document.getElementById("qrErr");
+  if (!rawUrl) { sec.style.display = "none"; err.className = "status"; return; }
+  let parsed;
+  try { parsed = new URL(rawUrl); } catch { parsed = null; }
+  if (!parsed || parsed.protocol !== "https:" || !parsed.hostname) {
+    sec.style.display = "none";
+    err.className = "status err";
+    err.textContent = I18N[lang].urlErr;
+    return;
+  }
+  err.className = "status";
+  const params = new URLSearchParams();
+  params.set("u", rawUrl);
+  if (key) params.set("k", key);
+  if (code.length === 8) params.set("c", code);
+  const payload = `chargelink://setup?${params.toString()}`;
+  try {
+    MiniQR.renderCanvas(document.getElementById("qrCanvas"), payload);
+    sec.style.display = "flex";
+  } catch (e) {
+    sec.style.display = "none";
+    err.className = "status err";
+    err.textContent = String(e.message || e);
+  }
+}
+
+document.getElementById("workerUrl").addEventListener("input", updateQr);
+document.getElementById("accessKey").addEventListener("input", updateQr);
+document.getElementById("pairCode").addEventListener("input", updateQr);
+</script>
+</body>
+</html>

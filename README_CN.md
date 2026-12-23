@@ -64,15 +64,17 @@
 
 本开源仓库**不包含作者的 Cloudflare 域名或 Firebase 凭证**，全部由你用自己的免费账号部署。
 
-请查看详细保姆级步骤教程（含 Android 与 iOS 双端）：
-- **中文保姆级部署教程**：[docs/SELF_HOSTING_CN.md](docs/SELF_HOSTING_CN.md)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/FGESTUDIO/chargelink-private-build/tree/main/backend)
+
+- **中文零基础保姆级教程**：[docs/SELF_HOSTING_CN.md](docs/SELF_HOSTING_CN.md)
+- **离线密钥提取 & 手机扫码配置助手**：[docs/tools/firebase-key-helper.html](docs/tools/firebase-key-helper.html)（纯本地运行，拖入 Firebase JSON 一键复制 + 生成扫码二维码）
 - **English Self-Hosting Guide**：[docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)
 
-### 零代码 4 步概览（全程在浏览器点鼠标，不用装开发软件）
-1. **Firebase（免费）**：用 Google 账号新建项目，下载 `google-services.json`（安卓）和一份服务账号密钥文件。
-2. **Cloudflare（免费）**：在网页建 `CHARGE_ROOMS` KV 和 Worker，复制粘贴 `backend/src/worker.js` 并填入 4 个机密，拿到你的 `https://xxx.workers.dev` 网址。
-3. **GitHub 免费云打包（不用转 Base64）**：Fork 本仓库 → Settings → Secrets 新建 **`GOOGLE_SERVICES_JSON`** 直接粘贴 `google-services.json` 全文 → 点 **Actions → Build ChargeLink APK → Run workflow** 下载专属安装包（iOS 同理填 `GOOGLE_SERVICE_INFO_PLIST` 跑 `Build ChargeLink iOS`）。
-4. **打开 App 填网址配对**：点输入框旁边的粘贴按钮填好网址测试通过，两台设备输同一个 8 位配对码即可跨端互联！
+### 零代码懒人 4 步（一键部署 + 3 秒扫码配对）
+1. **Firebase（免费）**：用 Google 账号新建项目，下载 `google-services.json`（安卓）和一份服务账号私钥 JSON；拖进本地离线小工具自动拆出 3 个字段。
+2. **Cloudflare 一键部署（免费）**：点上方 **Deploy to Cloudflare** 按钮，自动创建 `CHARGE_ROOMS` KV 并部署 Worker，粘贴密钥拿到 `https://xxx.workers.dev`。
+3. **GitHub 免费云打包（免 Base64）**：Fork 本仓库 → Secrets 新建 **`GOOGLE_SERVICES_JSON`** 直接粘贴全文 → 点 **Actions → Build ChargeLink APK → Run workflow** 下载专属安装包（iOS 同理填 `GOOGLE_SERVICE_INFO_PLIST` 跑 `Build ChargeLink iOS`）。
+4. **扫码 3 秒克隆配置并配对**：手机 A 扫电脑小工具二维码 3 秒填好服务器并建组，手机 B（安卓或 iPhone）扫手机 A 二维码 **3 秒自动填好服务器 + 口令 + 完成配对**！
 
 ---
 

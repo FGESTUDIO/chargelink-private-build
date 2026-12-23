@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -79,6 +81,8 @@ fun SettingsScreen(
     onOpenServerSetup: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenLicenses: () -> Unit,
+    onScanQr: () -> Unit,
+    onShareQr: () -> Unit,
     onDeviceNameChange: (String) -> Unit,
     onSaveDeviceName: () -> Unit,
     onDeviceIconChange: (String) -> Unit,
@@ -192,6 +196,26 @@ fun SettingsScreen(
                         maxLines = 1,
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = if (serverReady) onShareQr else onScanQr,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, glass.divider),
+            ) {
+                Icon(
+                    imageVector = if (serverReady) Icons.Rounded.QrCode2 else Icons.Rounded.QrCodeScanner,
+                    contentDescription = null,
+                    tint = glass.accent,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = stringResource(if (serverReady) R.string.qr_btn_share_server else R.string.qr_btn_scan),
+                    color = glass.ink,
+                    fontWeight = FontWeight.Medium,
+                )
             }
         }
 

@@ -84,6 +84,51 @@ final class ChargeLinkViewModel: ObservableObject {
         }
     }
 
+    /// Applies a scanned `chargelink://setup?...` QR code (or fallback URL / 8-char code).
+    /// Returns true if a pairing flow was initiated so the caller can switch to the Devices tab.
+    @discardableResult
+    func applyScannedQR(_ raw: String) async -> Bool {
+        switch SetupQrCodec.decode(raw) {
+        case .invalid(let err):
+            let key = (err == .unsafeServerUrl) ? "msg_qr_unsafe_url" : "msg_qr_invalid"
+            showBanner(NSLocalizedString(key, comment: ""), error: true)
+            return false
+
+        case .valid(let payload):
+            var urlChanged = false
+            if let newUrl = payload.backendUrl {
+                let newKey = payload.accessKey ?? (newUrl != backendUrl ? "" : serverAccessKey)
+                urlChanged = newUrl != backendUrl
+                backendUrl = newUrl
+                serverAccessKey = newKey
+                prefs.backendUrl = newUrl
+                prefs.serverAccessKey = newKey
+                if urlChanged && paired {
+                    clearLocalPairing(notice: NSLocalizedString("msg_server_changed_unpaired", comment: ""))
+                }
+            }
+
+            if let code = payload.pairingCode {
+                guard isServerConfigured else {
+                    showBanner(NSLocalizedString("err_server_not_configured", comment: ""), error: true)
+                    return false
+                }
+                if !paired || urlChanged {
+                    await joinRoom(code: code)
+                    if paired && payload.hasServer {
+                        showBanner(NSLocalizedString("msg_qr_server_and_joined", comment: ""))
+                    }
+                    return true
+                }
+            }
+
+            if payload.hasServer {
+                showBanner(NSLocalizedString("msg_qr_server_applied", comment: ""))
+            }
+            return false
+        }
+    }
+
     func updateThreshold(_ value: Int) {
         threshold = min(max(value, 50), 100)
         prefs.threshold = threshold

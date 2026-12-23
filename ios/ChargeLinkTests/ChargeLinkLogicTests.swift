@@ -65,4 +65,41 @@ final class ChargeLinkLogicTests: XCTestCase {
             )
         )
     }
+
+    func testSetupQrCodecRoundTripAndValidation() {
+        let encoded = SetupQrCodec.encode(
+            backendUrl: "https://charge-link-api.example.workers.dev/",
+            accessKey: "CL-secret+123=",
+            pairingCode: "a7k9-m2p4"
+        )
+        XCTAssertNotNil(encoded)
+        let decoded = SetupQrCodec.decode(encoded ?? "")
+        XCTAssertEqual(
+            decoded,
+            .valid(
+                SetupQrPayload(
+                    backendUrl: "https://charge-link-api.example.workers.dev",
+                    accessKey: "CL-secret+123=",
+                    pairingCode: "A7K9M2P4"
+                )
+            )
+        )
+
+        XCTAssertEqual(
+            SetupQrCodec.decode("chargelink://setup?u=http%3A%2F%2Fexample.com"),
+            .invalid(.unsafeServerUrl)
+        )
+        XCTAssertEqual(
+            SetupQrCodec.decode("chargelink://setup?u=https%3A%2F%2F192.168.1.10"),
+            .invalid(.unsafeServerUrl)
+        )
+        XCTAssertEqual(
+            SetupQrCodec.decode("ABCD 1234"),
+            .valid(SetupQrPayload(backendUrl: nil, accessKey: nil, pairingCode: "ABCD1234"))
+        )
+        XCTAssertEqual(
+            SetupQrCodec.decode("random non qr text"),
+            .invalid(.unrecognizedFormat)
+        )
+    }
 }

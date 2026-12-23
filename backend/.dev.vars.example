@@ -1,0 +1,15 @@
+# ChargeLink Cloudflare Worker Secrets Template
+# Used automatically by the "Deploy to Cloudflare" one-click button and local `wrangler dev`.
+# Never commit real credentials into git.
+
+# Firebase project ID from your Firebase Service Account JSON (`project_id`)
+FIREBASE_PROJECT_ID=
+
+# Firebase service account email (`client_email`)
+FIREBASE_CLIENT_EMAIL=
+
+# Firebase service account private key (`private_key`, including BEGIN/END lines)
+FIREBASE_PRIVATE_KEY=
+
+# Optional but strongly recommended private passphrase to protect your Worker quota
+SERVER_ACCESS_KEY=
