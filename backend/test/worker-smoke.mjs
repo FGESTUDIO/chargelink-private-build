@@ -353,4 +353,44 @@ const revokedAccess = await call(`/v1/rooms/${created.body.roomCode}`, {
 });
 assert.equal(revokedAccess.status, 401, "revoked device token must be rejected immediately");
 
+// 17. Frozen pre-I/O clock recovery after rate-limit window expires (Cloudflare Workers Spectre mitigation)
+resetRuntimeStateForTests();
+const realDateNow = Date.now;
+const realSetTimeout = globalThis.setTimeout;
+try {
+  let frozenClock = 1_700_000_000_000;
+  let realWallClock = frozenClock;
+  Date.now = () => frozenClock;
+  globalThis.setTimeout = (fn, ms, ...args) => realSetTimeout(() => {
+    frozenClock = realWallClock;
+    fn(...args);
+  }, 0);
+
+  // Exhaust pairing_fail bucket (20 failed attempts) while clock is frozen at windowStart
+  for (let i = 0; i < 20; i++) {
+    const res = await call("/v1/rooms/join", {
+      body: { roomCode: "23456789", deviceId: `freeze-${i}`, deviceName: "Phone" },
+      ip: "198.51.100.77",
+    });
+    assert.equal(res.status, 404);
+  }
+  const blocked = await call("/v1/rooms/join", {
+    body: { roomCode: "23456789", deviceId: "freeze-21", deviceName: "Phone" },
+    ip: "198.51.100.77",
+  });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.code, "RATE_LIMITED");
+
+  // Simulate >60s passing while Date.now() stays frozen until a timer/I/O boundary runs
+  realWallClock = frozenClock + 65_000;
+  const recovered = await call("/v1/rooms/join", {
+    body: { roomCode: "23456789", deviceId: "freeze-22", deviceName: "Phone" },
+    ip: "198.51.100.77",
+  });
+  assert.equal(recovered.status, 404, "rate limit must recover once wall clock advances past 60s window");
+} finally {
+  Date.now = realDateNow;
+  globalThis.setTimeout = realSetTimeout;
+}
+
 console.log("ChargeLink Worker smoke & security tests passed");
