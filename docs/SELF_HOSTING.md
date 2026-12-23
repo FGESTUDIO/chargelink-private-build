@@ -1,6 +1,12 @@
 # ChargeLink Self-Hosting Guide
 
-This guide walks you through deploying **your own** private ChargeLink backend on Cloudflare Workers + Firebase Cloud Messaging (both have generous free tiers) and building your own Android APK — **with or without Android Studio**.
+> **Plain-English Summary:** No paid server and no local IDE required. Using **Firebase Free Tier + Cloudflare Workers Free Tier**, you can set up your own private Android & iOS charging alert relay in **5–10 minutes**.
+
+| Step | What You Do | What You Get | Time |
+| :--- | :--- | :--- | :--- |
+| **Step 1** | Create a free Firebase project | Push config file + 3 service-account values | ~3 min |
+| **Step 2** | Run `cd backend && npm run setup` on Cloudflare | Your private `https://….workers.dev` URL | ~2 min |
+| **Step 3** | Paste URL into ChargeLink, tap Test, pair devices | Instant cross-device alerts & auto-stop | ~1 min |
 
 ---
 

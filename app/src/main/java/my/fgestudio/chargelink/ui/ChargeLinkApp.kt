@@ -7,9 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -27,10 +32,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -51,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -83,10 +88,12 @@ import my.fgestudio.chargelink.notifications.RemoteAlertTracker
 import my.fgestudio.chargelink.ui.components.LiquidGlassBackground
 import my.fgestudio.chargelink.ui.components.LiquidGlassDock
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
+import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.screens.DevicesScreen
 import my.fgestudio.chargelink.ui.screens.HomeScreen
 import my.fgestudio.chargelink.ui.screens.ServerSetupDialog
 import my.fgestudio.chargelink.ui.screens.SettingsScreen
+import my.fgestudio.chargelink.ui.screens.SetupGuideSheet
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 import java.util.UUID
 
@@ -107,6 +114,7 @@ fun ChargeLinkApp(
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showServerDialog by remember { mutableStateOf(false) }
+    var showGuideSheet by remember { mutableStateOf(false) }
     var pendingRemoveDevice by remember { mutableStateOf<RemoteDevice?>(null) }
     var confirmLeave by remember { mutableStateOf(false) }
     var forceUnpairOffer by remember { mutableStateOf<String?>(null) }
@@ -351,7 +359,10 @@ fun ChargeLinkApp(
         }
     }
 
-    LiquidGlassBackground {
+    LiquidGlassBackground(
+        charging = battery.charging,
+        reached = battery.charging && battery.level >= threshold,
+    ) {
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
@@ -363,51 +374,22 @@ fun ChargeLinkApp(
                     .statusBarsPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 108.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(glass.heroFillTop, glass.heroFillBottom),
-                                ),
-                            )
-                            .border(
-                                1.dp,
-                                glass.heroBorderStart,
-                                RoundedCornerShape(15.dp),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = glass.energyMid,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            color = glass.ink,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.4).sp,
-                        )
-                        Text(
-                            text = stringResource(R.string.app_tagline),
-                            color = glass.inkSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        color = glass.ink,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.6).sp,
+                        modifier = Modifier.weight(1f),
+                    )
                     LiquidGlassPill(
                         label = when {
                             !serverConfigured -> stringResource(R.string.status_setup_needed)
@@ -422,10 +404,26 @@ fun ChargeLinkApp(
                         container = when {
                             !serverConfigured -> glass.warningSurface
                             paired -> glass.accentContainer
-                            else -> if (glass.isDark) Color(0x1EFFFFFF) else Color(0x140D1F19)
+                            else -> glass.chipFill
                         },
                         showDot = paired || !serverConfigured,
                     )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(glass.chipFill)
+                            .border(0.8.dp, glass.divider, CircleShape)
+                            .liquidPressable(onClick = { showGuideSheet = true }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = stringResource(R.string.guide_btn_cd),
+                            tint = glass.inkSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
 
                 // Dismissable Liquid Glass toast banner
@@ -467,65 +465,76 @@ fun ChargeLinkApp(
                     }
                 }
 
-                when (selectedTab) {
-                    0 -> HomeScreen(
-                        battery = battery,
-                        threshold = threshold,
-                        reminderIntervalMinutes = reminderIntervalMinutes,
-                        monitoring = monitoring,
-                        monitorHealthy = monitorHealthy,
-                        serverConfigured = serverConfigured,
-                        firebaseConfigured = BuildConfig.FIREBASE_CONFIGURED,
-                        paired = paired,
-                        remoteDevices = remoteDevices,
-                        nowMs = nowMs,
-                        onToggleMonitoring = { enabled ->
-                            monitoring = enabled
-                            preferences.monitorEnabled = enabled
-                            if (enabled) {
-                                if (paired && serverConfigured) {
-                                    runCatching { MonitorController.start(context, refreshConfig = true) }
-                                        .onFailure {
-                                            showMessage(
-                                                context.getString(R.string.msg_monitor_start_failed, it.message.orEmpty()),
-                                                true,
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { dir * it / 8 })
+                            .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { -dir * it / 10 })
+                    },
+                    label = "tab_content_transition",
+                ) { tab ->
+                    when (tab) {
+                        0 -> HomeScreen(
+                            battery = battery,
+                            threshold = threshold,
+                            reminderIntervalMinutes = reminderIntervalMinutes,
+                            monitoring = monitoring,
+                            monitorHealthy = monitorHealthy,
+                            chargeNotificationsReady = chargeNotificationsReady,
+                            serverConfigured = serverConfigured,
+                            firebaseConfigured = BuildConfig.FIREBASE_CONFIGURED,
+                            paired = paired,
+                            remoteDevices = remoteDevices,
+                            nowMs = nowMs,
+                            onToggleMonitoring = { enabled ->
+                                monitoring = enabled
+                                preferences.monitorEnabled = enabled
+                                if (enabled) {
+                                    if (paired && serverConfigured) {
+                                        runCatching { MonitorController.start(context, refreshConfig = true) }
+                                            .onFailure {
+                                                showMessage(
+                                                    context.getString(R.string.msg_monitor_start_failed, it.message.orEmpty()),
+                                                    true,
+                                                )
+                                            }
+                                    }
+                                } else {
+                                    preferences.endChargingSession()
+                                    MonitorController.stop(context)
+                                    if (paired && serverConfigured) {
+                                        scope.launch {
+                                            backend().updateDevice(
+                                                preferences = preferences,
+                                                battery = liveSafeBattery().copy(charging = false),
                                             )
                                         }
-                                }
-                            } else {
-                                preferences.endChargingSession()
-                                MonitorController.stop(context)
-                                if (paired && serverConfigured) {
-                                    scope.launch {
-                                        backend().updateDevice(
-                                            preferences = preferences,
-                                            battery = liveSafeBattery().copy(charging = false),
-                                        )
                                     }
                                 }
-                            }
-                        },
-                        onThresholdPreview = { threshold = it },
-                        onThresholdCommit = { committed ->
-                            preferences.threshold = committed
-                            if (monitoring && paired && serverConfigured) {
-                                runCatching { MonitorController.start(context, refreshConfig = true) }
-                            } else if (paired && serverConfigured) {
-                                scope.launch { backend().updateDevice(preferences, battery = liveSafeBattery()) }
-                            }
-                        },
-                        onReminderIntervalChange = { minutes ->
-                            reminderIntervalMinutes = minutes
-                            preferences.reminderIntervalMinutes = minutes
-                            if (monitoring && paired && serverConfigured) {
-                                runCatching { MonitorController.start(context, refreshConfig = true) }
-                            }
-                            showMessage(context.getString(R.string.msg_interval_saved, minutes))
-                        },
-                        onOpenServerSetup = { showServerDialog = true },
-                        onOpenDevicesTab = { selectedTab = 1 },
-                        onOpenSettingsTab = { selectedTab = 2 },
-                    )
+                            },
+                            onThresholdPreview = { threshold = it },
+                            onThresholdCommit = { committed ->
+                                preferences.threshold = committed
+                                if (monitoring && paired && serverConfigured) {
+                                    runCatching { MonitorController.start(context, refreshConfig = true) }
+                                } else if (paired && serverConfigured) {
+                                    scope.launch { backend().updateDevice(preferences, battery = liveSafeBattery()) }
+                                }
+                            },
+                            onReminderIntervalChange = { minutes ->
+                                reminderIntervalMinutes = minutes
+                                preferences.reminderIntervalMinutes = minutes
+                                if (monitoring && paired && serverConfigured) {
+                                    runCatching { MonitorController.start(context, refreshConfig = true) }
+                                }
+                                showMessage(context.getString(R.string.msg_interval_saved, minutes))
+                            },
+                            onOpenServerSetup = { showServerDialog = true },
+                            onOpenGuide = { showGuideSheet = true },
+                            onOpenDevicesTab = { selectedTab = 1 },
+                            onOpenSettingsTab = { selectedTab = 2 },
+                        )
 
                     1 -> DevicesScreen(
                         serverConfigured = serverConfigured,
@@ -668,6 +677,7 @@ fun ChargeLinkApp(
                         silentMode = silentMode,
                         restrictiveOem = restrictiveOem,
                         onOpenServerSetup = { showServerDialog = true },
+                        onOpenGuide = { showGuideSheet = true },
                         onDeviceNameChange = { deviceNameDraft = it },
                         onSaveDeviceName = {
                             val cleaned = deviceNameDraft.trim()
@@ -727,6 +737,7 @@ fun ChargeLinkApp(
                         onOpenNotificationSettings = { openChargeNotificationSettings(context) },
                         onOpenSoundSettings = { openSoundSettings(context) },
                     )
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -740,11 +751,22 @@ fun ChargeLinkApp(
         }
     }
 
+    if (showGuideSheet) {
+        SetupGuideSheet(
+            serverConfigured = serverConfigured,
+            paired = paired,
+            onDismiss = { showGuideSheet = false },
+            onOpenServerSetup = { showServerDialog = true },
+            onOpenDevicesTab = { selectedTab = 1 },
+        )
+    }
+
     if (showServerDialog) {
         ServerSetupDialog(
             initialUrl = backendUrl,
             initialAccessKey = serverAccessKey,
             onDismiss = { showServerDialog = false },
+            onOpenGuide = { showGuideSheet = true },
             onSave = { newUrl, newKey ->
                 val urlChanged = newUrl != backendUrl
                 backendUrl = newUrl
