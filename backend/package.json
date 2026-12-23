@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check src/worker.js && node --check scripts/deploy-existing.mjs",
+    "check": "node --check src/worker.js && node --check scripts/deploy-existing.mjs && node --check scripts/setup.mjs",
     "test": "node test/worker-smoke.mjs && node test/worker-reminders.mjs && node test/deploy-existing.mjs",
+    "setup": "node scripts/setup.mjs",
     "deploy:check": "wrangler deploy --dry-run",
     "deploy": "node scripts/deploy-existing.mjs"
   },

@@ -1,0 +1,304 @@
+import Combine
+import SwiftUI
+import UIKit
+
+@MainActor
+final class ChargeLinkViewModel: ObservableObject {
+    @Published var backendUrl: String
+    @Published var serverAccessKey: String
+    @Published var deviceName: String
+    @Published var deviceIcon: String
+    @Published var threshold: Int
+    @Published var reminderIntervalMinutes: Int
+    @Published var themeMode: String
+    @Published var monitorEnabled: Bool
+    @Published var paired: Bool
+    @Published var roomCode: String
+    @Published var maxDevices: Int = 5
+    @Published var activeInvite: InviteCodeResult?
+    @Published var remoteDevices: [RemoteDevice] = []
+    @Published var busy: Bool = false
+    @Published var refreshing: Bool = false
+    @Published var bannerMessage: String?
+    @Published var bannerIsError: Bool = false
+
+    let prefs: AppPreferences
+    let monitor: BatteryMonitorManager
+    private var monitorCancellable: AnyCancellable?
+
+    init(prefs: AppPreferences = .shared, monitor: BatteryMonitorManager? = nil) {
+        prefs.seedSystemDefaultsIfNeeded()
+        let resolvedMonitor = monitor ?? BatteryMonitorManager(prefs: prefs)
+        self.prefs = prefs
+        self.monitor = resolvedMonitor
+        self.backendUrl = prefs.backendUrl
+        self.serverAccessKey = prefs.serverAccessKey
+        self.deviceName = prefs.deviceName
+        self.deviceIcon = prefs.deviceIcon
+        self.threshold = prefs.threshold
+        self.reminderIntervalMinutes = prefs.reminderIntervalMinutes
+        self.themeMode = prefs.themeMode
+        self.monitorEnabled = prefs.monitorEnabled
+        self.paired = prefs.isPaired
+        self.roomCode = prefs.roomCode ?? ""
+
+        self.monitorCancellable = resolvedMonitor.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+
+    var isServerConfigured: Bool {
+        AppPreferences.isValidBackendUrl(backendUrl)
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch themeMode {
+        case "dark": return .dark
+        case "light": return .light
+        default: return nil
+        }
+    }
+
+    func showBanner(_ text: String, error: Bool = false) {
+        bannerMessage = text
+        bannerIsError = error
+        if !error {
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                if self.bannerMessage == text { self.bannerMessage = nil }
+            }
+        }
+    }
+
+    func saveServer(url: String, accessKey: String) {
+        let normalized = AppPreferences.normalizeBackendUrl(url)
+        let changed = normalized != backendUrl
+        backendUrl = normalized
+        serverAccessKey = accessKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        prefs.backendUrl = normalized
+        prefs.serverAccessKey = serverAccessKey
+        if changed && paired {
+            clearLocalPairing(notice: NSLocalizedString("msg_server_changed_unpaired", comment: ""))
+        } else {
+            showBanner(NSLocalizedString("msg_server_saved", comment: ""))
+        }
+    }
+
+    func updateThreshold(_ value: Int) {
+        threshold = min(max(value, 50), 100)
+        prefs.threshold = threshold
+        monitor.evaluateCurrentBattery(forceSync: true)
+    }
+
+    func updateInterval(_ minutes: Int) {
+        reminderIntervalMinutes = minutes
+        prefs.reminderIntervalMinutes = minutes
+        showBanner(String(format: NSLocalizedString("msg_interval_saved", comment: ""), minutes))
+    }
+
+    func toggleMonitoring(_ enabled: Bool) {
+        monitorEnabled = enabled
+        prefs.monitorEnabled = enabled
+        if enabled {
+            monitor.start()
+        } else {
+            prefs.endChargingSession()
+            monitor.stop()
+            if paired && isServerConfigured {
+                Task {
+                    let stopped = prefs.pendingStoppedSessions
+                    try? await BackendClient.from(prefs).updateDevice(
+                        prefs: prefs,
+                        battery: BatterySnapshot(level: monitor.battery.level, charging: false, isFull: false),
+                        stoppedSessions: stopped
+                    )
+                    prefs.acknowledgeStops(stopped)
+                }
+            }
+        }
+    }
+
+    func saveProfile() {
+        let cleaned = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            showBanner(NSLocalizedString("msg_enter_device_name", comment: ""), error: true)
+            return
+        }
+        deviceName = cleaned
+        prefs.deviceName = cleaned
+        prefs.deviceIcon = deviceIcon
+        if paired && isServerConfigured {
+            Task {
+                do {
+                    try await BackendClient.from(prefs).updateDevice(prefs: prefs, battery: monitor.battery)
+                    showBanner(NSLocalizedString("msg_name_saved", comment: ""))
+                } catch {
+                    showBanner(error.localizedDescription, error: true)
+                }
+            }
+        } else {
+            showBanner(NSLocalizedString("msg_name_saved", comment: ""))
+        }
+    }
+
+    @discardableResult
+    func refreshRoom() async -> Bool {
+        guard paired, isServerConfigured else { return false }
+        do {
+            let status = try await BackendClient.from(prefs).roomStatus(prefs: prefs)
+            maxDevices = status.maxDevices ?? 5
+            remoteDevices = status.devices.filter { $0.id != prefs.deviceId }
+            return true
+        } catch {
+            showBanner(error.localizedDescription, error: true)
+            return false
+        }
+    }
+
+    func wakeAndRefreshPeers() async {
+        guard paired, isServerConfigured, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        showBanner(NSLocalizedString("msg_refreshing_peers", comment: ""))
+        do {
+            try await BackendClient.from(prefs).updateDevice(prefs: prefs, battery: monitor.battery)
+            _ = try? await BackendClient.from(prefs).requestStatusRefresh(
+                prefs: prefs,
+                requestId: "status-\(UUID().uuidString.lowercased())"
+            )
+            try? await Task.sleep(for: .seconds(2))
+            if await refreshRoom() {
+                showBanner(NSLocalizedString("msg_status_refreshed", comment: ""))
+            }
+        } catch {
+            showBanner(error.localizedDescription, error: true)
+        }
+    }
+
+    func createRoom() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await BackendClient.from(prefs).createRoom(
+                deviceId: prefs.deviceId,
+                deviceName: prefs.deviceName,
+                deviceIcon: prefs.deviceIcon
+            )
+            prefs.savePairing(result)
+            roomCode = result.roomCode
+            maxDevices = result.maxDevices ?? 5
+            paired = true
+            NotificationManager.shared.registerCurrentPushTokenIfPossible()
+            monitor.start()
+            showBanner(NSLocalizedString("msg_room_created", comment: ""))
+            await refreshRoom()
+        } catch {
+            showBanner(error.localizedDescription, error: true)
+        }
+    }
+
+    func joinRoom(code: String) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let result = try await BackendClient.from(prefs).joinRoom(
+                roomCode: code,
+                deviceId: prefs.deviceId,
+                deviceName: prefs.deviceName,
+                deviceIcon: prefs.deviceIcon
+            )
+            prefs.savePairing(result)
+            roomCode = result.roomCode
+            maxDevices = result.maxDevices ?? 5
+            paired = true
+            NotificationManager.shared.registerCurrentPushTokenIfPossible()
+            monitor.start()
+            showBanner(NSLocalizedString("msg_room_joined", comment: ""))
+            await refreshRoom()
+        } catch {
+            showBanner(error.localizedDescription, error: true)
+        }
+    }
+
+    func generateInvite() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let invite = try await BackendClient.from(prefs).createInvite(prefs: prefs)
+            activeInvite = invite
+            maxDevices = invite.maxDevices ?? 5
+            showBanner(NSLocalizedString("msg_invite_created", comment: ""))
+        } catch {
+            showBanner(error.localizedDescription, error: true)
+        }
+    }
+
+    func sendTestAlert() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let res = try await BackendClient.from(prefs).sendThresholdAlert(
+                prefs: prefs,
+                battery: monitor.battery,
+                eventId: "test-\(UUID().uuidString.lowercased())"
+            )
+            if (res.sent ?? 0) > 0 {
+                showBanner(String(format: NSLocalizedString("msg_test_sent", comment: ""), res.sent ?? 1))
+            } else {
+                showBanner(NSLocalizedString("msg_test_no_targets", comment: ""), error: true)
+            }
+        } catch {
+            showBanner(error.localizedDescription, error: true)
+        }
+    }
+
+    func leaveRoom(forceLocalOnError: Bool = false) async -> String? {
+        busy = true
+        defer { busy = false }
+        do {
+            try await BackendClient.from(prefs).leaveRoom(prefs: prefs)
+            clearLocalPairing(notice: NSLocalizedString("msg_unpaired", comment: ""))
+            return nil
+        } catch let err as BackendError {
+            if forceLocalOnError || err.httpStatus == 404 || err.httpStatus == 401 || !isServerConfigured {
+                clearLocalPairing(notice: NSLocalizedString("msg_unpaired", comment: ""))
+                return nil
+            }
+            return err.localizedDescription
+        } catch {
+            if forceLocalOnError {
+                clearLocalPairing(notice: NSLocalizedString("msg_unpaired", comment: ""))
+                return nil
+            }
+            return error.localizedDescription
+        }
+    }
+
+    func removePeer(_ device: RemoteDevice) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await BackendClient.from(prefs).removeDevice(prefs: prefs, targetDeviceId: device.id)
+            remoteDevices.removeAll { $0.id == device.id }
+            showBanner(String(format: NSLocalizedString("msg_peer_removed", comment: ""), device.name))
+        } catch {
+            showBanner(error.localizedDescription, error: true)
+        }
+    }
+
+    func clearLocalPairing(notice: String) {
+        prefs.endChargingSession()
+        prefs.leaveRoom()
+        monitor.stop()
+        paired = false
+        roomCode = ""
+        activeInvite = nil
+        remoteDevices = []
+        showBanner(notice)
+    }
+}

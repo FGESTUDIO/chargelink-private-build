@@ -1,47 +1,114 @@
-# 充电互联（ChargeLink）
+<p align="center">
+  <img src="docs/assets/chargelink-icon.png" width="108" height="108" alt="ChargeLink Liquid Glass Icon" />
+  <br /><br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/fgestudio-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/fgestudio-logo-light.svg" />
+    <img src="docs/assets/fgestudio-logo-light.svg" height="22" alt="FGESTUDIO — FANTASY GENESIS ENTERTAINMENT STUDIO" />
+  </picture>
+</p>
 
-一款 Android 跨设备充电提醒 App。手机达到自定义电量阈值后，只提醒同一配对组里的其他设备；平板充电时则反向提醒手机。
+# ChargeLink (充电互联)
 
-## 已实现
+[English](README.md) · [简体中文](README_CN.md) · **by FGESTUDIO**
 
-- 自定义设备名称和 50%–100% 提醒阈值，默认 95%
-- 8 位一次性配对码，配对凭证仅保存在设备本地
-- 充电状态前台监测，锁屏后继续工作
-- 达到阈值后立即提醒，每隔 1 分钟重复，断电后停止；不提醒来源设备
-- 0.1.6：事件驱动监测、断电周期同步、推送/补偿去重、过期消息拦截
-- 首页 / 设备 / 设置三页，阈值快捷选项，系统深色主题与解除配对确认
-- 服务端排除来源设备，不向正在充电的设备发送阈值提醒
-- Firebase Cloud Messaging 系统级推送
-- Cloudflare Worker + KV 免费层后端
-- 设备状态、当前电量和测试提醒
+An open-source, self-hosted **Android & iOS** cross-device charging alert app by **FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO)**.  
+When any of your phones or tablets reaches your custom battery target (50%–100%), ChargeLink immediately notifies your **other paired devices** (Android ↔ Android, iOS ↔ iOS, or Android ↔ iOS) so you can unplug manually and prevent overcharging — even across different Wi-Fi or cellular networks.
 
-## 目录
+> **Why ChargeLink?**  
+> Modern devices ship with adaptive charging algorithms, yet many people prefer full manual control over when to unplug their phone, tablet, or backup device. ChargeLink runs on **your own free-tier Cloudflare Worker + Firebase FCM/APNs**, with zero third-party tracking and zero shared central server.
 
-- `app/`：Kotlin + Jetpack Compose Android App
-- `backend/`：Cloudflare Worker 推送及配对服务
-- `SETUP_CN.md`：首次配置与构建步骤
-- `docs/RELEASE_0.1.6.md`：0.1.6 修改、验证与部署要求
+---
 
-## 升级与部署
+## Features
 
-手机和平板都需要覆盖安装 0.1.6，并打开一次 App。配对信息、设备名称和阈值保留。
-完整的断电取消与数据消息校验需要同时升级线上 Worker。`Deploy ChargeLink Worker` 使用现有 GitHub Cloudflare 凭证，只继承现有绑定，不新建或替换 `CHARGE_ROOMS`，不读取/复制 Firebase 私钥。
-不要向聊天或源码发送部署凭证。若 Actions 缺少 `CLOUDFLARE_API_TOKEN` 或 `CLOUDFLARE_ACCOUNT_ID`，需要在仓库 Actions Secrets 设置后重跑部署任务。
+- **Android ↔ iOS Interoperability**: Mix up to **5 Android & Apple devices** in the same pairing group using the same 8-character pairing/invite code.
+- **Cross-Device Anti-Overcharge Alerts**: Set an independent target (50%–100%) per device. Only your *other* devices ring — never the device sitting on the charger.
+- **Anti-Phantom-Alert Hardening**: 4-second power-stability debounce (filters wall-switch & GaN charger capacitor flickers), `DISCHARGING` hardware check, priority unplug stop-sync, and Cloudflare KV propagation grace window.
+- **Instant Stop on Unplug + Quick Actions**: Repeats on your chosen interval (1 / 2 / 3 / 5 min) until power is disconnected, then cancels active alerts across peers automatically. Notification buttons let you **Snooze 10m** or **Mute this charge**.
+- **Native Apple Lock-Screen Automation (iOS)**: Exposes native `AppIntents` (`Sync ChargeLink Battery` & `Notify ChargeLink Unplugged`) for 1-tap Apple Shortcuts Personal Automations — giving iOS zero-drain, instant lock-screen alerts to Android/iOS peers.
+- **Liquid Glass Energy Dashboard**: Jetpack Compose Material 3 (Android) & SwiftUI native iOS 26 **`.glassEffect` / `GlassEffectContainer`** (with automatic `.ultraThinMaterial` fallback on iOS 17–18), glowing battery ring with target-threshold tick marker, floating Liquid Glass dock, and adaptive Dark/Light/System themes.
+- **Self-Hosted & Hardened**:
+  - Configure your own Cloudflare Worker URL directly inside the app with built-in `/health` connection testing.
+  - Optional `SERVER_ACCESS_KEY` secret protects your private Worker from unauthorized room creation.
+  - KV-quota-aware reporting cuts idle writes by ~80% to stay comfortably within Cloudflare Workers Free Tier limits.
+- **Bilingual UI**: Automatic English & Simplified Chinese switching based on system language.
 
-## 重要限制
+---
 
-App 能提醒用户拔掉充电器，但普通 Android App 无权直接切断充电。若要自动断电，需要另外接入支持联网控制的智能插座。
+## Architecture
 
-后台监测使用 Android 前台服务，因此启用时会保留一条低优先级“正在监测”通知。这是 Android 对可靠后台运行的系统要求。
+```text
++-------------------+       HTTPS (JSON)       +---------------------------+
+| Charging Device A | -----------------------> |   Your Cloudflare Worker  |
+| Android (FGS) or  |   /v1/devices/update     |   + CHARGE_ROOMS KV       |
+| iOS (Shortcuts)   |   /v1/alerts             |   (Protocol v3 · Free)    |
++-------------------+   /v1/shortcuts/battery  +-------------+-------------+
+                                                             |
+                                                             | FCM HTTP v1 (Android Data + iOS APNs)
+                                                             v
+                                               +---------------------------+
+                                               |   Your Firebase Project   |
+                                               |   (FCM + Apple APNs)      |
+                                               +-------------+-------------+
+                                                             |
+                                                             v
+                                               +---------------------------+
+                                               | Other Paired Devices B..E |
+                                               | Android & iOS Alerts      |
+                                               +---------------------------+
+```
 
-## AI 协同开发入口
+---
 
-- ChatGPT / Codex / Work：先读 [`AI_HANDOFF.md`](AI_HANDOFF.md)
-- Claude / Claude Code：项目级入口 [`CLAUDE.md`](CLAUDE.md)
-- 多 AI 协作规则：[`docs/MULTI_AI_COLLABORATION.md`](docs/MULTI_AI_COLLABORATION.md)
-- 当前跨 AI 交接：[`docs/CURRENT_HANDOFF.md`](docs/CURRENT_HANDOFF.md)
-- 第三方复用与 License 登记：[`docs/THIRD_PARTY_REUSE.md`](docs/THIRD_PARTY_REUSE.md)
+## Quick Start (Self-Hosting)
 
-ChatGPT/Codex 与 Claude 并行工作时使用独立任务分支，避免在同一分支同时修改同一任务。
+Because ChargeLink uses **your own** Cloudflare Worker and Firebase project, **nothing connects to the author's servers**.
 
+Follow the complete step-by-step guide (covers both Android & iOS):
+- **English Guide**: [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md)
+- **中文保姆级教程**: [docs/SELF_HOSTING_CN.md](docs/SELF_HOSTING_CN.md)
 
+### Summary of Steps (~10 Minutes)
+1. **Firebase (Free)**: Create a Firebase project, add Android (`google-services.json`) and/or iOS (`GoogleService-Info.plist` + APNs `.p8` key), and generate a Service Account key.
+2. **Cloudflare Worker (Free)**: Deploy `backend/` with `npx wrangler deploy` and set `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (and optional `SERVER_ACCESS_KEY`) as Worker secrets.
+3. **Build Your Apps (Zero Local IDE Needed)**:
+   - **Android**: Fork this repo, add `GOOGLE_SERVICES_JSON_B64` secret, and run **Build ChargeLink APK**.
+   - **iOS**: Add `GOOGLE_SERVICE_INFO_PLIST_B64` secret and run **Build ChargeLink iOS** (`macos-latest` runner generates `ChargeLink.xcodeproj`, runs XCTest, and builds `ChargeLink-iOS-unsigned.ipa`).
+4. **Open App & Pair**: Enter your Worker URL in **Settings → Self-Hosted Backend**, tap **Test Connection**, then pair your Android & Apple devices!
+
+---
+
+## Project Structure
+
+```text
+.
+├── app/                         # Android app (Kotlin + Jetpack Compose + Liquid Glass UI)
+│   ├── google-services.example.json
+│   └── src/
+├── ios/                         # Apple iOS app (SwiftUI + Native Liquid Glass + AppIntents)
+│   ├── project.yml              # XcodeGen spec for zero-friction Xcode / macOS CI builds
+│   ├── ChargeLink/
+│   └── ChargeLinkTests/
+├── backend/                     # Cloudflare Worker API + KV storage
+│   ├── src/worker.js            # Protocol v3 (Android Data + iOS APNs + Shortcuts webhook)
+│   ├── wrangler.jsonc           # Clean open-source Wrangler config
+│   └── test/                    # Smoke, security & Android/iOS cross-platform tests
+├── docs/
+│   ├── SELF_HOSTING.md          # Complete Android + iOS self-hosting guide (English)
+│   └── SELF_HOSTING_CN.md       # Complete Android + iOS self-hosting guide (Chinese)
+└── .github/workflows/           # Android APK, iOS IPA (macOS), and Worker deploy workflows
+```
+
+---
+
+## Important Notes
+
+- **Manual Unplug Reminder**: Standard Android apps cannot physically cut charging power. ChargeLink is designed to alert you on your other devices so you can unplug manually (if you want automatic power cut-off, pair with a smart plug).
+- **Foreground Notification**: Android requires an ongoing low-priority notification while background battery monitoring is active so the OS does not kill the monitor on lock screen.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

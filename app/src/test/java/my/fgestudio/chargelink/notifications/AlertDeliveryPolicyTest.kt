@@ -4,8 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AlertDeliveryPolicyTest {
-    private fun alert(state: AlertDeliveryState, session: String? = "cycle-a", revision: Long = 10L, event: String = "push-1", now: Long = 100_000L, sentAt: Long = now, test: Boolean = false) =
-        AlertDeliveryPolicy.threshold(state, session, revision, event, sentAt, now, test)
+    private fun alert(
+        state: AlertDeliveryState,
+        session: String? = "cycle-a",
+        revision: Long = 10L,
+        event: String = "push-1",
+        now: Long = 100_000L,
+        sentAt: Long = now,
+        test: Boolean = false,
+    ) = AlertDeliveryPolicy.threshold(state, session, revision, event, sentAt, now, test)
 
     @Test fun firstThresholdNotifiesImmediately() {
         assertTrue(alert(AlertDeliveryState()))
@@ -68,5 +75,64 @@ class AlertDeliveryPolicyTest {
         AlertDeliveryPolicy.stopped(state, "cycle-a", 20L)
         assertTrue(alert(state, event = "test-1", test = true))
         assertFalse(alert(state, event = "test-1", test = true))
+    }
+
+    @Test fun snoozeSuppressesAlertsUntilExpiry() {
+        val state = AlertDeliveryState()
+        assertTrue(alert(state, now = 100_000L))
+        AlertDeliveryPolicy.snooze(state, untilMs = 700_000L)
+        assertFalse(alert(state, revision = 11L, event = "push-2", now = 200_000L))
+        assertTrue(alert(state, revision = 12L, event = "push-3", now = 700_001L))
+    }
+
+    @Test fun muteSessionSilencesCurrentCycleOnlyAndAllowsNextCycle() {
+        val state = AlertDeliveryState()
+        assertTrue(alert(state, session = "cycle-a", revision = 10L, event = "push-1", now = 100_000L))
+        AlertDeliveryPolicy.muteSession(state, sessionId = "cycle-a", fallbackUntilMs = 3_700_000L)
+        assertFalse(alert(state, session = "cycle-a", revision = 11L, event = "push-2", now = 200_000L))
+        assertTrue(alert(state, session = "cycle-b", revision = 12L, event = "push-3", now = 205_000L))
+    }
+
+    @Test fun kvFallbackGraceWindowBlocksStalePollAfterStop() {
+        val state = AlertDeliveryState()
+        assertTrue(alert(state, session = "cycle-a", revision = 10L, event = "push-1", now = 100_000L))
+        assertTrue(AlertDeliveryPolicy.stopped(state, "cycle-a", revision = 11L, now = 105_000L))
+        assertFalse(
+            AlertDeliveryPolicy.threshold(
+                state = state,
+                sessionId = "cycle-b",
+                revision = 12L,
+                eventId = "fallback-stale",
+                sentAt = 120_000L,
+                now = 120_000L,
+                isFallback = true,
+            ),
+        )
+        // Direct FCM push for a genuine new cycle still alerts normally
+        assertTrue(alert(state, session = "cycle-b", revision = 12L, event = "push-real-new", now = 120_000L))
+    }
+
+    @Test fun repeatedIdleStopPollsDoNotExtendGraceWindow() {
+        val state = AlertDeliveryState()
+        assertTrue(alert(state, session = "cycle-a", revision = 10L, event = "push-1", now = 100_000L))
+        assertTrue(AlertDeliveryPolicy.stopped(state, "cycle-a", revision = 11L, now = 105_000L))
+        assertEquals(105_000L, state.stoppedAtMs)
+
+        // Same-revision idle poll is ignored
+        assertFalse(AlertDeliveryPolicy.stopped(state, null, revision = 11L, now = 160_000L))
+        assertEquals(105_000L, state.stoppedAtMs)
+
+        // Newer-revision idle discharge poll while no cycle is active must not extend stoppedAtMs
+        assertTrue(AlertDeliveryPolicy.stopped(state, null, revision = 12L, now = 300_000L))
+        assertEquals(105_000L, state.stoppedAtMs)
+    }
+
+    @Test fun nullSessionStopClosesPriorActiveSession() {
+        val state = AlertDeliveryState()
+        assertTrue(alert(state, session = "cycle-a", revision = 10L, event = "push-1", now = 100_000L))
+        assertTrue(AlertDeliveryPolicy.stopped(state, sessionId = null, revision = 11L, now = 105_000L))
+        assertTrue("cycle-a" in state.closedSessions)
+        assertNull(state.sessionId)
+        assertFalse(alert(state, session = "cycle-a", revision = 12L, event = "late-after-null-stop", now = 200_000L))
     }
 }

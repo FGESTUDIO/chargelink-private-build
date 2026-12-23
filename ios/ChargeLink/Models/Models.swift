@@ -1,0 +1,117 @@
+import Foundation
+
+struct PairingResult: Codable, Sendable {
+    let roomCode: String
+    let authToken: String
+    let maxDevices: Int?
+}
+
+struct InviteCodeResult: Codable, Sendable {
+    let inviteCode: String
+    let roomCode: String
+    let expiresAt: Int64
+    let maxDevices: Int?
+}
+
+struct HealthStatus: Codable, Sendable {
+    let ok: Bool
+    let service: String
+    let protocolVersion: Int
+    let firebaseConfigured: Bool
+    let accessKeyRequired: Bool
+}
+
+struct RemoteDevice: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let icon: String?
+    let platform: String?
+    let threshold: Int
+    let batteryLevel: Int
+    let charging: Bool
+    let lastSeen: Int64
+    let pushReady: Bool
+    let observedAt: Int64?
+    let sessionId: String?
+
+    var resolvedIcon: String { icon ?? (platform == "ios" ? "iphone" : "phone") }
+    var resolvedPlatform: String { platform ?? "android" }
+}
+
+struct RoomStatus: Codable, Sendable {
+    let roomCode: String
+    let devices: [RemoteDevice]
+    let maxDevices: Int?
+    let protocolVersion: Int?
+    let serverNow: Int64?
+}
+
+struct AlertResult: Codable, Sendable {
+    let ok: Bool?
+    let sent: Int?
+    let duplicate: Bool?
+    let reason: String?
+}
+
+struct StatusRefreshResult: Codable, Sendable {
+    let ok: Bool?
+    let requested: Int?
+}
+
+struct ShortcutBatteryResult: Codable, Sendable {
+    let ok: Bool?
+    let action: String?
+    let sent: Int?
+}
+
+struct BatterySnapshot: Equatable, Sendable {
+    let level: Int
+    let charging: Bool
+    let isFull: Bool
+}
+
+enum BackendError: LocalizedError, Sendable {
+    case notConfigured
+    case notPaired
+    case serverError(message: String, code: String?, status: Int)
+    case network(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured:
+            return NSLocalizedString("err_server_not_configured", comment: "")
+        case .notPaired:
+            return NSLocalizedString("err_not_paired", comment: "")
+        case let .serverError(message, code, _):
+            if let code, let localized = Self.localizedCode(code) {
+                return localized
+            }
+            return message
+        case let .network(msg):
+            return msg
+        }
+    }
+
+    var httpStatus: Int? {
+        if case let .serverError(_, _, status) = self { return status }
+        return nil
+    }
+
+    private static func localizedCode(_ code: String) -> String? {
+        let key: String? = switch code {
+        case "ACCESS_KEY_REQUIRED": "err_access_key_required"
+        case "INVALID_ACCESS_KEY": "err_invalid_access_key"
+        case "ROOM_NOT_FOUND": "err_room_not_found"
+        case "PAIRING_LOCKED": "err_pairing_locked"
+        case "PAIRING_EXPIRED": "err_pairing_expired"
+        case "ROOM_FULL": "err_room_full"
+        case "RATE_LIMITED": "err_rate_limited"
+        case "UNAUTHORIZED": "err_unauthorized"
+        case "FIREBASE_NOT_CONFIGURED": "err_worker_firebase_missing"
+        case "FCM_DELIVERY_FAILED": "err_fcm_delivery_failed"
+        default: nil
+        }
+        guard let key else { return nil }
+        return NSLocalizedString(key, comment: "")
+    }
+}

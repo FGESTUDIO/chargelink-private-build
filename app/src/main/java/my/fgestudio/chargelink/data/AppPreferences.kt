@@ -2,10 +2,14 @@ package my.fgestudio.chargelink.data
 
 import android.content.Context
 import android.os.Build
+import my.fgestudio.chargelink.BuildConfig
+import org.json.JSONArray
+import java.net.URI
 import java.util.UUID
 
 class AppPreferences(context: Context) {
-    private val values = context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val values = appContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
     val deviceId: String
         get() = values.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
@@ -13,28 +17,79 @@ class AppPreferences(context: Context) {
         }
 
     var deviceName: String
-        get() = values.getString(KEY_DEVICE_NAME, null) ?: defaultDeviceName()
-        set(value) = values.edit().putString(KEY_DEVICE_NAME, value.trim()).apply()
+        get() = values.getString(KEY_DEVICE_NAME, null)?.takeIf { it.isNotBlank() } ?: defaultDeviceName()
+        set(value) = values.edit().putString(KEY_DEVICE_NAME, value.trim().take(32)).apply()
+
+    var deviceIcon: String
+        get() = values.getString(KEY_DEVICE_ICON, null) ?: defaultDeviceIcon()
+        set(value) = values.edit().putString(KEY_DEVICE_ICON, value).apply()
+
+    var backendUrl: String
+        get() {
+            val saved = values.getString(KEY_BACKEND_URL, null)?.trim().orEmpty()
+            val raw = saved.ifBlank { BuildConfig.BACKEND_BASE_URL.trim() }
+            return normalizeBackendUrl(raw)
+        }
+        set(value) {
+            values.edit().putString(KEY_BACKEND_URL, normalizeBackendUrl(value)).apply()
+        }
+
+    var serverAccessKey: String
+        get() {
+            val stored = values.getString(KEY_SERVER_ACCESS_KEY, "").orEmpty()
+            if (stored.isBlank()) return ""
+            val plain = SecureSecretStore.decrypt(stored).orEmpty().trim()
+            if (plain.isNotEmpty() && !SecureSecretStore.isEncryptedValue(stored)) {
+                values.edit().putString(KEY_SERVER_ACCESS_KEY, SecureSecretStore.encrypt(plain)).apply()
+            }
+            return plain
+        }
+        set(value) {
+            val trimmed = value.trim()
+            val encoded = if (trimmed.isEmpty()) "" else SecureSecretStore.encrypt(trimmed)
+            values.edit().putString(KEY_SERVER_ACCESS_KEY, encoded).apply()
+        }
+
+    var screenShieldEnabled: Boolean
+        get() = values.getBoolean(KEY_SCREEN_SHIELD, false)
+        set(value) = values.edit().putBoolean(KEY_SCREEN_SHIELD, value).apply()
+
+    val isBackendConfigured: Boolean
+        get() = isValidBackendUrl(backendUrl)
 
     var threshold: Int
         get() = values.getInt(KEY_THRESHOLD, 95).coerceIn(50, 100)
         set(value) = values.edit().putInt(KEY_THRESHOLD, value.coerceIn(50, 100)).apply()
 
+    var reminderIntervalMinutes: Int
+        get() = values.getInt(KEY_REMINDER_INTERVAL_MIN, 1).coerceIn(1, 15)
+        set(value) = values.edit().putInt(KEY_REMINDER_INTERVAL_MIN, value.coerceIn(1, 15)).apply()
+
+    var themeMode: String
+        get() = values.getString(KEY_THEME_MODE, THEME_SYSTEM) ?: THEME_SYSTEM
+        set(value) = values.edit().putString(KEY_THEME_MODE, value).apply()
+
     var monitorEnabled: Boolean
         get() = values.getBoolean(KEY_MONITOR_ENABLED, true)
         set(value) = values.edit().putBoolean(KEY_MONITOR_ENABLED, value).apply()
-
-    var monitorHeartbeatAt: Long
-        get() = values.getLong(KEY_MONITOR_HEARTBEAT, 0L)
-        set(value) = values.edit().putLong(KEY_MONITOR_HEARTBEAT, value).apply()
 
     var roomCode: String?
         get() = values.getString(KEY_ROOM_CODE, null)
         private set(value) = values.edit().putString(KEY_ROOM_CODE, value).apply()
 
     var authToken: String?
-        get() = values.getString(KEY_AUTH_TOKEN, null)
-        private set(value) = values.edit().putString(KEY_AUTH_TOKEN, value).apply()
+        get() {
+            val stored = values.getString(KEY_AUTH_TOKEN, null) ?: return null
+            val plain = SecureSecretStore.decrypt(stored)?.takeIf { it.isNotBlank() } ?: return null
+            if (!SecureSecretStore.isEncryptedValue(stored)) {
+                values.edit().putString(KEY_AUTH_TOKEN, SecureSecretStore.encrypt(plain)).apply()
+            }
+            return plain
+        }
+        private set(value) {
+            val encoded = value?.takeIf { it.isNotBlank() }?.let { SecureSecretStore.encrypt(it) }
+            values.edit().putString(KEY_AUTH_TOKEN, encoded).apply()
+        }
 
     var chargeSessionId: String?
         get() = values.getString(KEY_CHARGE_SESSION, null)
@@ -45,26 +100,51 @@ class AppPreferences(context: Context) {
         set(value) = values.edit().putBoolean(KEY_ALERT_SENT, value).apply()
 
     var pendingStoppedSessions: Set<String>
-        get() = values.getStringSet("pending_stopped_sessions", emptySet())!!.toSet()
-        set(value) = values.edit().putStringSet("pending_stopped_sessions", value.toSet()).apply()
+        get() = synchronized(revisionLock) { readOrderedStoppedSessions().toSet() }
+        set(value) = synchronized(revisionLock) { writeOrderedStoppedSessions(value.toList().takeLast(8)) }
 
     fun nextStatusRevision(): Long = synchronized(revisionLock) {
-        val revision = maxOf(System.currentTimeMillis(), values.getLong("status_revision", 0L) + 1L)
-        values.edit().putLong("status_revision", revision).apply()
+        val revision = maxOf(System.currentTimeMillis(), values.getLong(KEY_STATUS_REVISION, 0L) + 1L)
+        values.edit().putLong(KEY_STATUS_REVISION, revision).apply()
         revision
     }
 
     fun acknowledgeStops(sessions: Set<String>) = synchronized(revisionLock) {
-        pendingStoppedSessions = pendingStoppedSessions - sessions
+        if (sessions.isEmpty()) return@synchronized
+        val remaining = readOrderedStoppedSessions().filterNot { it in sessions }
+        writeOrderedStoppedSessions(remaining)
     }
 
     fun endChargingSession() = synchronized(revisionLock) {
-        chargeSessionId?.let { pendingStoppedSessions = (pendingStoppedSessions + it).takeLastSessions() }
+        chargeSessionId?.let { id ->
+            val current = readOrderedStoppedSessions().filterNot { it == id } + id
+            writeOrderedStoppedSessions(current.takeLast(8))
+        }
         chargeSessionId = null
         alertSentForSession = false
     }
 
-    private fun Set<String>.takeLastSessions(): Set<String> = toList().takeLast(8).toSet()
+    private fun readOrderedStoppedSessions(): List<String> {
+        val orderedJson = values.getString(KEY_PENDING_STOPPED_LIST, null)
+        if (!orderedJson.isNullOrBlank()) {
+            return runCatching {
+                val array = JSONArray(orderedJson)
+                (0 until array.length()).mapNotNull { array.optString(it).takeIf { s -> s.isNotBlank() } }
+            }.getOrElse { emptyList() }
+        }
+        // Migrate legacy StringSet if present
+        return runCatching {
+            values.getStringSet(KEY_PENDING_STOPPED_LEGACY, emptySet()).orEmpty().toList()
+        }.getOrElse { emptyList() }
+    }
+
+    private fun writeOrderedStoppedSessions(list: List<String>) {
+        val json = JSONArray(list.takeLast(8)).toString()
+        values.edit()
+            .putString(KEY_PENDING_STOPPED_LIST, json)
+            .remove(KEY_PENDING_STOPPED_LEGACY)
+            .apply()
+    }
 
     val isPaired: Boolean
         get() = !roomCode.isNullOrBlank() && !authToken.isNullOrBlank()
@@ -72,16 +152,17 @@ class AppPreferences(context: Context) {
     fun savePairing(result: PairingResult) {
         values.edit()
             .putString(KEY_ROOM_CODE, result.roomCode)
-            .putString(KEY_AUTH_TOKEN, result.authToken)
+            .putString(KEY_AUTH_TOKEN, SecureSecretStore.encrypt(result.authToken))
             .apply()
     }
 
-    fun leaveRoom() {
+    fun leaveRoom() = synchronized(revisionLock) {
         values.edit()
             .remove(KEY_ROOM_CODE)
             .remove(KEY_AUTH_TOKEN)
             .remove(KEY_CHARGE_SESSION)
-            .remove("pending_stopped_sessions")
+            .remove(KEY_PENDING_STOPPED_LEGACY)
+            .remove(KEY_PENDING_STOPPED_LIST)
             .putBoolean(KEY_ALERT_SENT, false)
             .apply()
     }
@@ -99,7 +180,14 @@ class AppPreferences(context: Context) {
 
     private fun defaultDeviceName(): String {
         val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
-        return "$maker ${Build.MODEL}".trim()
+        val model = Build.MODEL
+        val raw = if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model"
+        return raw.trim().take(32)
+    }
+
+    private fun defaultDeviceIcon(): String {
+        val smallestWidthDp = appContext.resources.configuration.smallestScreenWidthDp
+        return if (smallestWidthDp >= 600) "tablet" else "phone"
     }
 
     companion object {
@@ -107,14 +195,70 @@ class AppPreferences(context: Context) {
         private const val FILE_NAME = "chargelink"
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_DEVICE_NAME = "device_name"
+        private const val KEY_DEVICE_ICON = "device_icon"
+        private const val KEY_BACKEND_URL = "backend_url"
+        private const val KEY_SERVER_ACCESS_KEY = "server_access_key"
+        private const val KEY_SCREEN_SHIELD = "screen_shield_enabled"
         private const val KEY_THRESHOLD = "threshold"
+        private const val KEY_REMINDER_INTERVAL_MIN = "reminder_interval_min"
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_MONITOR_ENABLED = "monitor_enabled"
         private const val KEY_MONITOR_HEARTBEAT = "monitor_heartbeat"
         private const val KEY_ROOM_CODE = "room_code"
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_CHARGE_SESSION = "charge_session"
         private const val KEY_ALERT_SENT = "alert_sent"
+        private const val KEY_PENDING_STOPPED_LEGACY = "pending_stopped_sessions"
+        private const val KEY_PENDING_STOPPED_LIST = "pending_stopped_sessions_ordered"
+        private const val KEY_STATUS_REVISION = "status_revision"
         private const val KEY_LAST_VERSION = "last_version"
+
+        const val THEME_SYSTEM = "system"
+        const val THEME_DARK = "dark"
+        const val THEME_LIGHT = "light"
+
+        fun normalizeBackendUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isBlank()) return ""
+            return if (trimmed.startsWith("https://", ignoreCase = true)) {
+                "https://" + trimmed.substring(8)
+            } else {
+                trimmed
+            }
+        }
+
+        fun isValidBackendUrl(url: String): Boolean {
+            val normalized = normalizeBackendUrl(url)
+            if (normalized.isBlank() || normalized.any { it.isWhitespace() || it.code < 32 }) return false
+            val uri = runCatching { URI(normalized) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return false
+            val host = uri.host?.lowercase() ?: return false
+            if (host.isBlank() || host.startsWith('.') || host.endsWith('.') || !host.contains('.')) return false
+            if (isPrivateOrLoopbackHost(host)) return false
+            if (uri.port != -1 && uri.port !in 1..65535) return false
+            return true
+        }
+
+        private fun isPrivateOrLoopbackHost(host: String): Boolean {
+            val bare = host.removePrefix("[").removeSuffix("]")
+            if (bare == "localhost" || bare.endsWith(".localhost") || bare.endsWith(".local") || bare.endsWith(".internal")) {
+                return true
+            }
+            if (bare == "::1" || bare.startsWith("fe80:") || bare.startsWith("fc") || bare.startsWith("fd")) {
+                return true
+            }
+            val ipv4 = bare.split('.')
+            if (ipv4.size == 4 && ipv4.all { it.toIntOrNull() in 0..255 }) {
+                val a = ipv4[0].toInt()
+                val b = ipv4[1].toInt()
+                if (a == 0 || a == 10 || a == 127) return true
+                if (a == 169 && b == 254) return true
+                if (a == 192 && b == 168) return true
+                if (a == 172 && b in 16..31) return true
+                if (a == 100 && b in 64..127) return true
+            }
+            return false
+        }
     }
 }
-

@@ -1,0 +1,154 @@
+"app_name" = "充电互联";
+"app_tagline" = "ChargeLink · 跨设备防过充提醒";
+"nav_home" = "首页";
+"nav_devices" = "设备";
+"nav_settings" = "设置";
+"status_setup_needed" = "待配置后端";
+"status_paired" = "已互联";
+"status_unpaired" = "未配对";
+
+"common_cancel" = "取消";
+"common_save" = "保存";
+"common_working" = "处理中…";
+
+"hero_target_tag" = "目标 %d%%";
+"hero_state_reached" = "已达目标电量";
+"hero_state_unplugged" = "未插电源";
+"hero_desc_paused" = "本机充电监测已暂停。";
+"hero_desc_alerting" = "正在每 %d 分钟提醒其他设备，直到拔掉电源。";
+"hero_desc_remaining" = "距离通知其他设备还差 %d%%。";
+"hero_desc_standby" = "接通电源后，充到 %d%% 自动通知其他设备。";
+
+"setup_banner_title" = "连接你自己的 Cloudflare Worker";
+"setup_banner_subtitle" = "ChargeLink 采用开源自托管架构，填入你的 Worker 地址即可实现安卓与苹果双端互通。";
+"setup_banner_action" = "配置服务器地址";
+
+"home_threshold_title" = "防过充提醒阈值";
+"home_threshold_subtitle" = "只通知同组的其他安卓与苹果设备，不打扰本机";
+"home_monitor_on" = "监测运行中";
+"home_monitor_off" = "监测已暂停";
+"home_repeat_label" = "重复间隔";
+"interval_pill" = "每 %d 分钟";
+"interval_short" = "%d分";
+"home_peers_title" = "互联设备";
+"home_peers_waiting" = "等待另一台设备加入配对组…";
+"home_peers_intro" = "将 iPhone、iPad 与安卓设备配对到同一组，任意设备充到设定电量时，其余设备立刻提醒你拔电。";
+"home_btn_manage_devices" = "管理设备";
+"home_btn_pair_now" = "开始配对";
+
+"ios_shortcuts_title" = "iOS 锁屏自动化（快捷指令）";
+"ios_shortcuts_subtitle" = "配置 2 条苹果原生快捷指令，锁屏充电也能零耗电、零延迟通知安卓设备";
+"ios_shortcuts_btn" = "查看配置步骤";
+"shortcuts_why_title" = "为什么需要配合「快捷指令」？";
+"shortcuts_why_body" = "iOS 系统会在锁屏后冻结普通 App 后台电量监测；通过苹果系统自带的「快捷指令 → 自动化」调用 ChargeLink 原生动作，可以在锁屏下 100% 准时触发且几乎不耗电。";
+"shortcuts_step1_title" = "自动化 1 · 达到目标电量时提醒";
+"shortcuts_step1_body" = "打开苹果「快捷指令」App → 自动化 → 右上角 + → 电池电量 → 高于 %d%% → 选择「立即运行」→ 添加操作：充电互联 → Sync ChargeLink Battery。";
+"shortcuts_step2_title" = "自动化 2 · 拔掉电源时自动停止";
+"shortcuts_step2_body" = "再新建一条自动化：充电器 → 已断开连接 → 选择「立即运行」→ 添加操作：充电互联 → Notify ChargeLink Unplugged。";
+
+"device_never_synced" = "尚未上报";
+"device_state_reached" = "已达标";
+"device_state_charging" = "充电中";
+"device_state_idle" = "待机";
+"device_push_ready" = "推送正常";
+"device_push_pending" = "推送未注册";
+"device_target_short" = "目标 %d%%";
+
+"devices_need_server_title" = "尚未配置云端后端";
+"devices_need_server_desc" = "请先部署你自己的 Cloudflare Worker，并将 HTTPS 地址填入此处。";
+"pair_title" = "配对设备组";
+"pair_subtitle" = "支持 Android 与 iOS 双端无感互通，无需同一 Wi-Fi";
+"pair_btn_create" = "在这台设备创建配对组";
+"pair_input_placeholder" = "输入 8 位配对码（如 A7K9M2QX）";
+"pair_btn_join" = "使用配对码加入";
+"connected_title" = "已配对设备组";
+"connected_subtitle" = "安卓与苹果跨平台实时互联";
+"connected_device_count" = "%d / %d 台设备";
+"initial_code_hint" = "在另一台设备输入 · 10 分钟内有效";
+"invite_code_short_hint" = "一次性邀请码 · 10 分钟内有效";
+"connected_btn_add_device" = "添加更多设备（生成邀请码）";
+"connected_no_peers" = "暂未检测到其他设备加入。";
+"connected_btn_refresh" = "唤醒刷新";
+"connected_btn_refreshing" = "同步中…";
+"connected_btn_test" = "测试提醒";
+"connected_btn_unpair" = "解除本机配对";
+
+"settings_server_title" = "自托管服务器";
+"settings_server_subtitle" = "连接你自己的 Cloudflare Worker";
+"settings_server_ready" = "已配置";
+"settings_server_unset" = "未配置";
+"settings_server_empty_hint" = "尚未填写 Worker 地址";
+"settings_server_btn_edit" = "修改并测试连接";
+"settings_device_title" = "本机信息";
+"settings_device_name_label" = "设备名称";
+"settings_device_save" = "保存设备信息";
+"settings_appearance_title" = "外观主题";
+"theme_system" = "跟随系统";
+"theme_dark" = "深色";
+"theme_light" = "浅色";
+"settings_health_title" = "通知与锁屏自动化";
+"health_notif_ready" = "充电提醒通知已开启";
+"health_notif_blocked" = "通知权限未开启，请前往系统设置允许";
+"health_btn_local_test" = "本机测试通知";
+"about_title" = "关于充电互联";
+"about_version_ios" = "版本 1.0.0 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
+"about_desc_1" = "支持 Android 与 Apple 跨平台互联，设备联网即可，无需同一 Wi-Fi。";
+"about_desc_2" = "本应用用于提醒你手动拔掉电源防止过充。";
+
+"server_dialog_title" = "配置 Cloudflare Worker";
+"server_url_label" = "Worker HTTPS 地址";
+"server_key_label" = "访问口令（可选）";
+"server_btn_test" = "测试服务器连接";
+"server_btn_testing" = "正在检测…";
+"server_test_ok" = "连接成功 · 协议版本 v%d";
+"server_test_firebase_warn" = "注意：该 Worker 尚未配置 Firebase 密钥，无法下发推送。";
+
+"alert_action_snooze_10m" = "10分钟后再提醒";
+"alert_action_mute_cycle" = "本次充电不再提醒";
+"local_test_notif_title" = "充电互联 · 本机测试通知";
+"local_test_notif_body" = "这台苹果设备的通知接收功能正常。";
+
+"unpair_dialog_title" = "解除本机配对？";
+"unpair_dialog_body" = "解除后将停止互相提醒，之后需要重新输入配对码。";
+"unpair_btn_keep" = "保留配对";
+"unpair_btn_confirm" = "确认解除";
+"force_unpair_title" = "无法连接服务器";
+"force_unpair_body" = "服务器未能响应（%@），是否强制清除本机配对？";
+"force_unpair_confirm" = "强制本地解绑";
+
+"msg_server_saved" = "服务器配置已保存";
+"msg_server_changed_unpaired" = "已切换服务器并清除旧配对";
+"msg_interval_saved" = "重复提醒间隔已设为每 %d 分钟";
+"msg_enter_device_name" = "请先填写设备名称";
+"msg_name_saved" = "设备信息已保存";
+"msg_refreshing_peers" = "正在唤醒并刷新设备状态…";
+"msg_status_refreshed" = "设备状态已更新";
+"msg_room_created" = "配对码已生成";
+"msg_room_joined" = "配对成功，双端已开始互相守护";
+"msg_invite_created" = "一次性邀请码已生成（10 分钟内有效）";
+"msg_code_copied" = "配对码已复制";
+"msg_test_sent" = "测试提醒已发送给 %d 台设备";
+"msg_test_no_targets" = "暂无可接收推送的设备";
+"msg_local_test_sent" = "已发出本机测试通知";
+"msg_unpaired" = "已解除配对";
+
+"err_server_not_configured" = "尚未配置 Cloudflare Worker 地址";
+"err_not_paired" = "设备尚未配对";
+"err_access_key_required" = "该服务器需要填写访问口令";
+"err_invalid_access_key" = "服务器访问口令不正确";
+"err_room_not_found" = "找不到对应的配对组";
+"err_pairing_locked" = "配对码已使用，请在已配对设备生成新邀请码";
+"err_pairing_expired" = "配对码已过期";
+"err_room_full" = "配对组已达 5 台设备上限";
+"err_rate_limited" = "请求过于频繁，请 1 分钟后再试";
+"err_unauthorized" = "设备凭证已失效，请重新配对";
+"err_worker_firebase_missing" = "你的 Cloudflare Worker 尚未配置 Firebase 推送密钥";
+"err_fcm_delivery_failed" = "推送下发失败，请检查 Worker 中的 Firebase 配置";
+"err_network" = "网络连接失败，请检查网络与 Worker 地址";
+
+"settings_security_title" = "安全与隐私防护";
+"settings_security_subtitle" = "开箱即用的钥匙串加密与防滥用保护";
+"security_keychain_active" = "已启用 Apple 钥匙串（仅本机）硬件加密保护";
+"security_https_guard" = "已启用强制 HTTPS 与内网 SSRF 地址拦截";
+"security_pair_lock" = "一次性 10 分钟邀请码与房间自动锁定";
+"msg_peer_removed" = "已移出“%@”并吊销其访问权限";

@@ -3,11 +3,29 @@ package my.fgestudio.chargelink.data
 data class PairingResult(
     val roomCode: String,
     val authToken: String,
+    val maxDevices: Int = 5,
+)
+
+data class InviteCodeResult(
+    val inviteCode: String,
+    val roomCode: String,
+    val expiresAt: Long,
+    val maxDevices: Int = 5,
+)
+
+data class HealthStatus(
+    val ok: Boolean,
+    val service: String,
+    val protocolVersion: Int,
+    val firebaseConfigured: Boolean,
+    val accessKeyRequired: Boolean,
 )
 
 data class RemoteDevice(
     val id: String,
     val name: String,
+    val icon: String = "phone",
+    val platform: String = "android",
     val threshold: Int,
     val batteryLevel: Int,
     val charging: Boolean,
@@ -19,13 +37,23 @@ data class RemoteDevice(
 
 data class RoomStatus(
     val devices: List<RemoteDevice>,
+    val maxDevices: Int = 5,
     val protocolVersion: Int = 1,
     val serverNow: Long = System.currentTimeMillis(),
 )
 
+enum class ChargeSource {
+    NONE,
+    AC,
+    USB,
+    WIRELESS,
+}
+
 data class BatterySnapshot(
     val level: Int,
     val charging: Boolean,
+    val chargeSource: ChargeSource = if (charging) ChargeSource.AC else ChargeSource.NONE,
+    val temperatureC: Float? = null,
 )
 
 data class AlertResult(
@@ -40,6 +68,9 @@ data class StatusRefreshResult(
 
 sealed interface ApiResult<out T> {
     data class Success<T>(val value: T) : ApiResult<T>
-    data class Error(val message: String) : ApiResult<Nothing>
+    data class Error(
+        val message: String,
+        val code: String? = null,
+        val httpStatus: Int? = null,
+    ) : ApiResult<Nothing>
 }
-

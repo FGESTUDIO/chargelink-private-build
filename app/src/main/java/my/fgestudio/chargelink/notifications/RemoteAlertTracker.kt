@@ -2,16 +2,22 @@ package my.fgestudio.chargelink.notifications
 
 import android.content.Context
 import android.os.SystemClock
+import my.fgestudio.chargelink.R
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 object RemoteAlertTracker {
-    @Volatile private var lastThresholdPushAt = 0L
+    private val lastThresholdPushAtBySource = ConcurrentHashMap<String, Long>()
 
-    fun noteThresholdPush() { lastThresholdPushAt = SystemClock.elapsedRealtime() }
+    fun noteThresholdPush(sourceId: String) {
+        lastThresholdPushAtBySource[sourceId] = SystemClock.elapsedRealtime()
+    }
 
-    fun hasRecentThresholdPush(): Boolean = lastThresholdPushAt > 0L &&
-        SystemClock.elapsedRealtime() - lastThresholdPushAt < 90_000L
+    fun hasRecentThresholdPush(sourceId: String): Boolean {
+        val last = lastThresholdPushAtBySource[sourceId] ?: return false
+        return SystemClock.elapsedRealtime() - last < 90_000L
+    }
 
     @Synchronized
     fun show(
@@ -25,38 +31,83 @@ object RemoteAlertTracker {
         eventId: String,
         sentAt: Long,
         test: Boolean = false,
+        isFallback: Boolean = false,
     ) {
         val state = read(context, sourceId)
-        if (!AlertDeliveryPolicy.threshold(state, sessionId, revision, eventId, sentAt, System.currentTimeMillis(), test)) return
+        if (
+            !AlertDeliveryPolicy.threshold(
+                state = state,
+                sessionId = sessionId,
+                revision = revision,
+                eventId = eventId,
+                sentAt = sentAt,
+                now = System.currentTimeMillis(),
+                test = test,
+                isFallback = isFallback,
+            )
+        ) return
         write(context, sourceId, state)
         ChargeAlertNotifier.show(
-            context,
-            if (test) "$sourceName 发来测试提醒" else "$sourceName 已充到 $level%",
-            if (test) "跨设备通知连接正常。" else "已达到 $threshold% · 请拔掉充电器，断电后提醒会停止。",
-            ChargeAlertNotifier.cloudFallbackId(sourceId),
+            context = context,
+            title = if (test) {
+                context.getString(R.string.alert_test_title, sourceName)
+            } else {
+                context.getString(R.string.alert_threshold_title, sourceName, level)
+            },
+            body = if (test) {
+                context.getString(R.string.alert_test_body)
+            } else {
+                context.getString(R.string.alert_threshold_body, threshold)
+            },
+            notificationId = ChargeAlertNotifier.cloudFallbackId(sourceId),
+            sourceId = sourceId,
+            sessionId = sessionId,
+            includeSilenceActions = !test,
         )
     }
 
     @Synchronized
     fun stopped(context: Context, sourceId: String, sessionId: String?, revision: Long) {
         val state = read(context, sourceId)
-        val cancel = AlertDeliveryPolicy.stopped(state, sessionId, revision)
+        val cancel = AlertDeliveryPolicy.stopped(state, sessionId, revision, System.currentTimeMillis())
         write(context, sourceId, state)
         if (cancel) ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.cloudFallbackId(sourceId))
     }
 
     @Synchronized
+    fun snooze(context: Context, sourceId: String, durationMs: Long) {
+        val state = read(context, sourceId)
+        AlertDeliveryPolicy.snooze(state, System.currentTimeMillis() + durationMs)
+        write(context, sourceId, state)
+        ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.cloudFallbackId(sourceId))
+    }
+
+    @Synchronized
+    fun muteSession(context: Context, sourceId: String, sessionId: String?) {
+        val state = read(context, sourceId)
+        val effectiveSession = sessionId ?: state.sessionId
+        AlertDeliveryPolicy.muteSession(
+            state = state,
+            sessionId = effectiveSession,
+            fallbackUntilMs = System.currentTimeMillis() + 60 * 60_000L,
+        )
+        write(context, sourceId, state)
+        ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.cloudFallbackId(sourceId))
+    }
+
+    @Synchronized
     fun clear(context: Context) {
-        lastThresholdPushAt = 0L
-        val values = context.getSharedPreferences("charge_alert_delivery", Context.MODE_PRIVATE)
+        lastThresholdPushAtBySource.clear()
+        val values = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         values.all.keys.forEach { ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.cloudFallbackId(it)) }
         values.edit().clear().apply()
     }
 
     private fun read(context: Context, sourceId: String): AlertDeliveryState {
-        val values = context.getSharedPreferences("charge_alert_delivery", Context.MODE_PRIVATE)
+        val values = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val json = runCatching { JSONObject(values.getString(sourceId, "{}")!!) }.getOrElse { JSONObject() }
         val closed = json.optJSONArray("closed") ?: JSONArray()
+        val muted = json.optJSONArray("muted") ?: JSONArray()
         return AlertDeliveryState(
             revision = json.optLong("revision"),
             sessionId = json.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
@@ -64,6 +115,9 @@ object RemoteAlertTracker {
             lastShownAt = json.optLong("shownAt"),
             closedSessions = (0 until closed.length()).map { closed.getString(it) }.toSet(),
             stoppedRevision = json.optLong("stoppedRevision"),
+            stoppedAtMs = json.optLong("stoppedAtMs"),
+            mutedUntil = json.optLong("mutedUntil"),
+            mutedSessions = (0 until muted.length()).map { muted.getString(it) }.toSet(),
         )
     }
 
@@ -75,7 +129,14 @@ object RemoteAlertTracker {
             .put("shownAt", state.lastShownAt)
             .put("closed", JSONArray(state.closedSessions.toList()))
             .put("stoppedRevision", state.stoppedRevision)
-        context.getSharedPreferences("charge_alert_delivery", Context.MODE_PRIVATE)
-            .edit().putString(sourceId, json.toString()).apply()
+            .put("stoppedAtMs", state.stoppedAtMs)
+            .put("mutedUntil", state.mutedUntil)
+            .put("muted", JSONArray(state.mutedSessions.toList()))
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(sourceId, json.toString())
+            .apply()
     }
+
+    private const val PREFS_NAME = "charge_alert_delivery"
 }

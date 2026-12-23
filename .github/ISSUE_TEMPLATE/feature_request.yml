@@ -1,0 +1,12 @@
+name: Feature Request
+description: Suggest a new feature or UI/UX improvement for ChargeLink
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Describe the feature
+      description: What problem does it solve and how should it work across Android / iOS / Backend?
+    validations:
+      required: true

@@ -1,0 +1,154 @@
+"app_name" = "ChargeLink";
+"app_tagline" = "Cross-Device Charge Alerts";
+"nav_home" = "Home";
+"nav_devices" = "Devices";
+"nav_settings" = "Settings";
+"status_setup_needed" = "Setup Needed";
+"status_paired" = "Linked";
+"status_unpaired" = "Unpaired";
+
+"common_cancel" = "Cancel";
+"common_save" = "Save";
+"common_working" = "Working…";
+
+"hero_target_tag" = "Target %d%%";
+"hero_state_reached" = "Target Reached";
+"hero_state_unplugged" = "On Battery";
+"hero_desc_paused" = "Monitoring is paused on this device.";
+"hero_desc_alerting" = "Alerting paired devices every %d min until unplugged.";
+"hero_desc_remaining" = "%d%% left until paired devices are alerted.";
+"hero_desc_standby" = "Plug in to alert other devices at %d%%.";
+
+"setup_banner_title" = "Connect Your Cloudflare Worker";
+"setup_banner_subtitle" = "ChargeLink is self-hosted. Enter your own Worker URL to link Android and Apple devices.";
+"setup_banner_action" = "Configure Server";
+
+"home_threshold_title" = "Alert Threshold";
+"home_threshold_subtitle" = "Notifies other paired Android & Apple devices only";
+"home_monitor_on" = "Monitor Active";
+"home_monitor_off" = "Monitor Paused";
+"home_repeat_label" = "Repeat every";
+"interval_pill" = "Every %dm";
+"interval_short" = "%dm";
+"home_peers_title" = "Linked Devices";
+"home_peers_waiting" = "Waiting for another device to join your pairing group.";
+"home_peers_intro" = "Link your iPhone, iPad, and Android devices so they alert each other when it is time to unplug.";
+"home_btn_manage_devices" = "Manage";
+"home_btn_pair_now" = "Pair Now";
+
+"ios_shortcuts_title" = "Lock-Screen Automation (iOS)";
+"ios_shortcuts_subtitle" = "Enable instant 0-drain alerts when your iPhone/iPad reaches target while locked";
+"ios_shortcuts_btn" = "Shortcuts Setup Guide";
+"shortcuts_why_title" = "Why Apple Shortcuts?";
+"shortcuts_why_body" = "iOS suspends normal background apps when locked. Apple's built-in Shortcuts Personal Automations trigger ChargeLink's native App Intents instantly at your exact battery level with zero battery drain.";
+"shortcuts_step1_title" = "Automation 1 · Target Reached";
+"shortcuts_step1_body" = "Open Apple Shortcuts → Automation → '+' → Battery Level → Rises Above %d%% → Run Immediately → Choose action: ChargeLink → Sync ChargeLink Battery.";
+"shortcuts_step2_title" = "Automation 2 · Stop on Unplug";
+"shortcuts_step2_body" = "Create a second automation: Charger → Is Disconnected → Run Immediately → Choose action: ChargeLink → Notify ChargeLink Unplugged.";
+
+"device_never_synced" = "Not synced";
+"device_state_reached" = "Target reached";
+"device_state_charging" = "Charging";
+"device_state_idle" = "Idle";
+"device_push_ready" = "Push ready";
+"device_push_pending" = "Push pending";
+"device_target_short" = "Goal %d%%";
+
+"devices_need_server_title" = "Server Not Configured";
+"devices_need_server_desc" = "Deploy your Cloudflare Worker first, then enter its HTTPS URL here.";
+"pair_title" = "Link Another Device";
+"pair_subtitle" = "Works seamlessly between Android and iOS over any network";
+"pair_btn_create" = "Create Pairing Group";
+"pair_input_placeholder" = "Enter 8-char code (e.g. A7K9M2QX)";
+"pair_btn_join" = "Join with Code";
+"connected_title" = "Pairing Group";
+"connected_subtitle" = "Cross-platform sync across Android & Apple devices";
+"connected_device_count" = "%d / %d devices";
+"initial_code_hint" = "Enter on another device · Valid 10 min";
+"invite_code_short_hint" = "One-time invite code · Valid 10 min";
+"connected_btn_add_device" = "Add Another Device (Invite)";
+"connected_no_peers" = "No other devices have joined yet.";
+"connected_btn_refresh" = "Refresh";
+"connected_btn_refreshing" = "Syncing…";
+"connected_btn_test" = "Test Alert";
+"connected_btn_unpair" = "Unpair This Device";
+
+"settings_server_title" = "Self-Hosted Backend";
+"settings_server_subtitle" = "Your personal Cloudflare Worker endpoint";
+"settings_server_ready" = "Connected";
+"settings_server_unset" = "Not Set";
+"settings_server_empty_hint" = "No Worker URL configured yet";
+"settings_server_btn_edit" = "Configure & Test Server";
+"settings_device_title" = "This Device";
+"settings_device_name_label" = "Device Name";
+"settings_device_save" = "Save Device Profile";
+"settings_appearance_title" = "Appearance";
+"theme_system" = "System";
+"theme_dark" = "Dark";
+"theme_light" = "Light";
+"settings_health_title" = "Notifications & Automation";
+"health_notif_ready" = "Charge alert notifications are enabled";
+"health_notif_blocked" = "Notifications are disabled in iOS Settings";
+"health_btn_local_test" = "Local Test";
+"about_title" = "About ChargeLink";
+"about_version_ios" = "Version 1.0.0 · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT";
+"about_desc_1" = "Works across Android and Apple devices over Wi-Fi or cellular — no shared LAN needed.";
+"about_desc_2" = "ChargeLink alerts you to unplug manually to prevent overcharging.";
+
+"server_dialog_title" = "Cloudflare Worker Setup";
+"server_url_label" = "Worker HTTPS URL";
+"server_key_label" = "Access Key (optional)";
+"server_btn_test" = "Test Connection";
+"server_btn_testing" = "Testing…";
+"server_test_ok" = "Connected · Protocol v%d";
+"server_test_firebase_warn" = "Warning: Firebase secrets are not yet configured on this Worker.";
+
+"alert_action_snooze_10m" = "Snooze 10m";
+"alert_action_mute_cycle" = "Mute this charge";
+"local_test_notif_title" = "ChargeLink Local Test";
+"local_test_notif_body" = "Notifications on this Apple device are working properly.";
+
+"unpair_dialog_title" = "Unpair this device?";
+"unpair_dialog_body" = "Cross-device alerts will stop until you pair again.";
+"unpair_btn_keep" = "Keep Paired";
+"unpair_btn_confirm" = "Unpair";
+"force_unpair_title" = "Server Unreachable";
+"force_unpair_body" = "Could not reach the server (%@). Remove local pairing anyway?";
+"force_unpair_confirm" = "Force Local Unpair";
+
+"msg_server_saved" = "Server settings saved";
+"msg_server_changed_unpaired" = "Server updated and previous pairing cleared";
+"msg_interval_saved" = "Repeat reminder set to every %d min";
+"msg_enter_device_name" = "Please enter a device name";
+"msg_name_saved" = "Device profile saved";
+"msg_refreshing_peers" = "Refreshing paired devices…";
+"msg_status_refreshed" = "Device status updated";
+"msg_room_created" = "Pairing code created";
+"msg_room_joined" = "Paired successfully!";
+"msg_invite_created" = "One-time invite code created (10 min)";
+"msg_code_copied" = "Code copied to clipboard";
+"msg_test_sent" = "Test alert sent to %d device(s)";
+"msg_test_no_targets" = "No push-ready target devices found";
+"msg_local_test_sent" = "Local test notification scheduled";
+"msg_unpaired" = "Device unpaired";
+
+"err_server_not_configured" = "Cloudflare Worker URL is not configured";
+"err_not_paired" = "Device is not paired";
+"err_access_key_required" = "This server requires an Access Key";
+"err_invalid_access_key" = "Invalid Server Access Key";
+"err_room_not_found" = "Pairing code not found";
+"err_pairing_locked" = "Pairing code already used — generate a new invite code";
+"err_pairing_expired" = "Pairing code expired";
+"err_room_full" = "Pairing group has reached the 5-device limit";
+"err_rate_limited" = "Too many attempts — wait a minute";
+"err_unauthorized" = "Authentication failed — please re-pair";
+"err_worker_firebase_missing" = "Firebase secrets are not configured on your Worker";
+"err_fcm_delivery_failed" = "Push delivery failed — check Worker Firebase settings";
+"err_network" = "Network error — check internet and Worker URL";
+
+"settings_security_title" = "Security & Privacy";
+"settings_security_subtitle" = "Built-in protections for self-hosted peace of mind";
+"security_keychain_active" = "Device-only Apple Keychain credential protection active";
+"security_https_guard" = "Strict HTTPS & private-network SSRF guard enabled";
+"security_pair_lock" = "One-time invite codes & automatic room lock";
+"msg_peer_removed" = "Removed \"%@\" and revoked its access";

@@ -1,0 +1,242 @@
+<resources>
+    <string name="app_name">充电互联</string>
+    <string name="app_tagline">ChargeLink · 跨设备充电防过充提醒</string>
+
+    <!-- 通知通道与前台服务 -->
+    <string name="monitor_channel_name">充电监测</string>
+    <string name="monitor_channel_desc">在后台监测本机充电电量与连接状态</string>
+    <string name="alert_channel_name">充电提醒</string>
+    <string name="alert_channel_desc">当配对组中的其他设备达到目标电量时发出提醒</string>
+    <string name="monitor_notif_state_charging">正在充电</string>
+    <string name="monitor_notif_state_standby">省电待机</string>
+    <string name="monitor_notif_title">充电互联 · %1$s</string>
+    <string name="monitor_notif_body">%1$d%% · 达到 %2$d%% 时提醒其他设备</string>
+
+    <!-- 跨设备提醒通知 -->
+    <string name="alert_threshold_title">%1$s 已充到 %2$d%%</string>
+    <string name="alert_threshold_body">已达到 %1$d%% 目标电量 · 请手动拔掉充电器，断电后提醒自动停止。</string>
+    <string name="alert_test_title">%1$s 发来测试提醒</string>
+    <string name="alert_test_body">跨设备推送通道连接正常。</string>
+    <string name="alert_action_snooze_10m">10分钟后再提醒</string>
+    <string name="alert_action_mute_cycle">本次充电不再提醒</string>
+    <string name="fallback_other_device">已配对设备</string>
+    <string name="local_test_notif_title">充电互联 · 本机测试通知</string>
+    <string name="local_test_notif_body">如果你看到了这条通知，代表本机通知通道运行正常。</string>
+
+    <!-- 底部导航与顶部状态 -->
+    <string name="nav_home">首页</string>
+    <string name="nav_devices">设备</string>
+    <string name="nav_settings">设置</string>
+    <string name="status_setup_needed">待配置后端</string>
+    <string name="status_paired">已互联</string>
+    <string name="status_unpaired">未配对</string>
+
+    <!-- 通用 -->
+    <string name="common_or">或</string>
+    <string name="common_copy">复制</string>
+    <string name="common_paste">粘贴</string>
+    <string name="common_save">保存</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_working">处理中…</string>
+
+    <!-- 能量环主卡片 -->
+    <string name="hero_target_tag">目标 %1$d%%</string>
+    <string name="hero_state_reached">已达目标电量</string>
+    <string name="hero_state_unplugged">未插电源</string>
+    <string name="charge_source_ac">交流快充中</string>
+    <string name="charge_source_usb">USB 充电中</string>
+    <string name="charge_source_wireless">无线充电中</string>
+    <string name="charge_source_none">未充电</string>
+    <string name="hero_desc_paused">本机充电监测已暂停。</string>
+    <string name="hero_desc_alerting">正在每 %1$d 分钟提醒其他设备，直到拔掉电源。</string>
+    <string name="hero_desc_remaining">距离通知其他设备还差 %1$d%%。</string>
+    <string name="hero_desc_standby">接通电源后，充到 %1$d%% 自动通知其他设备。</string>
+    <string name="hero_battery_temp">电池温度 %1$s</string>
+
+    <!-- 首次自托管引导 -->
+    <string name="setup_banner_title">连接你自己的 Cloudflare Worker</string>
+    <string name="setup_banner_subtitle">ChargeLink 采用开源自托管架构，请先填入你部署的 Worker 地址再开始配对。</string>
+    <string name="setup_banner_action">配置服务器地址</string>
+
+    <!-- 首页 -->
+    <string name="home_threshold_title">防过充提醒阈值</string>
+    <string name="home_threshold_subtitle">只通知同组其他设备，不会打扰正在充电的本机</string>
+    <string name="home_monitor_on">监测运行中</string>
+    <string name="home_monitor_off">监测已暂停</string>
+    <string name="home_repeat_label">达标后重复提醒</string>
+    <string name="interval_pill">每 %1$d 分钟</string>
+    <string name="interval_short">%1$d分</string>
+    <string name="home_peers_title">互联设备</string>
+    <string name="home_peers_need_server">请先配置你的 Cloudflare Worker 地址</string>
+    <string name="home_peers_unpaired">配对一次即可跨网络长期互联</string>
+    <string name="home_peers_paused">后台充电监测已暂停</string>
+    <string name="home_peers_healthy">后台监测正常 · 智能省电同步中</string>
+    <string name="home_peers_check_settings">后台监测未就绪，请到设置页检查</string>
+    <string name="home_peers_waiting">等待另一台设备输入配对码加入…</string>
+    <string name="home_peers_intro">把手机、平板或备用机配对到同一组，任何一台充到设定电量时，其余设备都会及时提醒你拔电。</string>
+    <string name="home_btn_manage_devices">管理设备</string>
+    <string name="home_btn_pair_now">开始配对</string>
+    <string name="home_btn_diagnose">检查诊断</string>
+    <string name="pill_live">运行中</string>
+    <string name="pill_check">需检查</string>
+
+    <!-- 设备卡片 -->
+    <string name="device_never_synced">尚未上报</string>
+    <string name="device_state_reached">已达标</string>
+    <string name="device_state_charging">充电中</string>
+    <string name="device_state_idle">待机</string>
+    <string name="device_push_ready">推送正常</string>
+    <string name="device_push_pending">推送未注册</string>
+    <string name="device_target_short">目标 %1$d%%</string>
+
+    <!-- 设备页 -->
+    <string name="devices_need_server_title">尚未配置云端后端</string>
+    <string name="devices_need_server_desc">请先按开源教程部署自己的 Cloudflare Worker，再将 HTTPS 地址填入本应用。</string>
+    <string name="devices_firebase_warning">当前安装包未内置 Firebase 配置（google-services.json）。如需实时跨设备推送，请使用自己的 Firebase 配置编译安装。</string>
+    <string name="pair_title">配对设备组</string>
+    <string name="pair_subtitle">在多台设备安装本应用并配对一次即可，无需处于同一 Wi-Fi</string>
+    <string name="pair_btn_create">在这台设备创建配对组</string>
+    <string name="pair_input_label">输入 8 位配对码或邀请码</string>
+    <string name="pair_input_placeholder">例如 A7K9M2QX</string>
+    <string name="pair_btn_join">使用配对码加入</string>
+    <string name="connected_title">已配对设备组</string>
+    <string name="connected_subtitle">跨网络实时送达，锁屏状态下同样有效</string>
+    <string name="connected_device_count">%1$d / %2$d 台设备</string>
+    <string name="initial_code_hint">在另一台设备输入 · 10 分钟内有效</string>
+    <string name="invite_code_hint">一次性邀请码 · 约 %1$d 分钟后过期</string>
+    <string name="connected_btn_add_device">添加更多设备（生成邀请码）</string>
+    <string name="connected_no_peers">暂未检测到其他设备加入。</string>
+    <string name="connected_btn_refresh">唤醒刷新</string>
+    <string name="connected_btn_refreshing">同步中…</string>
+    <string name="connected_btn_test">测试提醒</string>
+    <string name="connected_btn_unpair">解除本机配对</string>
+
+    <!-- 设置页 -->
+    <string name="settings_server_title">自托管服务器</string>
+    <string name="settings_server_subtitle">连接你自己部署的 Cloudflare Worker</string>
+    <string name="settings_server_ready">已配置</string>
+    <string name="settings_server_unset">未配置</string>
+    <string name="settings_server_empty_hint">尚未填写 Cloudflare Worker 地址</string>
+    <string name="settings_server_key_set">已启用访问口令</string>
+    <string name="settings_firebase_built_in">Firebase FCM 已就绪</string>
+    <string name="settings_firebase_missing">未包含 google-services.json</string>
+    <string name="settings_server_btn_edit">修改并测试连接</string>
+    <string name="settings_device_title">本机信息</string>
+    <string name="settings_device_subtitle">其他设备收到充电提醒时会显示此名称与图标</string>
+    <string name="settings_device_name_label">设备名称</string>
+    <string name="icon_phone">手机</string>
+    <string name="icon_tablet">平板</string>
+    <string name="settings_device_save">保存设备信息</string>
+    <string name="settings_appearance_title">外观主题</string>
+    <string name="settings_appearance_subtitle">液态玻璃界面自适应浅色与深色模式</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_dark">深色</string>
+    <string name="theme_light">浅色</string>
+    <string name="settings_health_title">后台保活与通知诊断</string>
+    <string name="settings_health_subtitle">确保锁屏状态下稳定上报和接收提醒</string>
+    <string name="health_monitor_unpaired">完成配对后将自动开启后台监测</string>
+    <string name="health_monitor_paused">后台监测已关闭</string>
+    <string name="health_monitor_running">后台监测正在稳定运行</string>
+    <string name="health_monitor_stopped">后台监测暂未运行</string>
+    <string name="health_monitor_restart_hint">点击重新启动后，本机会继续监测并上报充电状态。</string>
+    <string name="health_btn_restart">重新启动监测</string>
+    <string name="health_battery_opt_hint">若锁屏后提醒延迟，建议将本应用设为“不受电池优化限制”。</string>
+    <string name="health_btn_battery_opt">电池优化设置</string>
+    <string name="health_oem_hint">荣耀 / 华为 / 小米 / OPPO / vivo 机型还需在“应用启动管理 / 自启动”中允许后台运行。</string>
+    <string name="health_btn_startup_mgr">打开应用启动管理</string>
+    <string name="health_notif_ready">充电提醒通知通道已开启</string>
+    <string name="health_notif_blocked">本机提醒通知已被拦截</string>
+    <string name="health_notif_blocked_hint">请允许“充电提醒”通知通道，否则无法弹出拔电提醒。</string>
+    <string name="health_btn_notif_settings">打开通知设置</string>
+    <string name="health_silent_hint">设备当前处于静音或震动模式，提醒可能不会响铃。</string>
+    <string name="health_btn_sound_settings">打开声音设置</string>
+    <string name="health_btn_local_test">发送本机测试通知</string>
+    <string name="about_title">关于充电互联</string>
+    <string name="about_version">版本 %1$s · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源</string>
+    <string name="about_desc_1">设备只需能联网即可互相提醒，无需连接同一个 Wi-Fi。</string>
+    <string name="about_desc_2">本应用用于提醒你手动拔掉电源防止过充；普通 Android 应用无权直接切断硬件充电。</string>
+
+    <!-- 服务器配置弹窗 -->
+    <string name="server_dialog_title">配置 Cloudflare Worker</string>
+    <string name="server_dialog_desc">填写你自己部署的 ChargeLink Worker HTTPS 地址。如果你在 Worker 中设置了 SERVER_ACCESS_KEY，请一并填写访问口令。</string>
+    <string name="server_url_label">Worker 地址</string>
+    <string name="server_url_https_only">必须是以 https:// 开头的有效网址</string>
+    <string name="server_key_label">访问口令（可选）</string>
+    <string name="server_key_placeholder">未设置请留空</string>
+    <string name="server_btn_test">测试服务器连接</string>
+    <string name="server_btn_testing">正在检测…</string>
+    <string name="server_test_ok">连接成功 · 协议版本 v%1$d</string>
+    <string name="server_test_firebase_warn">注意：该 Worker 尚未配置 Firebase 推送密钥，无法下发实时通知。</string>
+    <string name="server_test_key_warn">该服务器启用了访问口令保护，建房或配对前请填写口令。</string>
+    <string name="server_test_invalid_response">服务器返回了无效的健康检查数据。</string>
+
+    <!-- 弹窗与反馈文案 -->
+    <string name="unpair_dialog_title">解除本机配对？</string>
+    <string name="unpair_dialog_body">解除后将停止互相提醒并关闭后台监测，之后需要重新配对。</string>
+    <string name="unpair_btn_keep">保留配对</string>
+    <string name="unpair_btn_confirm">确认解除</string>
+    <string name="force_unpair_title">无法连接服务器</string>
+    <string name="force_unpair_body">服务器未能响应解除请求（%1$s）。是否强制清除本机配对信息？</string>
+    <string name="force_unpair_confirm">强制本地解绑</string>
+
+    <string name="msg_peer_push_not_ready">另一台设备尚未完成推送注册，请在其上打开一次充电互联</string>
+    <string name="msg_refreshing_peers">正在唤醒并刷新设备状态…</string>
+    <string name="msg_waiting_peer">等待另一台设备加入配对组</string>
+    <string name="msg_status_refreshed">设备状态已更新</string>
+    <string name="msg_refresh_unsupported">已读取云端缓存；升级你的 Worker 后可支持实时唤醒刷新</string>
+    <string name="msg_peer_cannot_wake">已读取云端状态，但另一台设备尚未注册推送通道</string>
+    <string name="msg_peer_no_response">唤醒请求已发送，但另一台设备暂未响应，请确认其网络正常</string>
+    <string name="msg_notif_permission_needed">本机通知权限未开启，请到系统设置允许通知</string>
+    <string name="msg_push_register_failed">推送注册失败：%1$s</string>
+    <string name="msg_monitor_start_failed">无法启动后台监测：%1$s</string>
+    <string name="msg_interval_saved">重复提醒间隔已设为每 %1$d 分钟</string>
+    <string name="msg_enter_device_name">请先填写设备名称</string>
+    <string name="msg_room_created">配对码已生成，请在另一台设备输入</string>
+    <string name="msg_enter_full_code">请输入完整的 8 位配对码</string>
+    <string name="msg_room_joined">配对成功，设备已开始互相守护</string>
+    <string name="msg_invite_created">一次性邀请码已生成（10 分钟内有效）</string>
+    <string name="msg_code_copied">配对码已复制</string>
+    <string name="msg_test_sent">测试提醒已发送给 %1$d 台设备</string>
+    <string name="msg_test_duplicate">本次测试提醒已经发送过</string>
+    <string name="msg_test_no_targets">暂无可接收推送的设备，请先在另一台设备打开本应用并允许通知</string>
+    <string name="msg_name_saved">设备信息已保存</string>
+    <string name="msg_name_saved_sync_failed">本地已保存，但云端同步失败：%1$s</string>
+    <string name="msg_monitor_restarting">正在重启后台监测…</string>
+    <string name="msg_local_test_sent">已发出本机测试通知，请查看通知栏</string>
+    <string name="msg_server_saved">服务器配置已保存</string>
+    <string name="msg_server_changed_unpaired">已切换服务器并清除旧配对，请在新服务器上重新配对</string>
+    <string name="msg_unpaired">已解除配对</string>
+    <string name="msg_unpaired_local">已清除本地配对信息</string>
+
+    <!-- 接口错误本地化 -->
+    <string name="err_server_not_configured">尚未配置 Cloudflare Worker 地址</string>
+    <string name="err_not_paired">设备尚未配对</string>
+    <string name="err_access_key_required">该服务器需要访问口令，请在服务器配置中填写</string>
+    <string name="err_invalid_access_key">服务器访问口令不正确</string>
+    <string name="err_room_not_found">找不到对应的配对组，请核对 8 位配对码</string>
+    <string name="err_pairing_locked">该配对码已使用，请在已配对设备上生成新的邀请码</string>
+    <string name="err_pairing_expired">配对码已过期，请重新生成</string>
+    <string name="err_room_full">当前配对组已达到 5 台设备上限</string>
+    <string name="err_rate_limited">请求过于频繁，请稍候 1 分钟再试</string>
+    <string name="err_unauthorized">设备凭证已失效，请解除后重新配对</string>
+    <string name="err_worker_firebase_missing">你的 Cloudflare Worker 尚未配置 Firebase 推送密钥</string>
+    <string name="err_app_firebase_missing">当前安装包未包含 Firebase 推送配置</string>
+    <string name="err_fcm_delivery_failed">推送下发失败，请检查 Worker 中的 Firebase 服务账号配置</string>
+    <string name="err_network">网络连接失败，请检查网络或 Worker 地址是否正确</string>
+
+    <!-- 安全与隐私防护 -->
+    <string name="settings_security_title">安全与隐私防护</string>
+    <string name="settings_security_subtitle">开箱即用的本地加密与防滥用保护</string>
+    <string name="security_keystore_active">已启用硬件 Keystore AES-256-GCM 凭据加密</string>
+    <string name="security_keystore_fallback">已启用应用私有沙盒隔离保护</string>
+    <string name="security_https_guard">已启用强制 HTTPS 与内网 SSRF 地址拦截</string>
+    <string name="security_pair_lock">一次性 10 分钟邀请码与房间自动锁定</string>
+    <string name="security_screen_shield_title">防截屏与后台隐私保护</string>
+    <string name="security_screen_shield_desc">禁止截屏录屏，并在多任务切换中隐藏配对码与口令</string>
+    <string name="server_test_key_recommend">安全建议：建议在你的 Cloudflare Worker 设置 SERVER_ACCESS_KEY 口令，防止陌生人占用你的免费 KV 配额。</string>
+    <string name="device_remove_cd">将设备移出配对组</string>
+    <string name="remove_peer_title">移出“%1$s”？</string>
+    <string name="remove_peer_body">移出后该设备的配对令牌会立即失效，需要新的邀请码才能重新加入。</string>
+    <string name="remove_peer_confirm">确认移出</string>
+    <string name="msg_peer_removed">已移出“%1$s”并吊销其访问权限</string>
+</resources>

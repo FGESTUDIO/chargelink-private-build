@@ -5,14 +5,20 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
 import my.fgestudio.chargelink.data.PushTokenRegistrar
+import my.fgestudio.chargelink.monitor.MonitorRuntime
 
 class ChargeMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
-        PushTokenRegistrar.register(this, token)
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(8_000L) {
+                PushTokenRegistrar.registerSuspend(this@ChargeMessagingService, token)
+            }
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
@@ -26,22 +32,35 @@ class ChargeMessagingService : FirebaseMessagingService() {
         when (data["type"]) {
             "charge_threshold" -> {
                 if (message.sentTime > 0L && System.currentTimeMillis() - message.sentTime > AlertDeliveryPolicy.MAX_MESSAGE_AGE_MS) return
-                RemoteAlertTracker.noteThresholdPush()
                 val eventId = data["eventId"] ?: message.messageId ?: return
+                val isTest = data["testAlert"] == "true" || eventId.startsWith("test-")
+                val level = data["batteryLevel"]?.toIntOrNull()
+                if (!isTest && (level == null || level !in 0..100)) return
+                if (!isTest) {
+                    RemoteAlertTracker.noteThresholdPush(sourceId)
+                }
                 val revision = data["observedAt"]?.toLongOrNull()
-                    ?: eventId.substringAfterLast(':').toLongOrNull() ?: message.sentTime
+                    ?: eventId.substringAfterLast(':').toLongOrNull()
+                    ?: message.sentTime
                 RemoteAlertTracker.show(
-                    this, sourceId, data["sourceDeviceName"] ?: "另一台设备",
-                    data["batteryLevel"]?.toIntOrNull() ?: 0,
-                    data["threshold"]?.toIntOrNull() ?: 95,
-                    data["sessionId"]?.takeIf { it.isNotBlank() },
-                    revision, eventId, message.sentTime,
-                    data["testAlert"] == "true" || eventId.startsWith("test-"),
+                    context = this,
+                    sourceId = sourceId,
+                    sourceName = data["sourceDeviceName"]?.takeIf { it.isNotBlank() }
+                        ?: getString(R.string.fallback_other_device),
+                    level = (level ?: 0).coerceIn(0, 100),
+                    threshold = (data["threshold"]?.toIntOrNull() ?: 95).coerceIn(50, 100),
+                    sessionId = data["sessionId"]?.takeIf { it.isNotBlank() },
+                    revision = revision,
+                    eventId = eventId,
+                    sentAt = message.sentTime,
+                    test = isTest,
                 )
             }
             "charge_stopped" -> RemoteAlertTracker.stopped(
-                this, sourceId, data["sessionId"]?.takeIf { it.isNotBlank() },
-                data["observedAt"]?.toLongOrNull() ?: message.sentTime,
+                context = this,
+                sourceId = sourceId,
+                sessionId = data["sessionId"]?.takeIf { it.isNotBlank() },
+                revision = data["observedAt"]?.toLongOrNull() ?: message.sentTime,
             )
             "status_request" -> reportCurrentStatus(preferences)
         }
@@ -49,11 +68,18 @@ class ChargeMessagingService : FirebaseMessagingService() {
     }
 
     private fun reportCurrentStatus(preferences: AppPreferences) {
+        if (!preferences.isBackendConfigured) return
+        val raw = BatteryReader.read(this)
+        val safeBattery = if (!preferences.monitorEnabled || MonitorRuntime.isInDisconnectGuard()) {
+            raw.copy(charging = false)
+        } else {
+            raw
+        }
         runBlocking(Dispatchers.IO) {
-            withTimeoutOrNull(8_000L) {
-                BackendClient(requestTimeoutMs = 3_000).updateDevice(preferences, battery = BatteryReader.read(this@ChargeMessagingService))
+            withTimeoutOrNull(6_000L) {
+                BackendClient.from(preferences, requestTimeoutMs = 3_500)
+                    .updateDevice(preferences, battery = safeBattery)
             }
         }
     }
 }
-
