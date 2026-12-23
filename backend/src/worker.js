@@ -9,7 +9,8 @@ const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PROTOCOL_VERSION = 3;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_PAIRING = 20;
+const RATE_LIMIT_MAX_PAIRING = 60;
+const RATE_LIMIT_MAX_PAIRING_FAIL = 20;
 const RATE_LIMIT_MAX_AUTH_FAIL = 30;
 const RATE_LIMIT_MAX_WRITES = 60;
 const MAX_RATE_BUCKETS = 1000;
@@ -95,7 +96,7 @@ export function resetRuntimeStateForTests() {
 }
 
 async function createRoom(request, env) {
-  enforceRateLimit(request, "pairing", RATE_LIMIT_MAX_PAIRING);
+  await enforceRateLimit(request, "pairing", RATE_LIMIT_MAX_PAIRING);
   await enforceAccessKey(request, env);
 
   const body = await readJson(request);
@@ -141,7 +142,7 @@ async function createInvite(request, env) {
   const code = normalizeRoomCode(body.roomCode);
   const deviceId = requiredId(body.deviceId, "Device ID");
   const { room } = await loadAuthenticatedRoom(request, env, code, bearerToken, deviceId);
-  enforceRateLimitKey(`invite:${room.code}`, RATE_LIMIT_MAX_PAIRING);
+  await enforceRateLimitKey(`invite:${room.code}`, RATE_LIMIT_MAX_PAIRING);
 
   if (Object.keys(room.devices).length >= MAX_DEVICES) {
     throw httpError(409, "This pairing group has reached the maximum number of devices", "ROOM_FULL");
@@ -180,7 +181,7 @@ async function createInvite(request, env) {
 }
 
 async function joinRoom(request, env) {
-  enforceRateLimit(request, "pairing", RATE_LIMIT_MAX_PAIRING);
+  await enforceRateLimit(request, "pairing", RATE_LIMIT_MAX_PAIRING);
   await enforceAccessKey(request, env);
 
   const body = await readJson(request);
@@ -199,6 +200,7 @@ async function joinRoom(request, env) {
     try {
       invite = JSON.parse(rawInvite);
     } catch {
+      await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
       throw httpError(404, "Invite code not found or expired", "ROOM_NOT_FOUND");
     }
     if (!invite?.roomCode || Date.now() > Number(invite.expiresAt || 0)) {
@@ -209,7 +211,15 @@ async function joinRoom(request, env) {
     usedInviteKey = inviteKey(submittedCode);
   }
 
-  const room = await loadRoom(env, targetRoomCode);
+  let room;
+  try {
+    room = await loadRoom(env, targetRoomCode);
+  } catch (err) {
+    if (err?.code === "ROOM_NOT_FOUND") {
+      await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
+    }
+    throw err;
+  }
 
   if (!usedInviteKey) {
     if (room.pairLocked) {
@@ -321,7 +331,7 @@ async function updateDevice(request, env) {
   const sessionId = body.sessionId !== undefined ? optionalSession(body.sessionId) : undefined;
 
   const { room, device } = await loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId);
-  enforceRateLimitKey(`write:${room.code}:${device.id}`, RATE_LIMIT_MAX_WRITES);
+  await enforceRateLimitKey(`write:${room.code}:${device.id}`, RATE_LIMIT_MAX_WRITES);
 
   const previous = await loadDeviceState(env, room.code, device);
   const ending = body.charging === false || body.monitorEnabled === false;
@@ -403,7 +413,7 @@ async function handleShortcutBattery(request, env) {
   const code = normalizeRoomCode(body.roomCode);
   const expectedDeviceId = requiredId(body.deviceId, "Device ID");
   const { room, device } = await loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId);
-  enforceRateLimitKey(`write:${room.code}:${device.id}`, RATE_LIMIT_MAX_WRITES);
+  await enforceRateLimitKey(`write:${room.code}:${device.id}`, RATE_LIMIT_MAX_WRITES);
 
   const previous = await loadDeviceState(env, code, device);
   const now = Date.now();
@@ -511,7 +521,7 @@ async function registerPushToken(request, env) {
   const expectedDeviceId = requiredId(body.deviceId, "Device ID");
   const token = requiredToken(body.fcmToken);
   const { room, device } = await loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId);
-  enforceRateLimitKey(`write:${room.code}:${device.id}`, RATE_LIMIT_MAX_WRITES);
+  await enforceRateLimitKey(`write:${room.code}:${device.id}`, RATE_LIMIT_MAX_WRITES);
 
   const platform = body.platform !== undefined ? optionalPlatform(body.platform) : (device.platform || "android");
   await savePushToken(env, room.code, device.id, token, platform);
@@ -568,7 +578,7 @@ async function removeDevice(request, env) {
   const actorId = requiredId(body.deviceId, "Device ID");
   const targetId = requiredId(body.targetDeviceId, "Target device ID");
   const { room, device: actor } = await loadAuthenticatedRoom(request, env, code, bearerToken, actorId);
-  enforceRateLimitKey(`write:${room.code}:${actor.id}`, RATE_LIMIT_MAX_WRITES);
+  await enforceRateLimitKey(`write:${room.code}:${actor.id}`, RATE_LIMIT_MAX_WRITES);
 
   if (targetId === actor.id) {
     throw httpError(400, "Use leave endpoint to remove this device", "INVALID_INPUT");
@@ -619,7 +629,7 @@ async function sendAlert(request, env) {
   const threshold = clampInt(body.threshold, 50, 100);
 
   const { room, device: source } = await loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId);
-  enforceRateLimitKey(`alert:${room.code}:${source.id}`, RATE_LIMIT_MAX_WRITES);
+  await enforceRateLimitKey(`alert:${room.code}:${source.id}`, RATE_LIMIT_MAX_WRITES);
 
   const state = await loadDeviceState(env, code, source);
   const recentEventIds = Array.isArray(state.recentEventIds) ? state.recentEventIds : [];
@@ -814,7 +824,7 @@ async function requestStatusRefresh(request, env) {
   const expectedDeviceId = requiredId(body.deviceId, "Device ID");
   const requestId = requiredId(body.requestId, "Refresh request ID");
   const { room, device: source } = await loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId);
-  enforceRateLimitKey(`refresh:${room.code}:${source.id}`, RATE_LIMIT_MAX_PAIRING);
+  await enforceRateLimitKey(`refresh:${room.code}:${source.id}`, RATE_LIMIT_MAX_PAIRING);
 
   const candidates = Object.values(room.devices).filter((device) => device.id !== source.id);
   const targets = (
@@ -1055,36 +1065,51 @@ async function enforceAccessKey(request, env) {
   if (!expected) return;
   const provided = (request.headers.get("X-Access-Key") || "").trim();
   if (!provided) {
+    await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
     throw httpError(403, "This server requires an access key", "ACCESS_KEY_REQUIRED");
   }
   const [expectedHash, providedHash] = await Promise.all([sha256(expected), sha256(provided)]);
   if (!timingSafeEqualStrings(expectedHash, providedHash)) {
+    await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
     throw httpError(403, "Invalid server access key", "INVALID_ACCESS_KEY");
   }
 }
 
-function enforceRateLimit(request, bucketName, maxRequests) {
-  // Rely solely on Cloudflare-injected CF-Connecting-IP (never spoofable X-Forwarded-For).
-  const clientIp = (request.headers.get("CF-Connecting-IP") || "unknown").trim();
-  enforceRateLimitKey(`${bucketName}:${clientIp}`, maxRequests);
+function resetRateBucket(key, now) {
+  if (rateBuckets.size >= MAX_RATE_BUCKETS) {
+    // O(1) eviction of oldest inserted key avoids O(N) scans under IP-flooding DoS.
+    const oldestKey = rateBuckets.keys().next().value;
+    if (oldestKey !== undefined) rateBuckets.delete(oldestKey);
+  }
+  rateBuckets.set(key, { windowStart: now, count: 1 });
 }
 
-function enforceRateLimitKey(key, maxRequests) {
-  const now = Date.now();
+async function enforceRateLimit(request, bucketName, maxRequests) {
+  // Rely solely on Cloudflare-injected CF-Connecting-IP (never spoofable X-Forwarded-For).
+  const clientIp = (request.headers.get("CF-Connecting-IP") || "unknown").trim();
+  await enforceRateLimitKey(`${bucketName}:${clientIp}`, maxRequests);
+}
+
+async function enforceRateLimitKey(key, maxRequests) {
+  let now = Date.now();
   const entry = rateBuckets.get(key);
-  if (!entry || now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
-    if (rateBuckets.size >= MAX_RATE_BUCKETS) {
-      // O(1) eviction of oldest inserted key avoids O(N) scans under IP-flooding DoS.
-      const oldestKey = rateBuckets.keys().next().value;
-      if (oldestKey !== undefined) rateBuckets.delete(oldestKey);
-    }
-    rateBuckets.set(key, { windowStart: now, count: 1 });
+  if (!entry || !entry.windowStart || now < entry.windowStart || now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
+    resetRateBucket(key, now);
     return;
   }
-  entry.count += 1;
-  if (entry.count > maxRequests) {
+  if (entry.count >= maxRequests) {
+    // Cloudflare Workers freezes Date.now() until an I/O or timer boundary.
+    // Without yielding before rejecting pre-I/O endpoints (e.g. create/join),
+    // Date.now() stays frozen at windowStart across repeated 429s forever.
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    now = Date.now();
+    if (!entry.windowStart || now < entry.windowStart || now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
+      resetRateBucket(key, now);
+      return;
+    }
     throw httpError(429, "Too many requests, please wait a minute", "RATE_LIMITED");
   }
+  entry.count += 1;
 }
 
 function requireBearerToken(request) {
@@ -1102,7 +1127,7 @@ function requireBearerToken(request) {
 async function loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId = null) {
   const raw = await env.CHARGE_ROOMS.get(roomKey(code));
   if (!raw) {
-    enforceRateLimit(request, "auth_fail", RATE_LIMIT_MAX_AUTH_FAIL);
+    await enforceRateLimit(request, "auth_fail", RATE_LIMIT_MAX_AUTH_FAIL);
     throw httpError(401, "Device authentication failed", "UNAUTHORIZED");
   }
   const room = JSON.parse(raw);
@@ -1114,7 +1139,7 @@ async function loadAuthenticatedRoom(request, env, code, bearerToken, expectedDe
     }
   }
   if (!matched || (expectedDeviceId && matched.id !== expectedDeviceId)) {
-    enforceRateLimit(request, "auth_fail", RATE_LIMIT_MAX_AUTH_FAIL);
+    await enforceRateLimit(request, "auth_fail", RATE_LIMIT_MAX_AUTH_FAIL);
     throw httpError(401, "Device authentication failed", "UNAUTHORIZED");
   }
   return { room, device: matched };
