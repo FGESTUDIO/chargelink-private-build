@@ -100,6 +100,13 @@ fun PeerDeviceItem(
                 color = if (reached) glass.warning.copy(alpha = 0.45f) else glass.divider,
                 shape = shape,
             )
+            .magicBorderBeam(
+                cornerRadius = 18.dp,
+                beamColor = if (reached) glass.warning else glass.accent,
+                strokeWidth = 1.4.dp,
+                durationMillis = if (reached) 2600 else 4400,
+                active = device.charging,
+            )
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -140,23 +147,29 @@ fun PeerDeviceItem(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (device.charging) {
+                    PulsingBeacon(
+                        color = if (reached) glass.warning else glass.accent,
+                        active = true,
+                        size = 5.5.dp,
+                    )
                     Icon(
                         imageVector = Icons.Rounded.Bolt,
                         contentDescription = null,
                         tint = if (reached) glass.warning else glass.accent,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
 
             Spacer(Modifier.width(8.dp))
 
-            Text(
-                text = "${device.batteryLevel}%",
+            NumberTickerText(
+                value = device.batteryLevel,
+                suffix = "%",
                 color = if (reached) glass.warning else glass.ink,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                letterSpacing = (-0.6).sp,
             )
 
             if (onRemove != null) {
