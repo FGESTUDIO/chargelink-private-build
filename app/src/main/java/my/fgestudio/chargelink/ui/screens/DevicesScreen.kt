@@ -13,8 +13,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -67,6 +69,7 @@ import my.fgestudio.chargelink.ui.components.LiquidGlassCard
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.PeerDeviceItem
 import my.fgestudio.chargelink.ui.components.StaggeredCraftItem
+import my.fgestudio.chargelink.ui.components.glassOutlinedTextFieldColors
 import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.components.magicBorderBeam
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
@@ -87,6 +90,7 @@ fun DevicesScreen(
     busy: Boolean,
     refreshing: Boolean,
     nowMs: Long,
+    animateEntrance: Boolean = true,
     onJoinCodeChange: (String) -> Unit,
     onOpenServerSetup: () -> Unit,
     onOpenOneClickDeploy: () -> Unit,
@@ -106,7 +110,7 @@ fun DevicesScreen(
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (!serverConfigured) {
-            StaggeredCraftItem(index = 0) {
+            StaggeredCraftItem(index = 0, animate = animateEntrance) {
                 LiquidGlassCard(strong = true) {
                     GlassSectionHeader(
                         title = stringResource(R.string.devices_need_server_title),
@@ -126,22 +130,28 @@ fun DevicesScreen(
                         onClick = onOpenOneClickDeploy,
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         BentoActionTile(
-                            title = stringResource(R.string.qr_btn_scan),
+                            title = stringResource(R.string.bento_scan_qr),
                             icon = Icons.Rounded.QrCodeScanner,
                             accent = glass.accent,
                             onClick = onScanQr,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                         )
                         BentoActionTile(
-                            title = stringResource(R.string.setup_banner_action),
+                            title = stringResource(R.string.bento_manual_server),
                             icon = Icons.Rounded.Edit,
                             accent = glass.ink,
                             onClick = onOpenServerSetup,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                         )
                     }
                 }
@@ -149,8 +159,9 @@ fun DevicesScreen(
             return@Column
         }
 
+        val primaryIndex = if (!firebaseConfigured) 1 else 0
         if (!firebaseConfigured) {
-            StaggeredCraftItem(index = 0) {
+            StaggeredCraftItem(index = 0, animate = animateEntrance) {
                 LiquidGlassCard(contentPadding = 14.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -184,7 +195,7 @@ fun DevicesScreen(
         }
 
         if (!paired) {
-            StaggeredCraftItem(index = 1) {
+            StaggeredCraftItem(index = primaryIndex, animate = animateEntrance) {
                 LiquidGlassCard(strong = true) {
                     GlassSectionHeader(
                         title = stringResource(R.string.pair_title),
@@ -232,6 +243,7 @@ fun DevicesScreen(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         shape = RoundedCornerShape(16.dp),
+                        colors = glassOutlinedTextFieldColors(),
                         trailingIcon = {
                             IconButton(
                                 onClick = {
@@ -283,7 +295,7 @@ fun DevicesScreen(
             }
             val isCodeExpired = codeExpiryMs > 0L && nowMs >= codeExpiryMs
 
-            StaggeredCraftItem(index = 1) {
+            StaggeredCraftItem(index = primaryIndex, animate = animateEntrance) {
                 LiquidGlassCard(strong = true) {
                     GlassSectionHeader(
                         title = stringResource(R.string.connected_title),
@@ -294,6 +306,7 @@ fun DevicesScreen(
                                 accent = glass.accent,
                                 container = glass.accentContainer,
                                 showDot = true,
+                                pulseDot = remoteDevices.any { it.charging },
                             )
                         },
                     )
@@ -316,10 +329,10 @@ fun DevicesScreen(
                                 .border(0.9.dp, boxBorder, codeBoxShape)
                                 .magicBorderBeam(
                                     cornerRadius = 20.dp,
-                                    beamColor = if (isCodeExpired) glass.warning else glass.accent,
+                                    beamColor = glass.accent,
                                     strokeWidth = 1.5.dp,
                                     durationMillis = 3600,
-                                    active = true,
+                                    active = !isCodeExpired,
                                 )
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -449,34 +462,46 @@ fun DevicesScreen(
                         }
                     }
 
-                    // 2-Column Bento Quick Actions: QR Share + Add/Refresh Device
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        BentoActionTile(
-                            title = stringResource(R.string.qr_btn_share),
-                            icon = Icons.Rounded.QrCode2,
-                            accent = glass.accent,
-                            enabled = !busy,
-                            onClick = onShareQr,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (canAddDevice) {
+                    // Avoid duplicating "New Code" when the inline code vault already has a Refresh pill
+                    if (displayCode == null && canAddDevice) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             BentoActionTile(
-                                title = if (displayCode != null) {
-                                    stringResource(R.string.pair_btn_refresh_code)
-                                } else {
-                                    stringResource(R.string.connected_btn_add_device)
-                                },
-                                icon = if (displayCode != null) Icons.Rounded.Autorenew else Icons.Rounded.PersonAdd,
+                                title = stringResource(R.string.bento_share_qr),
+                                icon = Icons.Rounded.QrCode2,
+                                accent = glass.accent,
+                                enabled = !busy,
+                                onClick = onShareQr,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                            )
+                            BentoActionTile(
+                                title = stringResource(R.string.bento_add_device),
+                                icon = Icons.Rounded.PersonAdd,
                                 accent = glass.accent,
                                 enabled = !busy,
                                 loading = busy,
                                 onClick = onGenerateInvite,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
                             )
                         }
+                    } else {
+                        CraftGlassButton(
+                            text = stringResource(R.string.qr_btn_share),
+                            icon = Icons.Rounded.QrCode2,
+                            accent = glass.accent,
+                            borderColor = glass.accent.copy(alpha = 0.38f),
+                            enabled = !busy,
+                            onClick = onShareQr,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
 
                     if (remoteDevices.isEmpty()) {
@@ -500,9 +525,11 @@ fun DevicesScreen(
                         }
                     }
 
-                    // 2-Column Bento Control Row: Refresh Peers + Send Test Alert
+                    // 2-Column Equal-Height Bento Control Row: Refresh Peers + Send Test Alert
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         BentoActionTile(
@@ -516,7 +543,9 @@ fun DevicesScreen(
                             enabled = !busy && !refreshing,
                             loading = refreshing,
                             onClick = onRefresh,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                         )
                         BentoActionTile(
                             title = stringResource(R.string.connected_btn_test),
@@ -524,7 +553,9 @@ fun DevicesScreen(
                             accent = glass.accent,
                             enabled = !busy && remoteDevices.isNotEmpty(),
                             onClick = onSendTestAlert,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
                         )
                     }
 

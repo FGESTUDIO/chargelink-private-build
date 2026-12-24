@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -69,7 +71,7 @@ import kotlin.math.roundToInt
  * - Floats above scroll content so notifications NEVER cause vertical layout shift
  * - Enters from scale(0.94) + translateY with CraftMotion.EaseOutExpo (never scale(0))
  * - Supports physical swipe-up-to-dismiss with rubber-band downward resistance and haptic confirm
- * - Displays an auto-dismiss countdown hairline for info/success toasts (pauses while dragging)
+ * - Displays an auto-dismiss countdown hairline scaled strictly in graphicsLayer (zero recomposition)
  */
 @Composable
 fun LiquidSonnerToast(
@@ -102,26 +104,28 @@ fun LiquidSonnerToast(
         label = "sonner_drag_y",
     )
 
-    // Progress hairline for non-error auto-dismissing toasts
+    // Single race-free LaunchedEffect handles new messageId resets, drag pause/resume, and auto-dismiss
     val progress = remember { Animatable(1f) }
+    var activeMessageId by remember { mutableIntStateOf(-1) }
     LaunchedEffect(messageId, message, isError, dragging) {
+        if (messageId != activeMessageId) {
+            activeMessageId = messageId
+            rawDragOffsetY = 0f
+            dragging = false
+            progress.snapTo(1f)
+        }
         if (message == null || isError) {
             progress.snapTo(1f)
             return@LaunchedEffect
         }
         if (dragging) return@LaunchedEffect
-        val remainingMs = (autoDismissMs * progress.value).toLong().coerceAtLeast(300L)
+        val remainingMs = (autoDismissMs * progress.value).toLong().coerceAtLeast(250L)
         progress.animateTo(
             targetValue = 0f,
             animationSpec = tween(durationMillis = remainingMs.toInt(), easing = LinearEasing),
         )
-        delay(80L)
+        delay(60L)
         onDismiss()
-    }
-    LaunchedEffect(messageId) {
-        rawDragOffsetY = 0f
-        dragging = false
-        progress.snapTo(1f)
     }
 
     val toastHazeStyle = remember(glass.isDark) {
@@ -270,12 +274,16 @@ fun LiquidSonnerToast(
                         }
                     }
 
-                    // Subtle Sonner auto-dismiss progress hairline at bottom for non-error notices
+                    // GPU-layer scaled auto-dismiss hairline (zero recomposition per frame)
                     if (!lastIsError) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                                .fillMaxWidth()
                                 .height(2.dp)
+                                .graphicsLayer {
+                                    scaleX = progress.value.coerceIn(0f, 1f)
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                }
                                 .background(accent.copy(alpha = 0.55f)),
                         )
                     }

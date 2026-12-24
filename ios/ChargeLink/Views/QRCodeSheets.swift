@@ -84,22 +84,17 @@ struct QRShareSheet: View {
                     .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                     if paired {
-                        Button {
-                            onGenerateInvite()
-                        } label: {
-                            Label(
-                                NSLocalizedString("qr_btn_attach_invite", comment: ""),
-                                systemImage: (pairingCode == nil || pairingCode?.isEmpty == true)
-                                    ? "person.badge.plus"
-                                    : "arrow.triangle.2.circlepath"
-                            )
-                                .font(.system(size: 14, weight: .semibold))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(p.accent)
-                        .disabled(busy)
+                        CraftGlassButton(
+                            title: NSLocalizedString("qr_btn_attach_invite", comment: ""),
+                            systemImage: (pairingCode == nil || pairingCode?.isEmpty == true)
+                                ? "person.badge.plus"
+                                : "arrow.triangle.2.circlepath",
+                            accent: p.accent,
+                            borderColor: p.accent.opacity(0.45),
+                            enabled: !busy,
+                            loading: busy,
+                            action: onGenerateInvite
+                        )
                     }
 
                     HStack(alignment: .top, spacing: 8) {

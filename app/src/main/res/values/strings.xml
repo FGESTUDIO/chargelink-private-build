@@ -347,4 +347,17 @@
     <string name="qr_confirm_server_body">This QR points to a new server (%1$s). Switching will update your server URL and unpair any existing group.</string>
     <string name="qr_confirm_server_apply">Switch &amp; Apply</string>
     <string name="err_already_paired">Already paired to a group. Unpair first to join another group.</string>
+
+    <!-- v2.3.0 Compact 360dp-safe Hero & Bento Labels -->
+    <string name="hero_label_target">Target</string>
+    <string name="hero_label_repeat">Repeat</string>
+    <string name="hero_source_ac">AC Power</string>
+    <string name="hero_source_usb">USB</string>
+    <string name="hero_source_wireless">Wireless</string>
+    <string name="hero_source_none">Battery</string>
+    <string name="bento_share_qr">Share QR</string>
+    <string name="bento_add_device">Add Device</string>
+    <string name="bento_edit_server">Edit Server</string>
+    <string name="bento_scan_qr">Scan QR</string>
+    <string name="bento_manual_server">Manual URL</string>
 </resources>

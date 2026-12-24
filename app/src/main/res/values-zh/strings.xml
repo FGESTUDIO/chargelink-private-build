@@ -347,4 +347,17 @@
     <string name="qr_confirm_server_body">该二维码指向新的服务器（%1$s）。确认后将替换当前服务器地址，并解除原有配对组。</string>
     <string name="qr_confirm_server_apply">确认切换</string>
     <string name="err_already_paired">当前已加入配对组，请先解除配对后再扫码加入新组。</string>
+
+    <!-- v2.3.0 窄屏防截断紧凑文案 -->
+    <string name="hero_label_target">提醒阈值</string>
+    <string name="hero_label_repeat">重复间隔</string>
+    <string name="hero_source_ac">交流电</string>
+    <string name="hero_source_usb">USB 充</string>
+    <string name="hero_source_wireless">无线充</string>
+    <string name="hero_source_none">未充电</string>
+    <string name="bento_share_qr">分享二维码</string>
+    <string name="bento_add_device">添加设备</string>
+    <string name="bento_edit_server">编辑服务器</string>
+    <string name="bento_scan_qr">扫码配置</string>
+    <string name="bento_manual_server">手动填写</string>
 </resources>

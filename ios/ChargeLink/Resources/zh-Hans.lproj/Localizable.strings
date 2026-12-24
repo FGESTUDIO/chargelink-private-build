@@ -91,7 +91,7 @@
 "health_notif_blocked" = "通知权限未开启，请前往系统设置允许";
 "health_btn_local_test" = "本机测试通知";
 "about_title" = "关于充电互联";
-"about_version_ios" = "版本 2.2.0 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
+"about_version_ios" = "版本 2.3.0 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
 "about_desc_1" = "支持 Android 与 Apple 跨平台互联，设备联网即可，无需同一 Wi-Fi。";
 "about_desc_2" = "本应用用于提醒你手动拔掉电源防止过充。";
 
@@ -181,3 +181,15 @@
 "msg_qr_invalid" = "未识别到有效的 ChargeLink 配置二维码";
 "msg_qr_unsafe_url" = "已拦截不安全的网址：仅允许公网 https:// 服务器";
 "msg_test_queued_direct" = "测试提醒已通过直连通道下发给 %d 台设备（约 20 秒内响铃）";
+"hero_label_target" = "提醒阈值";
+"hero_label_repeat" = "重复间隔";
+"hero_label_peers" = "已连设备";
+"hero_label_left" = "距达标";
+"bento_share_qr" = "分享二维码";
+"bento_add_device" = "添加设备";
+"bento_edit_server" = "编辑服务器";
+"bento_scan_qr" = "扫码配置";
+"bento_manual_server" = "手动填写";
+"remove_peer_title" = "移出 %@？";
+"remove_peer_body" = "该设备将立即被移出配对组，其原有访问凭证也会同步吊销。";
+"remove_peer_confirm" = "确认移出";

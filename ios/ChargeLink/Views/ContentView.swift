@@ -4,10 +4,12 @@ import UIKit
 struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var vm = ChargeLinkViewModel()
     @ObservedObject private var notifications = NotificationManager.shared
 
     @State private var selectedTab: Int = 0
+    @State private var visitedTabs: Set<Int> = []
     @State private var showServerSetup: Bool = false
     @State private var showShortcutsGuide: Bool = false
     @State private var showLicenseSheet: Bool = false
@@ -15,51 +17,30 @@ struct ContentView: View {
     @State private var showQRShare: Bool = false
     @State private var joinCode: String = ""
     @State private var confirmUnpair: Bool = false
+    @State private var pendingRemovePeer: RemoteDevice? = nil
     @State private var forceUnpairError: String? = nil
 
     var body: some View {
         let p = GlassPalette.forScheme(colorScheme)
+        let reached = vm.monitor.battery.charging && vm.monitor.battery.level >= vm.threshold
 
-        ZStack(alignment: .bottom) {
-            LiquidGlassBackdrop()
+        ZStack {
+            LiquidGlassBackdrop(
+                charging: vm.monitor.battery.charging,
+                reached: reached
+            )
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 16) {
                     headerBar(palette: p)
 
-                    if let banner = vm.bannerMessage {
-                        HStack(spacing: 8) {
-                            Text(banner)
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(vm.bannerIsError ? p.danger : p.accent)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Button {
-                                vm.bannerMessage = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(vm.bannerIsError ? p.danger : p.accent)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.horizontal, 15)
-                        .padding(.vertical, 12)
-                        .background(
-                            (vm.bannerIsError ? p.danger : p.accent).opacity(0.16),
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder((vm.bannerIsError ? p.danger : p.accent).opacity(0.4), lineWidth: 0.8)
-                        )
-                    }
-
+                    let animateEntrance = !visitedTabs.contains(selectedTab)
                     if selectedTab == 0 {
-                        homeTab(palette: p)
+                        homeTab(palette: p, animateEntrance: animateEntrance)
                     } else if selectedTab == 1 {
-                        devicesTab(palette: p)
+                        devicesTab(palette: p, animateEntrance: animateEntrance)
                     } else {
-                        settingsTab(palette: p)
+                        settingsTab(palette: p, animateEntrance: animateEntrance)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -69,9 +50,24 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity)
             }
 
-            LiquidGlassDock(selectedTab: $selectedTab)
+            VStack {
+                LiquidSonnerToast(
+                    notice: vm.activeToast,
+                    onDismiss: { vm.dismissToast() }
+                )
+                Spacer()
+                LiquidGlassDock(selectedTab: $selectedTab)
+            }
+            .zIndex(100)
         }
         .preferredColorScheme(vm.preferredColorScheme)
+        .sensoryFeedback(.selection, trigger: vm.threshold)
+        .task(id: selectedTab) {
+            if !visitedTabs.contains(selectedTab) {
+                try? await Task.sleep(for: .milliseconds(520))
+                visitedTabs.insert(selectedTab)
+            }
+        }
         .sheet(isPresented: $showServerSetup) {
             ServerSetupSheet(
                 initialUrl: vm.backendUrl,
@@ -133,6 +129,20 @@ struct ContentView: View {
             Text(NSLocalizedString("unpair_dialog_body", comment: ""))
         }
         .alert(
+            String(format: NSLocalizedString("remove_peer_title", comment: ""), pendingRemovePeer?.name ?? ""),
+            isPresented: Binding(get: { pendingRemovePeer != nil }, set: { if !$0 { pendingRemovePeer = nil } })
+        ) {
+            Button(NSLocalizedString("common_cancel", comment: ""), role: .cancel) { pendingRemovePeer = nil }
+            Button(NSLocalizedString("remove_peer_confirm", comment: ""), role: .destructive) {
+                if let target = pendingRemovePeer {
+                    pendingRemovePeer = nil
+                    Task { await vm.removePeer(target) }
+                }
+            }
+        } message: {
+            Text(NSLocalizedString("remove_peer_body", comment: ""))
+        }
+        .alert(
             NSLocalizedString("force_unpair_title", comment: ""),
             isPresented: Binding(get: { forceUnpairError != nil }, set: { if !$0 { forceUnpairError = nil } })
         ) {
@@ -167,22 +177,16 @@ struct ContentView: View {
     private func headerBar(palette p: GlassPalette) -> some View {
         HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 0.06, green: 0.14, blue: 0.11), Color(red: 0.03, green: 0.08, blue: 0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 44, height: 44)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(p.accentContainer)
+                    .frame(width: 42, height: 42)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .strokeBorder(p.energyMid.opacity(0.45), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(p.accent.opacity(0.42), lineWidth: 0.9)
                     )
                 Image(systemName: "bolt.fill")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(p.energyMid)
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(p.accent)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(NSLocalizedString("app_name", comment: ""))
@@ -198,46 +202,84 @@ struct ContentView: View {
                     ? NSLocalizedString("status_setup_needed", comment: "")
                     : (vm.paired ? NSLocalizedString("status_paired", comment: "") : NSLocalizedString("status_unpaired", comment: "")),
                 accent: !vm.isServerConfigured ? p.warning : (vm.paired ? p.accent : p.inkSecondary),
-                showDot: vm.paired || !vm.isServerConfigured
+                showDot: vm.paired || !vm.isServerConfigured,
+                pulseDot: false
             )
         }
     }
 
     @ViewBuilder
-    private func homeTab(palette p: GlassPalette) -> some View {
+    private func homeTab(palette p: GlassPalette, animateEntrance: Bool) -> some View {
+        let reached = vm.monitor.battery.charging && vm.monitor.battery.level >= vm.threshold
+
         EnergyRingHeroView(
             battery: vm.monitor.battery,
             threshold: vm.threshold,
             reminderIntervalMinutes: vm.reminderIntervalMinutes,
-            monitoring: vm.monitorEnabled
+            monitoring: vm.monitorEnabled,
+            peerCount: vm.remoteDevices.count,
+            onTap: { vm.toggleMonitoring(!vm.monitorEnabled) }
         )
+        .staggeredCraft(index: 0, animate: animateEntrance)
+
+        // Live Magic UI AnimatedBeam visualizer bridging This Device -> Paired Peer(s)
+        let primaryPeer = vm.remoteDevices.first
+        let peerSummary: String = {
+            if !vm.paired { return NSLocalizedString("status_unpaired", comment: "") }
+            if let first = primaryPeer {
+                return vm.remoteDevices.count == 1 ? first.name : "\(first.name) +\(vm.remoteDevices.count - 1)"
+            }
+            return NSLocalizedString("home_peers_title", comment: "")
+        }()
+        let peerSymbol: String = {
+            switch primaryPeer?.resolvedIcon {
+            case "ipad", "tablet": return "ipad"
+            case "iphone": return "iphone"
+            default: return "ipad.and.iphone"
+            }
+        }()
+        DeviceLinkBeamCard(
+            localName: vm.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? UIDevice.current.name
+                : vm.deviceName,
+            localLevel: vm.monitor.battery.level,
+            localCharging: vm.monitor.battery.charging,
+            localReached: reached,
+            paired: vm.paired,
+            peerCount: vm.remoteDevices.count,
+            peerSummary: peerSummary,
+            peerSymbol: peerSymbol,
+            onTap: {
+                withAnimation(CraftMotion.tactileSpring(reduceMotion: reduceMotion)) {
+                    selectedTab = 1
+                }
+            }
+        )
+        .staggeredCraft(index: 1, animate: animateEntrance)
 
         if !vm.isServerConfigured {
             LiquidGlassCard(strong: true) {
                 Text(NSLocalizedString("setup_banner_title", comment: ""))
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 16.5, weight: .bold))
                     .foregroundStyle(p.ink)
                 Text(NSLocalizedString("setup_banner_subtitle", comment: ""))
                     .font(.system(size: 13))
                     .foregroundStyle(p.inkSecondary)
-                Button {
-                    showServerSetup = true
-                } label: {
-                    Text(NSLocalizedString("setup_banner_action", comment: ""))
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(p.accent)
+                CraftShimmerButton(
+                    title: NSLocalizedString("setup_banner_action", comment: ""),
+                    systemImage: "server.rack",
+                    shimmer: true,
+                    action: { showServerSetup = true }
+                )
             }
+            .staggeredCraft(index: 2, animate: animateEntrance)
         }
 
         LiquidGlassCard {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(NSLocalizedString("home_threshold_title", comment: ""))
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: 16.5, weight: .bold))
                         .foregroundStyle(p.ink)
                     Text(NSLocalizedString("home_threshold_subtitle", comment: ""))
                         .font(.system(size: 12.5))
@@ -252,6 +294,9 @@ struct ContentView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("\(vm.threshold)%")
                     .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: Double(vm.threshold)))
+                    .animation(CraftMotion.tactileSpring(reduceMotion: reduceMotion), value: vm.threshold)
                     .foregroundStyle(p.ink)
                 Text(vm.monitorEnabled ? NSLocalizedString("home_monitor_on", comment: "") : NSLocalizedString("home_monitor_off", comment: ""))
                     .font(.system(size: 13, weight: .semibold))
@@ -264,21 +309,31 @@ struct ContentView: View {
                 )
             }
 
-            HStack(spacing: 8) {
-                ForEach([80, 85, 90, 95, 100], id: \.self) { preset in
-                    let active = vm.threshold == preset
-                    Button {
-                        vm.updateThreshold(preset)
-                    } label: {
-                        Text("\(preset)%")
-                            .font(.system(size: 12.5, weight: active ? .bold : .medium))
-                            .foregroundStyle(active ? p.accent : p.inkSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(active ? p.accent.opacity(0.18) : Color.white.opacity(p.isDark ? 0.08 : 0.45), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(active ? p.accent.opacity(0.5) : Color.clear, lineWidth: 0.8))
+            let presets = [80, 85, 90, 95, 100]
+            if presets.contains(vm.threshold) {
+                LiquidSegmentedBar(
+                    options: presets.map { ($0, "\($0)%") },
+                    selected: vm.threshold,
+                    onSelect: { vm.updateThreshold($0) }
+                )
+            } else {
+                HStack(spacing: 7) {
+                    ForEach(presets, id: \.self) { preset in
+                        Button {
+                            CraftMotion.impactLight()
+                            vm.updateThreshold(preset)
+                        } label: {
+                            Text("\(preset)%")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(p.inkSecondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(p.chipFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.divider, lineWidth: 0.8))
+                        }
+                        .buttonStyle(LiquidPressableButtonStyle())
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -295,28 +350,20 @@ struct ContentView: View {
             )
             .tint(p.accent)
 
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(NSLocalizedString("home_repeat_label", comment: ""))
                     .font(.system(size: 12.5))
                     .foregroundStyle(p.inkSecondary)
-                Spacer()
-                ForEach([1, 2, 3, 5], id: \.self) { m in
-                    let active = vm.reminderIntervalMinutes == m
-                    Button {
-                        vm.updateInterval(m)
-                    } label: {
-                        Text(String(format: NSLocalizedString("interval_short", comment: ""), m))
-                            .font(.system(size: 12, weight: active ? .bold : .medium))
-                            .foregroundStyle(active ? p.accent : p.inkSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(active ? p.accent.opacity(0.18) : Color.clear, in: Capsule())
-                            .overlay(Capsule().strokeBorder(active ? p.accent.opacity(0.45) : p.inkSecondary.opacity(0.25), lineWidth: 0.8))
-                    }
-                    .buttonStyle(.plain)
-                }
+                LiquidSegmentedBar(
+                    options: [1, 2, 3, 5].map { m in
+                        (m, String(format: NSLocalizedString("interval_short", comment: ""), m))
+                    },
+                    selected: vm.reminderIntervalMinutes,
+                    onSelect: { vm.updateInterval($0) }
+                )
             }
         }
+        .staggeredCraft(index: 3, animate: animateEntrance)
 
         // iOS Lock-Screen Shortcuts Automation highlight card
         LiquidGlassCard {
@@ -334,29 +381,30 @@ struct ContentView: View {
                     .font(.system(size: 20))
                     .foregroundStyle(p.accent)
             }
-            Button {
-                showShortcutsGuide = true
-            } label: {
-                Text(NSLocalizedString("ios_shortcuts_btn", comment: ""))
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(.bordered)
-            .tint(p.accent)
+            CraftGlassButton(
+                title: NSLocalizedString("ios_shortcuts_btn", comment: ""),
+                systemImage: "bolt.badge.automatic",
+                accent: p.accent,
+                borderColor: p.accent.opacity(0.42),
+                action: { showShortcutsGuide = true }
+            )
         }
+        .staggeredCraft(index: 4, animate: animateEntrance)
 
         LiquidGlassCard {
             HStack {
                 Text(NSLocalizedString("home_peers_title", comment: ""))
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 16.5, weight: .bold))
                     .foregroundStyle(p.ink)
                 Spacer()
-                Button(vm.paired ? NSLocalizedString("home_btn_manage_devices", comment: "") : NSLocalizedString("home_btn_pair_now", comment: "")) {
-                    selectedTab = 1
+                if vm.paired && vm.monitorEnabled {
+                    LiquidGlassPill(
+                        label: NSLocalizedString("status_paired", comment: ""),
+                        accent: p.accent,
+                        showDot: true,
+                        pulseDot: vm.remoteDevices.contains { $0.charging }
+                    )
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(p.accent)
             }
 
             if vm.paired && !vm.remoteDevices.isEmpty {
@@ -370,11 +418,27 @@ struct ContentView: View {
                     .font(.system(size: 13.5))
                     .foregroundStyle(p.inkSecondary)
             }
+
+            if vm.paired {
+                CraftGlassButton(
+                    title: NSLocalizedString("home_btn_manage_devices", comment: ""),
+                    systemImage: "ipad.and.iphone",
+                    action: { selectedTab = 1 }
+                )
+            } else {
+                CraftShimmerButton(
+                    title: NSLocalizedString("home_btn_pair_now", comment: ""),
+                    systemImage: "ipad.and.iphone",
+                    shimmer: true,
+                    action: { selectedTab = 1 }
+                )
+            }
         }
+        .staggeredCraft(index: 5, animate: animateEntrance)
     }
 
     @ViewBuilder
-    private func devicesTab(palette p: GlassPalette) -> some View {
+    private func devicesTab(palette p: GlassPalette, animateEntrance: Bool) -> some View {
         if !vm.isServerConfigured {
             LiquidGlassCard(strong: true) {
                 Text(NSLocalizedString("devices_need_server_title", comment: ""))
@@ -383,27 +447,19 @@ struct ContentView: View {
                 Text(NSLocalizedString("devices_need_server_desc", comment: ""))
                     .font(.system(size: 13))
                     .foregroundStyle(p.inkSecondary)
-                Button {
-                    showQRScanner = true
-                } label: {
-                    Label(NSLocalizedString("qr_btn_scan", comment: ""), systemImage: "qrcode.viewfinder")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(p.accent)
-
-                Button {
-                    showServerSetup = true
-                } label: {
-                    Text(NSLocalizedString("setup_banner_action", comment: ""))
-                        .font(.system(size: 14, weight: .medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(.bordered)
+                CraftShimmerButton(
+                    title: NSLocalizedString("qr_btn_scan", comment: ""),
+                    systemImage: "qrcode.viewfinder",
+                    shimmer: true,
+                    action: { showQRScanner = true }
+                )
+                CraftGlassButton(
+                    title: NSLocalizedString("setup_banner_action", comment: ""),
+                    systemImage: "pencil",
+                    action: { showServerSetup = true }
+                )
             }
+            .staggeredCraft(index: 0, animate: animateEntrance)
         } else if !vm.paired {
             LiquidGlassCard(strong: true) {
                 Text(NSLocalizedString("pair_title", comment: ""))
@@ -413,35 +469,31 @@ struct ContentView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(p.inkSecondary)
 
-                Button {
-                    Task { await vm.createRoom() }
-                } label: {
-                    Text(vm.busy ? NSLocalizedString("common_working", comment: "") : NSLocalizedString("pair_btn_create", comment: ""))
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(p.accent)
-                .disabled(vm.busy)
+                CraftShimmerButton(
+                    title: vm.busy ? NSLocalizedString("common_working", comment: "") : NSLocalizedString("pair_btn_create", comment: ""),
+                    systemImage: "plus",
+                    enabled: !vm.busy,
+                    loading: vm.busy,
+                    shimmer: true,
+                    action: { Task { await vm.createRoom() } }
+                )
 
-                Button {
-                    showQRScanner = true
-                } label: {
-                    Label(NSLocalizedString("qr_btn_scan_pair", comment: ""), systemImage: "qrcode.viewfinder")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                }
-                .buttonStyle(.bordered)
-                .tint(p.accent)
-                .disabled(vm.busy)
+                CraftGlassButton(
+                    title: NSLocalizedString("qr_btn_scan_pair", comment: ""),
+                    systemImage: "qrcode.viewfinder",
+                    accent: p.accent,
+                    surfaceTint: p.accentContainer,
+                    borderColor: p.accent.opacity(0.45),
+                    enabled: !vm.busy,
+                    action: { showQRScanner = true }
+                )
 
                 HStack {
                     TextField(NSLocalizedString("pair_input_placeholder", comment: ""), text: $joinCode)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(p.ink)
                         .onChange(of: joinCode) { _, newValue in
                             let allowed = Set("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
                             joinCode = String(newValue.uppercased().filter { allowed.contains($0) }.prefix(8))
@@ -450,33 +502,37 @@ struct ContentView: View {
                         if let text = UIPasteboard.general.string {
                             let allowed = Set("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
                             joinCode = String(text.uppercased().filter { allowed.contains($0) }.prefix(8))
+                            CraftMotion.impactLight()
                         }
                     } label: {
                         Image(systemName: "doc.on.clipboard")
                             .foregroundStyle(p.accent)
                     }
+                    .buttonStyle(.plain)
                 }
                 .padding(14)
-                .background(p.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(p.chipFill, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(p.divider, lineWidth: 0.85))
 
-                Button {
-                    Task {
-                        let code = joinCode
-                        await vm.joinRoom(code: code)
-                        if vm.paired { joinCode = "" }
+                CraftGlassButton(
+                    title: NSLocalizedString("pair_btn_join", comment: ""),
+                    systemImage: "link",
+                    accent: p.accent,
+                    borderColor: p.accent.opacity(0.45),
+                    enabled: !vm.busy && joinCode.count == 8,
+                    action: {
+                        Task {
+                            let code = joinCode
+                            await vm.joinRoom(code: code)
+                            if vm.paired { joinCode = "" }
+                        }
                     }
-                } label: {
-                    Text(NSLocalizedString("pair_btn_join", comment: ""))
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.bordered)
-                .tint(p.accent)
-                .disabled(vm.busy || joinCode.count != 8)
+                )
             }
+            .staggeredCraft(index: 0, animate: animateEntrance)
         } else {
             let total = vm.remoteDevices.count + 1
+            let canAdd = total < vm.maxDevices
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let validInvite = vm.activeInvite.flatMap { $0.expiresAt > nowMs ? $0 : nil }
             let roomCodeUsable = vm.remoteDevices.isEmpty && !vm.pairLocked &&
@@ -497,33 +553,38 @@ struct ContentView: View {
                     LiquidGlassPill(
                         label: String(format: NSLocalizedString("connected_device_count", comment: ""), total, vm.maxDevices),
                         accent: p.accent,
-                        showDot: true
+                        showDot: true,
+                        pulseDot: vm.remoteDevices.contains { $0.charging }
                     )
                 }
 
                 if let code = visibleCode {
+                    let formatted = code.count == 8 ? "\(code.prefix(4)) \(code.suffix(4))" : code
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(validInvite != nil ? NSLocalizedString("invite_code_short_hint", comment: "") : NSLocalizedString("initial_code_hint", comment: ""))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(p.inkSecondary)
-                            Text(code)
+                            Text(formatted)
                                 .font(.system(size: 24, weight: .heavy, design: .monospaced))
-                                .tracking(3)
+                                .tracking(2.2)
                                 .foregroundStyle(p.ink)
                         }
                         Spacer()
-                        if total < vm.maxDevices {
+                        if canAdd {
                             Button {
+                                CraftMotion.impactLight()
                                 Task { await vm.generateInvite() }
                             } label: {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                                     .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(p.accent)
                             }
+                            .buttonStyle(.plain)
                             .disabled(vm.busy)
                         }
                         Button {
+                            CraftMotion.impactLight()
                             UIPasteboard.general.string = code
                             vm.showBanner(NSLocalizedString("msg_code_copied", comment: ""))
                         } label: {
@@ -531,35 +592,43 @@ struct ContentView: View {
                                 .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(p.accent)
                         }
+                        .buttonStyle(.plain)
                     }
                     .padding(14)
-                    .background(p.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.accent.opacity(0.4), lineWidth: 1))
-                } else if total < vm.maxDevices {
-                    Button {
-                        Task { await vm.generateInvite() }
-                    } label: {
-                        Label(NSLocalizedString("connected_btn_add_device", comment: ""), systemImage: "person.badge.plus")
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(p.accent)
-                    .disabled(vm.busy)
+                    .background(p.accentContainer, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.accent.opacity(0.38), lineWidth: 0.9))
+                    .magicBorderBeam(cornerRadius: 18, beamColor: p.accent, lineWidth: 1.5, duration: 3.6, active: true)
                 }
 
-                Button {
-                    showQRShare = true
-                } label: {
-                    Label(NSLocalizedString("qr_btn_share", comment: ""), systemImage: "qrcode")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
+                if visibleCode == nil && canAdd {
+                    HStack(spacing: 10) {
+                        BentoActionTile(
+                            title: NSLocalizedString("bento_share_qr", comment: ""),
+                            systemImage: "qrcode",
+                            accent: p.accent,
+                            enabled: !vm.busy,
+                            action: { showQRShare = true }
+                        )
+                        BentoActionTile(
+                            title: NSLocalizedString("bento_add_device", comment: ""),
+                            systemImage: "person.badge.plus",
+                            accent: p.accent,
+                            enabled: !vm.busy,
+                            loading: vm.busy,
+                            action: { Task { await vm.generateInvite() } }
+                        )
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    CraftGlassButton(
+                        title: NSLocalizedString("qr_btn_share", comment: ""),
+                        systemImage: "qrcode",
+                        accent: p.accent,
+                        borderColor: p.accent.opacity(0.38),
+                        enabled: !vm.busy,
+                        action: { showQRShare = true }
+                    )
                 }
-                .buttonStyle(.bordered)
-                .tint(p.accent)
-                .disabled(vm.busy)
 
                 if vm.remoteDevices.isEmpty {
                     Text(NSLocalizedString("connected_no_peers", comment: ""))
@@ -568,60 +637,54 @@ struct ContentView: View {
                 } else {
                     VStack(spacing: 10) {
                         ForEach(vm.remoteDevices) { device in
-                            PeerDeviceRowView(device: device)
+                            PeerDeviceRowView(
+                                device: device,
+                                onRemove: vm.busy ? nil : { pendingRemovePeer = device }
+                            )
                         }
                     }
                 }
 
                 HStack(spacing: 10) {
-                    Button {
-                        Task { await vm.wakeAndRefreshPeers() }
-                    } label: {
-                        Label(
-                            vm.refreshing ? NSLocalizedString("connected_btn_refreshing", comment: "") : NSLocalizedString("connected_btn_refresh", comment: ""),
-                            systemImage: "arrow.clockwise"
-                        )
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(vm.busy || vm.refreshing)
-
-                    Button {
-                        Task { await vm.sendTestAlert() }
-                    } label: {
-                        Label(NSLocalizedString("connected_btn_test", comment: ""), systemImage: "bell.badge.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(p.accent)
-                    .disabled(vm.busy || vm.remoteDevices.isEmpty)
+                    BentoActionTile(
+                        title: vm.refreshing ? NSLocalizedString("connected_btn_refreshing", comment: "") : NSLocalizedString("connected_btn_refresh", comment: ""),
+                        systemImage: "arrow.clockwise",
+                        accent: p.ink,
+                        enabled: !vm.busy && !vm.refreshing,
+                        loading: vm.refreshing,
+                        action: { Task { await vm.wakeAndRefreshPeers() } }
+                    )
+                    BentoActionTile(
+                        title: NSLocalizedString("connected_btn_test", comment: ""),
+                        systemImage: "bell.badge.fill",
+                        accent: p.accent,
+                        enabled: !vm.busy && !vm.remoteDevices.isEmpty,
+                        action: { Task { await vm.sendTestAlert() } }
+                    )
                 }
+                .fixedSize(horizontal: false, vertical: true)
 
-                Button(role: .destructive) {
-                    confirmUnpair = true
-                } label: {
-                    Label(NSLocalizedString("connected_btn_unpair", comment: ""), systemImage: "minus.circle")
-                        .font(.system(size: 14, weight: .medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                }
-                .buttonStyle(.bordered)
-                .disabled(vm.busy)
+                CraftGlassButton(
+                    title: NSLocalizedString("connected_btn_unpair", comment: ""),
+                    systemImage: "minus.circle",
+                    accent: p.danger,
+                    surfaceTint: p.dangerSurface,
+                    borderColor: p.danger.opacity(0.42),
+                    enabled: !vm.busy,
+                    action: { confirmUnpair = true }
+                )
             }
+            .staggeredCraft(index: 0, animate: animateEntrance)
         }
     }
 
     @ViewBuilder
-    private func settingsTab(palette p: GlassPalette) -> some View {
+    private func settingsTab(palette p: GlassPalette, animateEntrance: Bool) -> some View {
         LiquidGlassCard(strong: true) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(NSLocalizedString("settings_server_title", comment: ""))
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: 16.5, weight: .bold))
                         .foregroundStyle(p.ink)
                     Text(NSLocalizedString("settings_server_subtitle", comment: ""))
                         .font(.system(size: 12.5))
@@ -630,113 +693,123 @@ struct ContentView: View {
                 Spacer()
                 LiquidGlassPill(
                     label: vm.isServerConfigured ? NSLocalizedString("settings_server_ready", comment: "") : NSLocalizedString("settings_server_unset", comment: ""),
-                    accent: vm.isServerConfigured ? p.accent : p.warning
+                    accent: vm.isServerConfigured ? p.accent : p.warning,
+                    systemImage: vm.isServerConfigured ? "checkmark.icloud.fill" : "icloud.slash"
                 )
             }
             Text(vm.isServerConfigured ? vm.backendUrl : NSLocalizedString("settings_server_empty_hint", comment: ""))
                 .font(.system(size: 12.5, design: vm.isServerConfigured ? .monospaced : .default))
                 .foregroundStyle(vm.isServerConfigured ? p.ink : p.inkSecondary)
                 .lineLimit(2)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(p.chipFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.divider, lineWidth: 0.8))
 
-            Button {
-                showServerSetup = true
-            } label: {
-                Text(NSLocalizedString("settings_server_btn_edit", comment: ""))
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(.bordered)
-            .tint(p.accent)
-
-            Button {
-                if vm.isServerConfigured {
-                    showQRShare = true
-                } else {
-                    showQRScanner = true
-                }
-            } label: {
-                Label(
-                    NSLocalizedString(vm.isServerConfigured ? "qr_btn_share_server" : "qr_btn_scan", comment: ""),
-                    systemImage: vm.isServerConfigured ? "qrcode" : "qrcode.viewfinder"
+            HStack(spacing: 10) {
+                BentoActionTile(
+                    title: NSLocalizedString("bento_edit_server", comment: ""),
+                    systemImage: "pencil",
+                    accent: p.accent,
+                    action: { showServerSetup = true }
                 )
-                .font(.system(size: 14, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
+                BentoActionTile(
+                    title: NSLocalizedString(vm.isServerConfigured ? "bento_share_qr" : "bento_scan_qr", comment: ""),
+                    systemImage: vm.isServerConfigured ? "qrcode" : "qrcode.viewfinder",
+                    accent: p.ink,
+                    action: {
+                        if vm.isServerConfigured {
+                            showQRShare = true
+                        } else {
+                            showQRScanner = true
+                        }
+                    }
+                )
             }
-            .buttonStyle(.bordered)
+            .fixedSize(horizontal: false, vertical: true)
         }
+        .staggeredCraft(index: 0, animate: animateEntrance)
 
         LiquidGlassCard {
             Text(NSLocalizedString("settings_device_title", comment: ""))
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 16.5, weight: .bold))
                 .foregroundStyle(p.ink)
             TextField(NSLocalizedString("settings_device_name_label", comment: ""), text: $vm.deviceName)
-                .padding(12)
-                .background(p.isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            Picker("", selection: $vm.deviceIcon) {
-                Text("iPhone").tag("iphone")
-                Text("iPad").tag("ipad")
-            }
-            .pickerStyle(.segmented)
-            Button {
-                vm.saveProfile()
-            } label: {
-                Text(NSLocalizedString("settings_device_save", comment: ""))
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(p.accent)
+                .foregroundStyle(p.ink)
+                .padding(13)
+                .background(p.chipFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(p.divider, lineWidth: 0.8))
+            LiquidSegmentedBar(
+                options: [("iphone", "iPhone"), ("ipad", "iPad")],
+                selected: vm.deviceIcon == "ipad" ? "ipad" : "iphone",
+                onSelect: { vm.deviceIcon = $0 }
+            )
+            CraftShimmerButton(
+                title: NSLocalizedString("settings_device_save", comment: ""),
+                systemImage: "checkmark",
+                shimmer: false,
+                action: { vm.saveProfile() }
+            )
         }
+        .staggeredCraft(index: 1, animate: animateEntrance)
 
         LiquidGlassCard {
             Text(NSLocalizedString("settings_appearance_title", comment: ""))
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 16.5, weight: .bold))
                 .foregroundStyle(p.ink)
-            Picker("", selection: Binding(
-                get: { vm.themeMode },
-                set: { vm.themeMode = $0; vm.prefs.themeMode = $0 }
-            )) {
-                Text(NSLocalizedString("theme_system", comment: "")).tag("system")
-                Text(NSLocalizedString("theme_dark", comment: "")).tag("dark")
-                Text(NSLocalizedString("theme_light", comment: "")).tag("light")
-            }
-            .pickerStyle(.segmented)
+            LiquidSegmentedBar(
+                options: [
+                    ("system", NSLocalizedString("theme_system", comment: "")),
+                    ("dark", NSLocalizedString("theme_dark", comment: "")),
+                    ("light", NSLocalizedString("theme_light", comment: "")),
+                ],
+                selected: vm.themeMode,
+                onSelect: { next in
+                    vm.themeMode = next
+                    vm.prefs.themeMode = next
+                }
+            )
         }
+        .staggeredCraft(index: 2, animate: animateEntrance)
 
         LiquidGlassCard {
             Text(NSLocalizedString("settings_health_title", comment: ""))
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 16.5, weight: .bold))
                 .foregroundStyle(p.ink)
-            HStack {
+            HStack(spacing: 8) {
                 Image(systemName: notifications.authorizationGranted ? "checkmark.circle.fill" : "bell.slash.fill")
                     .foregroundStyle(notifications.authorizationGranted ? p.accent : p.danger)
                 Text(notifications.authorizationGranted ? NSLocalizedString("health_notif_ready", comment: "") : NSLocalizedString("health_notif_blocked", comment: ""))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(notifications.authorizationGranted ? p.accent : p.danger)
             }
-            HStack(spacing: 10) {
-                Button(NSLocalizedString("health_btn_local_test", comment: "")) {
-                    notifications.sendLocalTestNotification()
-                    vm.showBanner(NSLocalizedString("msg_local_test_sent", comment: ""))
-                }
-                .buttonStyle(.bordered)
-                .frame(maxWidth: .infinity)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(notifications.authorizationGranted ? p.accentContainer : p.dangerSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                Button(NSLocalizedString("ios_shortcuts_btn", comment: "")) {
-                    showShortcutsGuide = true
-                }
-                .buttonStyle(.bordered)
-                .tint(p.accent)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 10) {
+                CraftGlassButton(
+                    title: NSLocalizedString("health_btn_local_test", comment: ""),
+                    systemImage: "bell.badge",
+                    accent: p.accent,
+                    borderColor: p.accent.opacity(0.38),
+                    action: {
+                        notifications.sendLocalTestNotification()
+                        vm.showBanner(NSLocalizedString("msg_local_test_sent", comment: ""))
+                    }
+                )
+                CraftGlassButton(
+                    title: NSLocalizedString("ios_shortcuts_btn", comment: ""),
+                    systemImage: "sparkles",
+                    action: { showShortcutsGuide = true }
+                )
             }
         }
+        .staggeredCraft(index: 3, animate: animateEntrance)
 
         LiquidGlassCard {
             Text(NSLocalizedString("settings_security_title", comment: ""))
-                .font(.system(size: 17, weight: .bold))
+                .font(.system(size: 16.5, weight: .bold))
                 .foregroundStyle(p.ink)
             Text(NSLocalizedString("settings_security_subtitle", comment: ""))
                 .font(.system(size: 12.5))
@@ -751,6 +824,7 @@ struct ContentView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(p.ink)
         }
+        .staggeredCraft(index: 4, animate: animateEntrance)
 
         LiquidGlassCard {
             HStack(alignment: .center, spacing: 10) {
@@ -760,7 +834,7 @@ struct ContentView: View {
                     .frame(height: 18)
                     .accessibilityLabel("FGESTUDIO")
                 Spacer()
-                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
+                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.3.0"
                 LiquidGlassPill(
                     label: "v\(appVersion)",
                     accent: p.accent
@@ -779,17 +853,14 @@ struct ContentView: View {
             Text(NSLocalizedString("about_desc_2", comment: ""))
                 .font(.system(size: 13))
                 .foregroundStyle(p.inkSecondary)
-            Button {
-                showLicenseSheet = true
-            } label: {
-                Label(NSLocalizedString("about_btn_licenses", comment: ""), systemImage: "doc.text.fill")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-            }
-            .buttonStyle(.bordered)
-            .tint(p.accent)
+            CraftGlassButton(
+                title: NSLocalizedString("about_btn_licenses", comment: ""),
+                systemImage: "doc.text.fill",
+                accent: p.accent,
+                action: { showLicenseSheet = true }
+            )
         }
+        .staggeredCraft(index: 5, animate: animateEntrance)
     }
 }
 
@@ -955,6 +1026,19 @@ struct OpenSourceLicenseSheet: View {
                         }
                         Spacer()
                         Text("Apache-2.0")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sonner, Magic UI & Craft Motion Design")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Inspired by emilkowalski/sonner, magicuidesign/magicui, motiondivision/motion & shadcn-ui/ui")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("MIT")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }

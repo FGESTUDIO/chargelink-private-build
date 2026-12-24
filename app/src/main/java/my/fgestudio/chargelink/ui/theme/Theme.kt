@@ -57,11 +57,14 @@ data class GlassPalette(
     val hazeTint: Color,
     val toggleOffTrack: Color,
     val sliderTrack: Color,
+    val dialogFillTop: Color,
+    val dialogFillBottom: Color,
+    val dialogBorder: Color,
 )
 
 /**
  * Obsidian Titanium — restrained hardware-instrument Dark Liquid Glass palette.
- * Zero purple/cyan AI neon clichés: neutral smoked crystal + authentic Apple power green & solar amber.
+ * Smoked crystal fills keep real Haze blur visible while guaranteeing WCAG AA text contrast.
  */
 private val DarkGlassPalette = GlassPalette(
     isDark = true,
@@ -70,10 +73,10 @@ private val DarkGlassPalette = GlassPalette(
     orbPrimary = Color(0xFF30D158),
     orbSecondary = Color(0xFF3A4556),
     orbAccent = Color(0xFF28313E),
-    glassFillTop = Color(0x1CFFFFFF),
-    glassFillBottom = Color(0x0DFFFFFF),
-    glassStrongTop = Color(0x28FFFFFF),
-    glassStrongBottom = Color(0x14FFFFFF),
+    glassFillTop = Color(0x9E141923),
+    glassFillBottom = Color(0xB80E121A),
+    glassStrongTop = Color(0xB5181E2B),
+    glassStrongBottom = Color(0xCC10151E),
     glassBorderStart = Color(0x47FFFFFF),
     glassBorderMid = Color(0x16FFFFFF),
     glassBorderEnd = Color(0x29FFFFFF),
@@ -90,29 +93,33 @@ private val DarkGlassPalette = GlassPalette(
     heroBorderStart = Color(0x4DFFFFFF),
     heroBorderEnd = Color(0x2430D158),
     heroInk = Color(0xFFF5F7FA),
-    heroInkSecondary = Color(0xFF8E96A4),
-    ringTrack = Color(0x1FFFFFFF),
+    heroInkSecondary = Color(0xFF9AA3B2),
+    ringTrack = Color(0x24FFFFFF),
     energyStart = Color(0xFF6EF29A),
     energyMid = Color(0xFF30D158),
     energyEnd = Color(0xFF1A9E42),
     ink = Color(0xFFF3F5F8),
-    inkSecondary = Color(0xFF8E96A4),
-    inkTertiary = Color(0xFF646C7A),
+    inkSecondary = Color(0xFF9AA3B2),
+    inkTertiary = Color(0xFF778091),
     accent = Color(0xFF30D158),
     accentContainer = Color(0x2230D158),
     warning = Color(0xFFFFB340),
     warningSurface = Color(0x26FF9F0A),
     danger = Color(0xFFFF6961),
     dangerSurface = Color(0x26FF453A),
-    divider = Color(0x1AFFFFFF),
-    chipFill = Color(0x14FFFFFF),
+    divider = Color(0x1DFFFFFF),
+    chipFill = Color(0x18FFFFFF),
     hazeTint = Color(0x9912151C),
     toggleOffTrack = Color(0x2EFFFFFF),
     sliderTrack = Color(0x24FFFFFF),
+    dialogFillTop = Color(0xF5121826),
+    dialogFillBottom = Color(0xFA0B0F19),
+    dialogBorder = Color(0x38FFFFFF),
 )
 
 /**
  * Porcelain Optical Glass — crisp, airy Light Liquid Glass palette inspired by iOS 26 Control Center.
+ * Semantic accent/warning/danger tones calibrated to pass WCAG 2.1 AA (>= 4.5:1) on light glass.
  */
 private val LightGlassPalette = GlassPalette(
     isDark = false,
@@ -141,25 +148,28 @@ private val LightGlassPalette = GlassPalette(
     heroBorderStart = Color(0xFFFFFFFF),
     heroBorderEnd = Color(0x5216A34A),
     heroInk = Color(0xFF111318),
-    heroInkSecondary = Color(0xFF606875),
-    ringTrack = Color(0x14111318),
+    heroInkSecondary = Color(0xFF565E6B),
+    ringTrack = Color(0x18111318),
     energyStart = Color(0xFF4ADE80),
     energyMid = Color(0xFF16A34A),
     energyEnd = Color(0xFF0E7C3A),
     ink = Color(0xFF111318),
-    inkSecondary = Color(0xFF5E6673),
-    inkTertiary = Color(0xFF8B93A1),
-    accent = Color(0xFF129A49),
-    accentContainer = Color(0x18129A49),
-    warning = Color(0xFFC26A00),
+    inkSecondary = Color(0xFF545C69),
+    inkTertiary = Color(0xFF6E7785),
+    accent = Color(0xFF0E803B),
+    accentContainer = Color(0x180E803B),
+    warning = Color(0xFFA35200),
     warningSurface = Color(0x1EFF9500),
-    danger = Color(0xFFD93025),
+    danger = Color(0xFFC5221F),
     dangerSurface = Color(0x1AEF4444),
-    divider = Color(0x14111318),
+    divider = Color(0x16111318),
     chipFill = Color(0x0E111318),
     hazeTint = Color(0xB8F8F9FC),
     toggleOffTrack = Color(0x21111318),
     sliderTrack = Color(0x1A111318),
+    dialogFillTop = Color(0xFAFFFFFF),
+    dialogFillBottom = Color(0xF7F1F5FA),
+    dialogBorder = Color(0x4594A3B8),
 )
 
 val LocalGlassPalette = staticCompositionLocalOf { LightGlassPalette }

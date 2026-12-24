@@ -21,8 +21,7 @@ final class ChargeLinkViewModel: ObservableObject {
     @Published var remoteDevices: [RemoteDevice] = []
     @Published var busy: Bool = false
     @Published var refreshing: Bool = false
-    @Published var bannerMessage: String?
-    @Published var bannerIsError: Bool = false
+    @Published var activeToast: ToastNotice?
 
     let prefs: AppPreferences
     let monitor: BatteryMonitorManager
@@ -62,14 +61,11 @@ final class ChargeLinkViewModel: ObservableObject {
     }
 
     func showBanner(_ text: String, error: Bool = false) {
-        bannerMessage = text
-        bannerIsError = error
-        if !error {
-            Task {
-                try? await Task.sleep(for: .seconds(5))
-                if self.bannerMessage == text { self.bannerMessage = nil }
-            }
-        }
+        activeToast = ToastNotice(message: text, isError: error)
+    }
+
+    func dismissToast() {
+        activeToast = nil
     }
 
     func saveServer(url: String, accessKey: String) {

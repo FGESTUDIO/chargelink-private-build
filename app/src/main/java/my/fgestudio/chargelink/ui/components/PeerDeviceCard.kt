@@ -188,30 +188,26 @@ fun PeerDeviceItem(
             }
         }
 
-        // Row 2: Status & freshness (full width) + Platform badge + Target %
+        // Row 2: Status & freshness + Platform badge + Target %
+        val stateLabel = when {
+            reached -> stringResource(R.string.device_state_reached)
+            device.charging -> stringResource(R.string.device_state_charging)
+            else -> stringResource(R.string.device_state_idle)
+        }
+        val channelLabel = when {
+            device.pushReady -> stringResource(R.string.device_push_ready)
+            !stale -> stringResource(R.string.device_direct_ready)
+            !my.fgestudio.chargelink.BuildConfig.FIREBASE_CONFIGURED -> stringResource(R.string.device_direct_offline)
+            else -> stringResource(R.string.device_push_pending)
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val stateLabel = when {
-                reached -> stringResource(R.string.device_state_reached)
-                device.charging -> stringResource(R.string.device_state_charging)
-                else -> stringResource(R.string.device_state_idle)
-            }
-            val channelLabel = when {
-                device.pushReady -> stringResource(R.string.device_push_ready)
-                !stale -> stringResource(R.string.device_direct_ready)
-                !my.fgestudio.chargelink.BuildConfig.FIREBASE_CONFIGURED -> stringResource(R.string.device_direct_offline)
-                else -> stringResource(R.string.device_push_pending)
-            }
             Text(
-                text = "$stateLabel · $relative · $channelLabel",
-                color = when {
-                    reached -> glass.warning
-                    stale -> glass.warning
-                    else -> glass.inkSecondary
-                },
+                text = "$stateLabel · $relative",
+                color = if (reached) glass.warning else glass.inkSecondary,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -235,6 +231,14 @@ fun PeerDeviceItem(
                 style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
             )
         }
+        Text(
+            text = channelLabel,
+            color = if (stale && !device.pushReady) glass.warning else glass.inkSecondary,
+            fontSize = 11.5.sp,
+            lineHeight = 15.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
 
         // Sleek battery bar with smooth spring fill and threshold tick marker
         val animatedBatteryRatio = androidx.compose.animation.core.animateFloatAsState(
