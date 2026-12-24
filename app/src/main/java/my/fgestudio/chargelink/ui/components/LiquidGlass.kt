@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -204,82 +206,103 @@ fun LiquidGlassBackground(
                 .fillMaxSize()
                 .background(glass.backdrop),
         ) {
-            // Layer 0: Calm architectural light field recorded by ambientHaze (no idle 60-120fps blur drain)
-            Canvas(
+            // Layer 0: Calm architectural skylight + cached static DotPattern recorded by ambientHaze
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .hazeSource(state = ambientHaze),
             ) {
-                val w = size.width
-                val h = size.height
-                if (w <= 0f || h <= 0f) return@Canvas
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0f || h <= 0f) return@Canvas
 
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(glass.backdropSecondary, glass.backdrop),
-                    ),
-                )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(glass.backdropSecondary, glass.backdrop),
+                        ),
+                    )
 
-                val x1 = w * 0.24f
-                val y1 = h * 0.09f
-                val topAlpha = when {
-                    reached -> if (glass.isDark) 0.28f else 0.22f
-                    charging -> if (glass.isDark) 0.26f else 0.19f
-                    else -> if (glass.isDark) 0.24f else 0.24f
-                }
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(stateLightColor.copy(alpha = topAlpha), Color.Transparent),
+                    val x1 = w * 0.24f
+                    val y1 = h * 0.09f
+                    val topAlpha = when {
+                        reached -> if (glass.isDark) 0.28f else 0.22f
+                        charging -> if (glass.isDark) 0.26f else 0.19f
+                        else -> if (glass.isDark) 0.24f else 0.24f
+                    }
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(stateLightColor.copy(alpha = topAlpha), Color.Transparent),
+                            center = Offset(x1, y1),
+                            radius = w * 0.96f,
+                        ),
                         center = Offset(x1, y1),
                         radius = w * 0.96f,
-                    ),
-                    center = Offset(x1, y1),
-                    radius = w * 0.96f,
-                )
+                    )
 
-                val x2 = w * 0.82f
-                val y2 = h * 0.82f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            glass.orbAccent.copy(alpha = if (glass.isDark) 0.34f else 0.44f),
-                            Color.Transparent,
+                    val x2 = w * 0.82f
+                    val y2 = h * 0.82f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                glass.orbAccent.copy(alpha = if (glass.isDark) 0.34f else 0.44f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(x2, y2),
+                            radius = w * 0.88f,
                         ),
                         center = Offset(x2, y2),
                         radius = w * 0.88f,
-                    ),
-                    center = Offset(x2, y2),
-                    radius = w * 0.88f,
-                )
+                    )
+                }
 
-                // Magic UI architectural DotPattern matrix with radial vignette
-                // Gives Haze real-time glass blur & AGSL optical bezel real physical depth to refract
-                val step = 22.dp.toPx()
-                val dotR = 1.05.dp.toPx()
+                // Static architectural DotPattern cached once per (size, isDark) — zero redraw on stateLightColor animation
                 val baseDotColor = if (glass.isDark) Color.White else glass.ink
                 val maxDotAlpha = if (glass.isDark) 0.085f else 0.075f
-                val cx = w * 0.5f
-                val cy = h * 0.24f
-                val maxDist = (w * 0.85f).coerceAtLeast(1f)
-                var y = step * 0.5f
-                while (y < h * 0.72f) {
-                    var x = step * 0.5f
-                    while (x < w) {
-                        val dx = x - cx
-                        val dy = (y - cy) * 0.85f
-                        val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-                        val falloff = (1f - (dist / maxDist)).coerceIn(0f, 1f)
-                        if (falloff > 0.08f) {
-                            drawCircle(
-                                color = baseDotColor.copy(alpha = maxDotAlpha * falloff * falloff),
-                                radius = dotR,
-                                center = Offset(x, y),
-                            )
-                        }
-                        x += step
-                    }
-                    y += step
-                }
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val w = size.width
+                            val h = size.height
+                            val step = 22.dp.toPx()
+                            val dotR = 1.05.dp.toPx()
+                            val cx = w * 0.5f
+                            val cy = h * 0.24f
+                            val maxDist = (w * 0.85f).coerceAtLeast(1f)
+                            val xs = ArrayList<Float>(480)
+                            val ys = ArrayList<Float>(480)
+                            val alphas = ArrayList<Float>(480)
+                            if (w > 0f && h > 0f && step > 0f) {
+                                var y = step * 0.5f
+                                while (y < h * 0.72f) {
+                                    var x = step * 0.5f
+                                    while (x < w) {
+                                        val dx = x - cx
+                                        val dy = (y - cy) * 0.85f
+                                        val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                                        val falloff = (1f - (dist / maxDist)).coerceIn(0f, 1f)
+                                        if (falloff > 0.08f) {
+                                            xs.add(x)
+                                            ys.add(y)
+                                            alphas.add(maxDotAlpha * falloff * falloff)
+                                        }
+                                        x += step
+                                    }
+                                    y += step
+                                }
+                            }
+                            onDrawBehind {
+                                for (i in xs.indices) {
+                                    drawCircle(
+                                        color = baseDotColor.copy(alpha = alphas[i]),
+                                        radius = dotR,
+                                        center = Offset(xs[i], ys[i]),
+                                    )
+                                }
+                            }
+                        },
+                )
             }
             content()
         }
@@ -316,11 +339,12 @@ fun LiquidGlassCard(
     val fillBrush = remember(glass, strong, useLighterOverlay) {
         val top = if (strong) glass.glassStrongTop else glass.glassFillTop
         val bottom = if (strong) glass.glassStrongBottom else glass.glassFillBottom
-        val scale = if (useLighterOverlay) (if (glass.isDark) 0.76f else 0.68f) else 1f
+        val scale = if (useLighterOverlay) (if (glass.isDark) 0.82f else 0.72f) else 1f
+        val minAlpha = if (glass.isDark) 0.48f else 0.45f
         Brush.verticalGradient(
             colors = listOf(
-                top.copy(alpha = (top.alpha * scale).coerceIn(0.35f, 0.95f)),
-                bottom.copy(alpha = (bottom.alpha * scale).coerceIn(0.35f, 0.95f)),
+                top.copy(alpha = (top.alpha * scale).coerceIn(minAlpha, 0.95f)),
+                bottom.copy(alpha = (bottom.alpha * scale).coerceIn(minAlpha, 0.95f)),
             ),
         )
     }
@@ -425,6 +449,7 @@ fun LiquidGlassPill(
     accent: Color = LocalGlassPalette.current.accent,
     container: Color = LocalGlassPalette.current.accentContainer,
     showDot: Boolean = false,
+    pulseDot: Boolean = false,
     icon: ImageVector? = null,
 ) {
     val glass = LocalGlassPalette.current
@@ -445,7 +470,7 @@ fun LiquidGlassPill(
             if (showDot) {
                 PulsingBeacon(
                     color = accent,
-                    active = true,
+                    active = pulseDot,
                     size = 5.5.dp,
                 )
             }
@@ -785,9 +810,9 @@ fun LiquidThresholdSlider(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("50%", color = glass.inkTertiary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
-            Text("75%", color = glass.inkTertiary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
-            Text("100%", color = glass.inkTertiary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text("50%", color = glass.inkSecondary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text("75%", color = glass.inkSecondary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text("100%", color = glass.inkSecondary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
         }
     }
 }
@@ -980,10 +1005,12 @@ fun LiquidGlassDock(
                     ),
             )
 
+            val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+            val dockHeight = (60f * (1f + (fontScale - 1f) * 0.45f)).dp
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(60.dp)
+                    .height(dockHeight)
                     .padding(5.dp),
             ) {
                 val tabWidth = maxWidth / items.size
@@ -1104,10 +1131,12 @@ fun <T> LiquidSegmentedBar(
             .border(0.75.dp, glass.divider, shape)
             .padding(3.dp),
     ) {
+        val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+        val barHeight = (34f * (1f + (fontScale - 1f) * 0.55f)).dp
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp),
+                .height(barHeight),
         ) {
             val itemWidth = maxWidth / options.size.coerceAtLeast(1)
             val offset by animateDpAsState(
@@ -1213,12 +1242,12 @@ fun EnergyRingHero(
         label = "target_progress",
     )
 
-    val wavePhase: Float
-    val orbitAngle: Float
-    val pulseAlpha: Float
+    val wavePhaseState: State<Float>?
+    val orbitAngleState: State<Float>?
+    val pulseAlphaState: State<Float>?
     if (battery.charging && !reducedMotion) {
         val motion = rememberInfiniteTransition(label = "instrument_motion")
-        wavePhase = motion.animateFloat(
+        wavePhaseState = motion.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
@@ -1226,8 +1255,8 @@ fun EnergyRingHero(
                 repeatMode = RepeatMode.Restart,
             ),
             label = "fluid_wave_phase",
-        ).value
-        orbitAngle = motion.animateFloat(
+        )
+        orbitAngleState = motion.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -1235,8 +1264,8 @@ fun EnergyRingHero(
                 repeatMode = RepeatMode.Restart,
             ),
             label = "charging_orbit",
-        ).value
-        pulseAlpha = motion.animateFloat(
+        )
+        pulseAlphaState = motion.animateFloat(
             initialValue = 0.16f,
             targetValue = 0.30f,
             animationSpec = infiniteRepeatable(
@@ -1244,11 +1273,11 @@ fun EnergyRingHero(
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "pulse_alpha",
-        ).value
+        )
     } else {
-        wavePhase = 0f
-        orbitAngle = 0f
-        pulseAlpha = 0.14f
+        wavePhaseState = null
+        orbitAngleState = null
+        pulseAlphaState = null
     }
 
     val sourceLabel = when (battery.chargeSource) {
@@ -1256,6 +1285,12 @@ fun EnergyRingHero(
         ChargeSource.USB -> stringResource(R.string.charge_source_usb)
         ChargeSource.WIRELESS -> stringResource(R.string.charge_source_wireless)
         ChargeSource.NONE -> stringResource(R.string.charge_source_none)
+    }
+    val compactSourceLabel = when (battery.chargeSource) {
+        ChargeSource.AC -> stringResource(R.string.hero_source_ac)
+        ChargeSource.USB -> stringResource(R.string.hero_source_usb)
+        ChargeSource.WIRELESS -> stringResource(R.string.hero_source_wireless)
+        ChargeSource.NONE -> stringResource(R.string.hero_source_none)
     }
 
     val activeAccent = when {
@@ -1273,6 +1308,9 @@ fun EnergyRingHero(
             noiseFactor = if (glass.isDark) 0.045f else 0.02f,
         )
     }
+
+    val circlePath = remember { Path() }
+    val fluidPath = remember { Path() }
 
     val containerMod = Modifier
         .fillMaxWidth()
@@ -1313,7 +1351,7 @@ fun EnergyRingHero(
                     ),
                 ),
         )
-        // Unrefracted crisp hairline border + Magic UI BorderBeam luminous perimeter comet
+        // Unrefracted crisp hairline border + Magic UI BorderBeam active only while charging or reached
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -1328,15 +1366,15 @@ fun EnergyRingHero(
                     cornerRadius = 30.dp,
                     beamColor = when {
                         reached -> glass.warning
-                        battery.charging -> glass.energyStart
-                        else -> glass.accent.copy(alpha = 0.85f)
+                        battery.charging -> if (glass.isDark) glass.energyStart else glass.accent
+                        else -> glass.accent
                     },
                     strokeWidth = 1.7.dp,
-                    durationMillis = if (reached) 2400 else if (battery.charging) 3400 else 5600,
-                    active = monitoring,
+                    durationMillis = if (reached) 2400 else 3600,
+                    active = monitoring && (battery.charging || reached),
                 ),
         )
-        // Atmospheric center halo directly behind the watch-bezel dial
+        // Atmospheric center halo directly behind the watch-bezel dial (reads pulseAlphaState in draw phase only)
         Canvas(modifier = Modifier.matchParentSize()) {
             if (size.width <= 0f || size.height <= 0f) return@Canvas
             val glowColor = when {
@@ -1344,10 +1382,11 @@ fun EnergyRingHero(
                 battery.charging -> glass.energyMid
                 else -> glass.accent
             }
+            val haloAlpha = pulseAlphaState?.value ?: if (glass.isDark) 0.11f else 0.08f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        glowColor.copy(alpha = if (battery.charging) pulseAlpha else if (glass.isDark) 0.11f else 0.08f),
+                        glowColor.copy(alpha = haloAlpha),
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.50f, size.height * 0.44f),
@@ -1400,6 +1439,7 @@ fun EnergyRingHero(
                     accent = badgeColor,
                     container = badgeColor.copy(alpha = if (glass.isDark) 0.16f else 0.11f),
                     showDot = monitoring,
+                    pulseDot = monitoring && (battery.charging || reached),
                 )
 
                 Text(
@@ -1423,13 +1463,20 @@ fun EnergyRingHero(
                 )
             }
 
-            // Centerpiece 186dp Watch-Bezel Precision Dial
+            // Centerpiece 186dp Watch-Bezel Precision Dial (zero-recomposition draw phase)
+            val litTickBase = if (glass.isDark) glass.energyStart else glass.energyMid
+            val targetTickColor = if (reached) glass.warning else if (glass.isDark) Color.White else glass.heroInk
+            val photonCoreColor = if (glass.isDark) Color.White else glass.accent
+
             Box(
                 modifier = Modifier.size(186.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (size.width <= 0f || size.height <= 0f) return@Canvas
+                    val wavePhase = wavePhaseState?.value ?: 0f
+                    val orbitAngle = orbitAngleState?.value ?: 0f
+
                     val tickOuterR = size.minDimension / 2f - 2.dp.toPx()
                     val tickCount = 60
                     val activeTicks = (animatedProgress * tickCount).roundToInt()
@@ -1447,10 +1494,10 @@ fun EnergyRingHero(
                         val isTargetTick = i == targetTick % tickCount
                         val isLit = i <= activeTicks && battery.level > 0
                         val tickColor = when {
-                            isTargetTick -> if (reached) glass.warning else Color.White
-                            isLit && reached -> glass.warning.copy(alpha = if (isMajor) 0.95f else 0.70f)
-                            isLit -> glass.energyStart.copy(alpha = if (isMajor) 0.92f else 0.62f)
-                            else -> glass.ringTrack.copy(alpha = if (isMajor) 0.55f else 0.28f)
+                            isTargetTick -> targetTickColor
+                            isLit && reached -> glass.warning.copy(alpha = if (isMajor) 0.95f else 0.72f)
+                            isLit -> litTickBase.copy(alpha = if (isMajor) 0.95f else 0.68f)
+                            else -> glass.ringTrack.copy(alpha = if (isMajor) 0.65f else 0.34f)
                         }
                         drawLine(
                             color = tickColor,
@@ -1471,16 +1518,15 @@ fun EnergyRingHero(
                     val topLeft = Offset(inset, inset)
                     val innerRadius = (arcSize.width / 2f) - strokePx * 0.85f
 
-                    // Translucent liquid crystal fluid core clipped to inner dial circle
+                    // Translucent liquid crystal fluid core clipped to inner dial circle (cached Path reuse)
                     if (innerRadius > 10f) {
-                        val circlePath = Path().apply {
-                            addOval(
-                                androidx.compose.ui.geometry.Rect(
-                                    center = center,
-                                    radius = innerRadius,
-                                ),
-                            )
-                        }
+                        circlePath.reset()
+                        circlePath.addOval(
+                            androidx.compose.ui.geometry.Rect(
+                                center = center,
+                                radius = innerRadius,
+                            ),
+                        )
                         drawCircle(
                             color = if (glass.isDark) Color(0x55090C12) else Color(0x66FFFFFF),
                             radius = innerRadius,
@@ -1494,18 +1540,17 @@ fun EnergyRingHero(
                                 battery.charging -> glass.energyMid
                                 else -> glass.accent
                             }
-                            val fluidPath = Path().apply {
-                                moveTo(center.x - innerRadius, center.y + innerRadius)
-                                val steps = 32
-                                for (i in 0..steps) {
-                                    val frac = i.toFloat() / steps
-                                    val x = center.x - innerRadius + frac * innerRadius * 2f
-                                    val y = topY + sin((frac * 2.0 * PI) + wavePhase.toDouble()).toFloat() * waveAmp
-                                    lineTo(x, y)
-                                }
-                                lineTo(center.x + innerRadius, center.y + innerRadius)
-                                close()
+                            fluidPath.reset()
+                            fluidPath.moveTo(center.x - innerRadius, center.y + innerRadius)
+                            val steps = 32
+                            for (i in 0..steps) {
+                                val frac = i.toFloat() / steps
+                                val x = center.x - innerRadius + frac * innerRadius * 2f
+                                val y = topY + sin((frac * 2.0 * PI) + wavePhase.toDouble()).toFloat() * waveAmp
+                                fluidPath.lineTo(x, y)
                             }
+                            fluidPath.lineTo(center.x + innerRadius, center.y + innerRadius)
+                            fluidPath.close()
                             drawPath(
                                 path = fluidPath,
                                 brush = Brush.verticalGradient(
@@ -1554,7 +1599,7 @@ fun EnergyRingHero(
                         style = Stroke(width = strokePx, cap = StrokeCap.Round),
                     )
 
-                    // Orbiting charge photon bead while plugged in
+                    // Orbiting charge photon bead while plugged in (high contrast in both Dark & Light modes)
                     if (battery.charging && sweep > 12f) {
                         val beadFrac = (orbitAngle % 360f) / 360f
                         val beadAngleRad = ((-90.0 + sweep * beadFrac) * PI / 180.0)
@@ -1565,7 +1610,7 @@ fun EnergyRingHero(
                         )
                         drawCircle(
                             brush = Brush.radialGradient(
-                                colors = listOf(Color.White.copy(alpha = 0.95f), Color.Transparent),
+                                colors = listOf(photonCoreColor.copy(alpha = 0.95f), Color.Transparent),
                                 center = beadCenter,
                                 radius = 9.dp.toPx(),
                             ),
@@ -1644,7 +1689,7 @@ fun EnergyRingHero(
                 fontWeight = FontWeight.Medium,
             )
 
-            // 3-Column Bento Telemetry Strip
+            // 3-Column Bento Telemetry Strip (360dp-safe compact labels)
             val tempText = battery.temperatureC?.let {
                 String.format(Locale.US, "%.1f°C", it)
             } ?: "—"
@@ -1659,7 +1704,7 @@ fun EnergyRingHero(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 HeroTelemetryCell(
-                    label = stringResource(R.string.home_threshold_title),
+                    label = stringResource(R.string.hero_label_target),
                     value = "$threshold%",
                     accent = activeAccent,
                     modifier = Modifier.weight(1f),
@@ -1671,7 +1716,7 @@ fun EnergyRingHero(
                         .background(glass.divider),
                 )
                 HeroTelemetryCell(
-                    label = stringResource(R.string.home_repeat_label),
+                    label = stringResource(R.string.hero_label_repeat),
                     value = stringResource(R.string.interval_short, reminderIntervalMinutes),
                     accent = glass.heroInk,
                     modifier = Modifier.weight(1f),
@@ -1683,7 +1728,7 @@ fun EnergyRingHero(
                         .background(glass.divider),
                 )
                 HeroTelemetryCell(
-                    label = sourceLabel,
+                    label = compactSourceLabel,
                     value = tempText,
                     accent = glass.heroInk,
                     modifier = Modifier.weight(1f),

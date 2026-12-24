@@ -3,102 +3,181 @@ import SwiftUI
 struct GlassPalette {
     let isDark: Bool
     let backdrop: Color
+    let backdropSecondary: Color
     let orbPrimary: Color
     let orbSecondary: Color
     let orbAccent: Color
+    let heroFillTop: Color
+    let heroFillBottom: Color
+    let heroInk: Color
+    let heroInkSecondary: Color
+    let ringTrack: Color
     let energyStart: Color
     let energyMid: Color
     let energyEnd: Color
     let accent: Color
+    let accentContainer: Color
     let warning: Color
+    let warningSurface: Color
     let danger: Color
+    let dangerSurface: Color
     let ink: Color
     let inkSecondary: Color
+    let divider: Color
+    let chipFill: Color
 
+    /// Obsidian Titanium (Dark) & Porcelain Optical Glass (Light) matching Android v2.3.0 WCAG AA tokens.
     static func forScheme(_ scheme: ColorScheme) -> GlassPalette {
         if scheme == .dark {
             return GlassPalette(
                 isDark: true,
-                backdrop: Color(red: 0.024, green: 0.051, blue: 0.039),
-                orbPrimary: Color(red: 0.0, green: 0.84, blue: 0.50),
-                orbSecondary: Color(red: 0.05, green: 0.65, blue: 0.91),
-                orbAccent: Color(red: 0.02, green: 0.59, blue: 0.41),
-                energyStart: Color(red: 0.49, green: 0.98, blue: 0.82),
-                energyMid: Color(red: 0.10, green: 0.90, blue: 0.55),
-                energyEnd: Color(red: 0.0, green: 0.66, blue: 0.39),
-                accent: Color(red: 0.17, green: 0.94, blue: 0.60),
-                warning: Color(red: 1.0, green: 0.82, blue: 0.47),
-                danger: Color(red: 1.0, green: 0.56, blue: 0.53),
-                ink: Color(red: 0.95, green: 0.98, blue: 0.96),
-                inkSecondary: Color(red: 0.61, green: 0.71, blue: 0.66)
+                backdrop: Color(red: 0.035, green: 0.039, blue: 0.051),
+                backdropSecondary: Color(red: 0.063, green: 0.075, blue: 0.098),
+                orbPrimary: Color(red: 0.188, green: 0.820, blue: 0.345),
+                orbSecondary: Color(red: 0.227, green: 0.271, blue: 0.337),
+                orbAccent: Color(red: 0.157, green: 0.192, blue: 0.243),
+                heroFillTop: Color(red: 0.086, green: 0.098, blue: 0.125),
+                heroFillBottom: Color(red: 0.055, green: 0.063, blue: 0.082),
+                heroInk: Color(red: 0.961, green: 0.969, blue: 0.980),
+                heroInkSecondary: Color(red: 0.604, green: 0.639, blue: 0.698),
+                ringTrack: Color.white.opacity(0.14),
+                energyStart: Color(red: 0.431, green: 0.949, blue: 0.604),
+                energyMid: Color(red: 0.188, green: 0.820, blue: 0.345),
+                energyEnd: Color(red: 0.102, green: 0.620, blue: 0.259),
+                accent: Color(red: 0.188, green: 0.820, blue: 0.345),
+                accentContainer: Color(red: 0.188, green: 0.820, blue: 0.345).opacity(0.15),
+                warning: Color(red: 1.0, green: 0.702, blue: 0.251),
+                warningSurface: Color(red: 1.0, green: 0.624, blue: 0.039).opacity(0.16),
+                danger: Color(red: 1.0, green: 0.412, blue: 0.380),
+                dangerSurface: Color(red: 1.0, green: 0.271, blue: 0.227).opacity(0.16),
+                ink: Color(red: 0.953, green: 0.961, blue: 0.973),
+                inkSecondary: Color(red: 0.604, green: 0.639, blue: 0.698),
+                divider: Color.white.opacity(0.12),
+                chipFill: Color.white.opacity(0.09)
             )
         } else {
             return GlassPalette(
                 isDark: false,
-                backdrop: Color(red: 0.925, green: 0.957, blue: 0.941),
-                orbPrimary: Color(red: 0.06, green: 0.73, blue: 0.51),
-                orbSecondary: Color(red: 0.22, green: 0.74, blue: 0.97),
-                orbAccent: Color(red: 0.20, green: 0.83, blue: 0.60),
-                energyStart: Color(red: 0.49, green: 0.98, blue: 0.82),
-                energyMid: Color(red: 0.10, green: 0.90, blue: 0.55),
-                energyEnd: Color(red: 0.0, green: 0.66, blue: 0.39),
-                accent: Color(red: 0.0, green: 0.60, blue: 0.36),
-                warning: Color(red: 0.57, green: 0.37, blue: 0.0),
-                danger: Color(red: 0.77, green: 0.14, blue: 0.11),
-                ink: Color(red: 0.05, green: 0.12, blue: 0.10),
-                inkSecondary: Color(red: 0.33, green: 0.42, blue: 0.38)
+                backdrop: Color(red: 0.949, green: 0.953, blue: 0.969),
+                backdropSecondary: Color(red: 0.906, green: 0.918, blue: 0.937),
+                orbPrimary: Color(red: 0.086, green: 0.639, blue: 0.290),
+                orbSecondary: Color(red: 0.796, green: 0.835, blue: 0.882),
+                orbAccent: Color(red: 0.863, green: 0.894, blue: 0.933),
+                heroFillTop: Color.white.opacity(0.92),
+                heroFillBottom: Color(red: 0.953, green: 0.961, blue: 0.976).opacity(0.84),
+                heroInk: Color(red: 0.067, green: 0.075, blue: 0.094),
+                heroInkSecondary: Color(red: 0.337, green: 0.369, blue: 0.420),
+                ringTrack: Color(red: 0.067, green: 0.075, blue: 0.094).opacity(0.10),
+                energyStart: Color(red: 0.290, green: 0.871, blue: 0.502),
+                energyMid: Color(red: 0.086, green: 0.639, blue: 0.290),
+                energyEnd: Color(red: 0.055, green: 0.486, blue: 0.227),
+                accent: Color(red: 0.055, green: 0.502, blue: 0.231),
+                accentContainer: Color(red: 0.055, green: 0.502, blue: 0.231).opacity(0.11),
+                warning: Color(red: 0.639, green: 0.322, blue: 0.0),
+                warningSurface: Color(red: 1.0, green: 0.584, blue: 0.0).opacity(0.12),
+                danger: Color(red: 0.773, green: 0.133, blue: 0.122),
+                dangerSurface: Color(red: 0.937, green: 0.267, blue: 0.267).opacity(0.11),
+                ink: Color(red: 0.067, green: 0.075, blue: 0.094),
+                inkSecondary: Color(red: 0.329, green: 0.361, blue: 0.412),
+                divider: Color(red: 0.067, green: 0.075, blue: 0.094).opacity(0.10),
+                chipFill: Color(red: 0.067, green: 0.075, blue: 0.094).opacity(0.06)
             )
         }
     }
 }
 
+/// Architectural skylight backdrop with state-responsive light field and static DotPattern matrix.
 struct LiquidGlassBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
+    var charging: Bool = false
+    var reached: Bool = false
 
     var body: some View {
         let p = GlassPalette.forScheme(colorScheme)
+        let stateLight: Color = reached
+            ? Color(red: 1.0, green: 0.624, blue: 0.039)
+            : (charging ? p.orbPrimary : p.orbSecondary)
+
         ZStack {
-            p.backdrop.ignoresSafeArea()
+            LinearGradient(
+                colors: [p.backdropSecondary, p.backdrop],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
             GeometryReader { geo in
                 ZStack {
                     Circle()
-                        .fill(p.orbPrimary.opacity(p.isDark ? 0.24 : 0.22))
-                        .frame(width: geo.size.width * 0.95)
-                        .blur(radius: 85)
-                        .offset(x: -geo.size.width * 0.32, y: -geo.size.height * 0.28)
-                    Circle()
-                        .fill(p.orbSecondary.opacity(0.17))
-                        .frame(width: geo.size.width * 0.80)
-                        .blur(radius: 85)
-                        .offset(x: geo.size.width * 0.38, y: -geo.size.height * 0.08)
-                    Circle()
-                        .fill(p.orbAccent.opacity(0.19))
-                        .frame(width: geo.size.width * 0.88)
+                        .fill(
+                            stateLight.opacity(
+                                reached ? (p.isDark ? 0.26 : 0.20)
+                                    : (charging ? (p.isDark ? 0.24 : 0.18) : (p.isDark ? 0.22 : 0.24))
+                            )
+                        )
+                        .frame(width: geo.size.width * 1.1)
                         .blur(radius: 90)
-                        .offset(x: -geo.size.width * 0.08, y: geo.size.height * 0.36)
+                        .offset(x: -geo.size.width * 0.26, y: -geo.size.height * 0.38)
+                        .animation(.easeInOut(duration: 0.9), value: charging)
+                        .animation(.easeInOut(duration: 0.9), value: reached)
+
+                    Circle()
+                        .fill(p.orbAccent.opacity(p.isDark ? 0.32 : 0.42))
+                        .frame(width: geo.size.width * 0.95)
+                        .blur(radius: 95)
+                        .offset(x: geo.size.width * 0.32, y: geo.size.height * 0.34)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .ignoresSafeArea()
+
+            // Static architectural DotPattern matrix giving glass cards & dock tangible depth
+            Canvas { ctx, size in
+                let step: CGFloat = 22
+                let dotR: CGFloat = 1.05
+                let baseColor = p.isDark ? Color.white : p.ink
+                let maxAlpha: Double = p.isDark ? 0.085 : 0.075
+                let cx = size.width * 0.5
+                let cy = size.height * 0.24
+                let maxDist = max(1, size.width * 0.85)
+                var y = step * 0.5
+                while y < size.height * 0.72 {
+                    var x = step * 0.5
+                    while x < size.width {
+                        let dx = x - cx
+                        let dy = (y - cy) * 0.85
+                        let dist = sqrt(dx * dx + dy * dy)
+                        let falloff = max(0, min(1, 1.0 - dist / maxDist))
+                        if falloff > 0.08 {
+                            let rect = CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2)
+                            ctx.fill(Path(ellipseIn: rect), with: .color(baseColor.opacity(maxAlpha * Double(falloff * falloff))))
+                        }
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
         }
     }
 }
 
 /// Uses Apple's official native Liquid Glass (`.glassEffect(_:in:)`) on iOS 26+ when compiled
-/// with Xcode 26/27 SDK, and falls back smoothly to frosted `.ultraThinMaterial` on iOS 17–18.
+/// with Xcode 26/27 SDK, and falls back smoothly to smoked frosted material on iOS 17–18.
 struct LiquidGlassCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
-    var cornerRadius: CGFloat = 26
+    var cornerRadius: CGFloat = 24
     var strong: Bool = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         let p = GlassPalette.forScheme(colorScheme)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let inner = VStack(alignment: .leading, spacing: 14) {
+        let inner = VStack(alignment: .leading, spacing: 13) {
             content()
         }
-        .padding(20)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
 
         #if compiler(>=6.2)
@@ -125,33 +204,45 @@ struct LiquidGlassCard<Content: View>: View {
                     shape.fill(
                         LinearGradient(
                             colors: p.isDark
-                                ? [Color.white.opacity(0.10), Color.white.opacity(0.02)]
-                                : [Color.white.opacity(0.60), Color.white.opacity(0.24)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                                ? [Color(red: 0.08, green: 0.10, blue: 0.14).opacity(strong ? 0.68 : 0.56), Color(red: 0.05, green: 0.07, blue: 0.10).opacity(strong ? 0.78 : 0.68)]
+                                : [Color.white.opacity(strong ? 0.86 : 0.74), Color(red: 0.96, green: 0.97, blue: 0.99).opacity(strong ? 0.72 : 0.58)],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
                     )
                 }
             )
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(p.isDark ? 0.24 : 0.92), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 0.9)
+                    .padding(.horizontal, cornerRadius * 0.6)
+            }
             .overlay(
                 shape.strokeBorder(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(p.isDark ? 0.36 : 0.92),
-                            Color.white.opacity(p.isDark ? 0.08 : 0.35),
-                            p.accent.opacity(p.isDark ? 0.35 : 0.28),
+                            Color.white.opacity(p.isDark ? 0.28 : 0.95),
+                            Color.white.opacity(p.isDark ? 0.08 : 0.45),
+                            Color.white.opacity(p.isDark ? 0.16 : 0.24),
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 1
+                    lineWidth: 0.85
                 )
             )
             .shadow(
-                color: Color.black.opacity(p.isDark ? 0.32 : 0.08),
-                radius: 18,
+                color: Color.black.opacity(p.isDark ? 0.30 : 0.06),
+                radius: 16,
                 x: 0,
-                y: 10
+                y: 8
             )
     }
 }
@@ -160,14 +251,13 @@ struct LiquidGlassPill: View {
     let label: String
     let accent: Color
     var showDot: Bool = false
+    var pulseDot: Bool = false
     var systemImage: String? = nil
 
     var body: some View {
-        let row = HStack(spacing: 6) {
+        let row = HStack(spacing: 5) {
             if showDot {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 6.5, height: 6.5)
+                PulsingBeacon(color: accent, active: pulseDot, size: 5.5)
             }
             if let systemImage {
                 Image(systemName: systemImage)
@@ -175,152 +265,396 @@ struct LiquidGlassPill: View {
                     .foregroundStyle(accent)
             }
             Text(label)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(accent)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
 
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            row.glassEffect(.regular.tint(accent.opacity(0.18)), in: Capsule())
+            row.glassEffect(.regular.tint(accent.opacity(0.16)), in: Capsule())
         } else {
             row
-                .background(accent.opacity(0.16), in: Capsule())
-                .overlay(Capsule().strokeBorder(accent.opacity(0.38), lineWidth: 0.8))
+                .background(accent.opacity(0.14), in: Capsule())
+                .overlay(Capsule().strokeBorder(accent.opacity(0.32), lineWidth: 0.8))
         }
         #else
         row
-            .background(accent.opacity(0.16), in: Capsule())
-            .overlay(Capsule().strokeBorder(accent.opacity(0.38), lineWidth: 0.8))
+            .background(accent.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(accent.opacity(0.32), lineWidth: 0.8))
         #endif
     }
 }
 
+/// v2.3.0 Flagship Watch-Bezel Precision Instrument Hero (60 radial ticks, liquid crystal wave core,
+/// rolling odometer numerals, Magic UI BorderBeam when charging/reached, and 3-column Bento telemetry strip).
 struct EnergyRingHeroView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let battery: BatterySnapshot
     let threshold: Int
     let reminderIntervalMinutes: Int
     let monitoring: Bool
-
-    @State private var pulse = false
+    var peerCount: Int = 0
+    var onTap: (() -> Void)? = nil
 
     var body: some View {
+        let p = GlassPalette.forScheme(colorScheme)
         let reached = battery.charging && battery.level >= threshold
         let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
         let progress = Double(min(max(battery.level, 0), 100)) / 100.0
-        let targetAngle = (-90.0 + 360.0 * (Double(threshold) / 100.0)) * .pi / 180.0
+        let targetProgress = Double(min(max(threshold, 50), 100)) / 100.0
+        let activeAccent: Color = !monitoring ? p.heroInkSecondary : (reached ? p.warning : p.accent)
+        let animateLive = battery.charging && !reduceMotion
 
-        HStack(spacing: 18) {
-            ZStack {
-                Circle()
-                    .stroke(Color.white.opacity(0.18), lineWidth: 11)
-                Circle()
-                    .trim(from: 0, to: max(progress, battery.level > 0 ? 0.02 : 0))
-                    .stroke(
-                        AngularGradient(
-                            colors: reached
-                                ? [Color.yellow, Color.orange, Color(red: 0.10, green: 0.90, blue: 0.55)]
-                                : [Color(red: 0.49, green: 0.98, blue: 0.82), Color(red: 0.10, green: 0.90, blue: 0.55), Color(red: 0.0, green: 0.66, blue: 0.39)],
-                            center: .center,
-                            startAngle: .degrees(-90),
-                            endAngle: .degrees(270)
-                        ),
-                        style: StrokeStyle(lineWidth: 11, lineCap: .round)
+        let cardContent = VStack(spacing: 14) {
+            // Top Instrument Status Bar
+            HStack {
+                let badgeColor: Color = !monitoring
+                    ? p.heroInkSecondary
+                    : (reached ? p.warning : (battery.charging ? p.accent : p.heroInkSecondary))
+                let badgeText: String = !monitoring
+                    ? NSLocalizedString("home_monitor_off", comment: "")
+                    : (reached
+                        ? NSLocalizedString("hero_state_reached", comment: "")
+                        : (battery.charging
+                            ? NSLocalizedString("device_state_charging", comment: "")
+                            : NSLocalizedString("hero_state_unplugged", comment: "")))
+
+                LiquidGlassPill(
+                    label: badgeText,
+                    accent: badgeColor,
+                    showDot: monitoring,
+                    pulseDot: monitoring && (battery.charging || reached)
+                )
+
+                Spacer()
+
+                Text(monitoring ? NSLocalizedString("home_monitor_on", comment: "") : NSLocalizedString("home_monitor_off", comment: ""))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(monitoring ? p.accent : p.heroInkSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(monitoring ? p.accentContainer : p.chipFill, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(monitoring ? p.accent.opacity(0.35) : p.divider, lineWidth: 0.75)
                     )
-                    .rotationEffect(.degrees(-90))
-                    .animation(.easeInOut(duration: 0.6), value: progress)
+            }
 
-                // Target threshold jewel marker on the ring perimeter
-                GeometryReader { geo in
-                    let radius = min(geo.size.width, geo.size.height) / 2
-                    let cx = geo.size.width / 2 + CGFloat(cos(targetAngle)) * radius
-                    let cy = geo.size.height / 2 + CGFloat(sin(targetAngle)) * radius
-                    ZStack {
-                        Circle()
-                            .fill(Color(red: 0.04, green: 0.09, blue: 0.07))
-                            .frame(width: 14, height: 14)
-                        Circle()
-                            .fill(reached ? Color.yellow : Color.white)
-                            .frame(width: 9.5, height: 9.5)
+            // Centerpiece 186pt 60-Tick Precision Watch-Bezel Dial
+            ZStack {
+                TimelineView(.animation(paused: !animateLive)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    let wavePhase = animateLive ? (t.truncatingRemainder(dividingBy: 3.2) / 3.2) * 2.0 * .pi : 0.0
+                    let orbitAngle = animateLive ? (t.truncatingRemainder(dividingBy: 3.6) / 3.6) * 360.0 : 0.0
+
+                    Canvas { ctx, size in
+                        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                        let minDim = min(size.width, size.height)
+                        let tickOuterR = minDim / 2 - 2
+                        let tickCount = 60
+                        let activeTicks = Int((progress * Double(tickCount)).rounded())
+                        let targetTick = Int((targetProgress * Double(tickCount)).rounded())
+                        let litBase = p.isDark ? p.energyStart : p.energyMid
+                        let targetTickColor = reached ? p.warning : (p.isDark ? Color.white : p.heroInk)
+                        let photonCore = p.isDark ? Color.white : p.accent
+
+                        // 60 precision radial ticks
+                        for i in 0..<tickCount {
+                            let isMajor = i % 5 == 0
+                            let tickLen: CGFloat = isMajor ? 7.5 : 4.2
+                            let rad = (-90.0 + Double(i) * (360.0 / Double(tickCount))) * .pi / 180.0
+                            let cosA = CGFloat(cos(rad))
+                            let sinA = CGFloat(sin(rad))
+                            let start = CGPoint(x: center.x + (tickOuterR - tickLen) * cosA, y: center.y + (tickOuterR - tickLen) * sinA)
+                            let end = CGPoint(x: center.x + tickOuterR * cosA, y: center.y + tickOuterR * sinA)
+                            let isTarget = i == targetTick % tickCount
+                            let isLit = i <= activeTicks && battery.level > 0
+                            let color: Color
+                            if isTarget {
+                                color = targetTickColor
+                            } else if isLit && reached {
+                                color = p.warning.opacity(isMajor ? 0.95 : 0.72)
+                            } else if isLit {
+                                color = litBase.opacity(isMajor ? 0.95 : 0.68)
+                            } else {
+                                color = p.ringTrack.opacity(isMajor ? 0.75 : 0.42)
+                            }
+                            var tickPath = Path()
+                            tickPath.move(to: start)
+                            tickPath.addLine(to: end)
+                            ctx.stroke(
+                                tickPath,
+                                with: .color(color),
+                                style: StrokeStyle(lineWidth: isTarget ? 2.4 : (isMajor ? 1.6 : 1.0), lineCap: .round)
+                            )
+                        }
+
+                        // Inner ring geometry
+                        let strokeW: CGFloat = 8.5
+                        let inset: CGFloat = 17
+                        let arcRadius = (minDim - inset * 2) / 2
+                        let innerRadius = arcRadius - strokeW * 0.85
+
+                        // Translucent liquid-crystal fluid core clipped to inner circle
+                        if innerRadius > 10 {
+                            let innerRect = CGRect(
+                                x: center.x - innerRadius,
+                                y: center.y - innerRadius,
+                                width: innerRadius * 2,
+                                height: innerRadius * 2
+                            )
+                            let circlePath = Path(ellipseIn: innerRect)
+                            ctx.fill(
+                                circlePath,
+                                with: .color(p.isDark ? Color(red: 0.035, green: 0.047, blue: 0.071).opacity(0.45) : Color.white.opacity(0.50))
+                            )
+                            ctx.drawLayer { layer in
+                                layer.clip(to: circlePath)
+                                let topY = center.y + innerRadius - (innerRadius * 2 * CGFloat(progress))
+                                let waveAmp: CGFloat = battery.charging ? 4.4 : 1.5
+                                let fluidColor = reached ? p.warning : (battery.charging ? p.energyMid : p.accent)
+                                var wavePath = Path()
+                                wavePath.move(to: CGPoint(x: center.x - innerRadius, y: center.y + innerRadius))
+                                let steps = 32
+                                for stepIdx in 0...steps {
+                                    let frac = Double(stepIdx) / Double(steps)
+                                    let x = center.x - innerRadius + CGFloat(frac) * innerRadius * 2
+                                    let y = topY + CGFloat(sin(frac * 2.0 * .pi + wavePhase)) * waveAmp
+                                    wavePath.addLine(to: CGPoint(x: x, y: y))
+                                }
+                                wavePath.addLine(to: CGPoint(x: center.x + innerRadius, y: center.y + innerRadius))
+                                wavePath.closeSubpath()
+                                layer.fill(
+                                    wavePath,
+                                    with: .linearGradient(
+                                        Gradient(colors: [
+                                            fluidColor.opacity(p.isDark ? 0.28 : 0.20),
+                                            fluidColor.opacity(p.isDark ? 0.08 : 0.05),
+                                        ]),
+                                        startPoint: CGPoint(x: center.x, y: topY),
+                                        endPoint: CGPoint(x: center.x, y: center.y + innerRadius)
+                                    )
+                                )
+                            }
+                            ctx.stroke(circlePath, with: .color(p.divider), lineWidth: 0.8)
+                        }
+
+                        // Recessed ring track
+                        var trackPath = Path()
+                        trackPath.addArc(center: center, radius: arcRadius, startAngle: .degrees(-90), endAngle: .degrees(270), clockwise: false)
+                        ctx.stroke(trackPath, with: .color(p.ringTrack), style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
+
+                        // Active sweep arc
+                        let sweep = max(battery.level > 0 ? 6.0 : 0.0, 360.0 * progress)
+                        if sweep > 0 {
+                            var sweepPath = Path()
+                            sweepPath.addArc(
+                                center: center,
+                                radius: arcRadius,
+                                startAngle: .degrees(-90),
+                                endAngle: .degrees(-90 + sweep),
+                                clockwise: false
+                            )
+                            let arcColors = reached
+                                ? [Color(red: 1.0, green: 0.835, blue: 0.502), p.warning, p.energyMid]
+                                : [p.energyStart, p.energyMid, p.energyEnd]
+                            ctx.stroke(
+                                sweepPath,
+                                with: .conicGradient(Gradient(colors: arcColors), center: center, angle: .degrees(-90)),
+                                style: StrokeStyle(lineWidth: strokeW, lineCap: .round)
+                            )
+                        }
+
+                        // Orbiting charge photon bead
+                        if battery.charging && sweep > 12 {
+                            let beadFrac = (orbitAngle.truncatingRemainder(dividingBy: 360.0)) / 360.0
+                            let beadRad = (-90.0 + sweep * beadFrac) * .pi / 180.0
+                            let bx = center.x + arcRadius * CGFloat(cos(beadRad))
+                            let by = center.y + arcRadius * CGFloat(sin(beadRad))
+                            let glowRect = CGRect(x: bx - 9, y: by - 9, width: 18, height: 18)
+                            ctx.fill(
+                                Path(ellipseIn: glowRect),
+                                with: .radialGradient(
+                                    Gradient(colors: [photonCore.opacity(0.95), .clear]),
+                                    center: CGPoint(x: bx, y: by),
+                                    startRadius: 0,
+                                    endRadius: 9
+                                )
+                            )
+                        }
+
+                        // Target threshold jewel marker
+                        let targetRad = (-90.0 + 360.0 * targetProgress) * .pi / 180.0
+                        let mx = center.x + arcRadius * CGFloat(cos(targetRad))
+                        let my = center.y + arcRadius * CGFloat(sin(targetRad))
+                        let outerJewel = CGRect(x: mx - 6.8, y: my - 6.8, width: 13.6, height: 13.6)
+                        let innerJewel = CGRect(x: mx - 4.2, y: my - 4.2, width: 8.4, height: 8.4)
+                        ctx.fill(Path(ellipseIn: outerJewel), with: .color(p.isDark ? Color(red: 0.055, green: 0.063, blue: 0.082) : .white))
+                        ctx.fill(Path(ellipseIn: innerJewel), with: .color(reached ? p.warning : p.accent))
                     }
-                    .position(x: cx, y: cy)
                 }
 
-                VStack(spacing: 2) {
-                    if battery.charging {
+                // Giant Centered Rolling Odometer Readout
+                VStack(spacing: 1) {
+                    if !monitoring {
+                        Image(systemName: "pause.circle")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(p.heroInkSecondary)
+                    } else if battery.charging {
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(reached ? Color.yellow : Color(red: 0.10, green: 0.90, blue: 0.55))
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(reached ? p.warning : p.accent)
                     }
-                    Text("\(battery.level)%")
-                        .font(.system(size: 29, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("\(battery.level)")
+                            .font(.system(size: 44, weight: .heavy, design: .rounded))
+                            .monospacedDigit()
+                            .contentTransition(.numericText(value: Double(battery.level)))
+                            .animation(CraftMotion.tactileSpring(reduceMotion: reduceMotion), value: battery.level)
+                            .foregroundStyle(p.heroInk)
+                        Text("%")
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .foregroundStyle(p.heroInk.opacity(0.72))
+                    }
                     Text(String(format: NSLocalizedString("hero_target_tag", comment: ""), threshold))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(red: 0.64, green: 0.77, blue: 0.72))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(activeAccent)
                 }
             }
-            .frame(width: 116, height: 116)
-            .padding(6)
+            .frame(width: 186, height: 186)
 
-            VStack(alignment: .leading, spacing: 8) {
-                let badgeColor: Color = reached
-                    ? .yellow
-                    : (battery.charging ? Color(red: 0.10, green: 0.90, blue: 0.55) : Color(red: 0.66, green: 0.77, blue: 0.73))
-                let badgeText = reached
-                    ? NSLocalizedString("hero_state_reached", comment: "")
-                    : (battery.charging ? NSLocalizedString("device_state_charging", comment: "") : NSLocalizedString("hero_state_unplugged", comment: ""))
+            Text(statusDescription(reached: reached))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(p.heroInkSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
 
-                LiquidGlassPill(label: badgeText, accent: badgeColor, showDot: true)
-
-                Text(statusDescription(reached: reached))
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Color(red: 0.91, green: 0.96, blue: 0.93))
-                    .fixedSize(horizontal: false, vertical: true)
+            // 3-Column Bento Telemetry Strip (real iOS telemetry — never fake temperature)
+            let stripShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            HStack(spacing: 0) {
+                heroTelemetryCell(
+                    label: NSLocalizedString("hero_label_target", comment: ""),
+                    value: "\(threshold)%",
+                    accent: activeAccent,
+                    palette: p
+                )
+                Rectangle()
+                    .fill(p.divider)
+                    .frame(width: 0.8, height: 26)
+                heroTelemetryCell(
+                    label: NSLocalizedString("hero_label_repeat", comment: ""),
+                    value: String(format: NSLocalizedString("interval_short", comment: ""), reminderIntervalMinutes),
+                    accent: p.heroInk,
+                    palette: p
+                )
+                Rectangle()
+                    .fill(p.divider)
+                    .frame(width: 0.8, height: 26)
+                if battery.charging {
+                    let left = max(0, threshold - battery.level)
+                    heroTelemetryCell(
+                        label: NSLocalizedString("hero_label_left", comment: ""),
+                        value: left == 0 ? "0%" : "+\(left)%",
+                        accent: reached ? p.warning : p.heroInk,
+                        palette: p
+                    )
+                } else {
+                    heroTelemetryCell(
+                        label: NSLocalizedString("hero_label_peers", comment: ""),
+                        value: "\(peerCount)",
+                        accent: p.heroInk,
+                        palette: p
+                    )
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .background(p.isDark ? Color.white.opacity(0.06) : Color.white.opacity(0.72), in: stripShape)
+            .overlay(stripShape.strokeBorder(p.divider, lineWidth: 0.75))
         }
-        .padding(22)
+        .padding(18)
         .background(
             ZStack {
                 shape.fill(
                     LinearGradient(
-                        colors: [Color(red: 0.06, green: 0.14, blue: 0.11), Color(red: 0.03, green: 0.08, blue: 0.06)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        colors: [p.heroFillTop, p.heroFillBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
                 )
                 RadialGradient(
                     colors: [
-                        (reached ? Color.yellow : Color(red: 0.10, green: 0.90, blue: 0.55))
-                            .opacity(battery.charging ? (pulse ? 0.36 : 0.18) : 0.12),
+                        (reached ? p.warning : (battery.charging ? p.energyMid : p.accent))
+                            .opacity(battery.charging ? (p.isDark ? 0.24 : 0.16) : (p.isDark ? 0.10 : 0.08)),
                         Color.clear,
                     ],
-                    center: .leading,
+                    center: UnitPoint(x: 0.5, y: 0.44),
                     startRadius: 10,
                     endRadius: 210
                 )
                 .clipShape(shape)
             }
         )
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, Color.white.opacity(p.isDark ? 0.28 : 0.95), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(height: 1.0)
+                .padding(.horizontal, 24)
+        }
         .overlay(
             shape.strokeBorder(
                 LinearGradient(
-                    colors: [Color(red: 0.45, green: 0.98, blue: 0.77).opacity(0.45), Color.white.opacity(0.14)],
+                    colors: [Color.white.opacity(p.isDark ? 0.30 : 0.96), p.accent.opacity(p.isDark ? 0.18 : 0.26)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
-                lineWidth: 1.2
+                lineWidth: 0.9
             )
         )
-        .shadow(color: Color.black.opacity(0.28), radius: 20, x: 0, y: 10)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                pulse = true
+        .magicBorderBeam(
+            cornerRadius: 30,
+            beamColor: reached ? p.warning : (p.isDark ? p.energyStart : p.accent),
+            lineWidth: 1.7,
+            duration: reached ? 2.4 : 3.6,
+            active: monitoring && (battery.charging || reached)
+        )
+        .shadow(color: Color.black.opacity(p.isDark ? 0.42 : 0.08), radius: 20, x: 0, y: 10)
+
+        if let onTap {
+            Button(action: onTap) {
+                cardContent
             }
+            .buttonStyle(LiquidPressableButtonStyle(pressedScale: 0.985))
+        } else {
+            cardContent
         }
+    }
+
+    private func heroTelemetryCell(label: String, value: String, accent: Color, palette p: GlassPalette) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 15, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(accent)
+                .lineLimit(1)
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(p.heroInkSecondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 6)
     }
 
     private func statusDescription(reached: Bool) -> String {
@@ -333,84 +667,116 @@ struct EnergyRingHeroView: View {
 
 struct PeerDeviceRowView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let device: RemoteDevice
+    var onRemove: (() -> Void)? = nil
+
+    private static let staleThresholdMs: Int64 = 35 * 60 * 1000
+    private static let sevenDaysMs: Int64 = 7 * 24 * 60 * 60 * 1000
 
     var body: some View {
         let p = GlassPalette.forScheme(colorScheme)
         let reached = device.charging && device.batteryLevel >= device.threshold
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let stale = device.lastSeen <= 0 || (nowMs - device.lastSeen) > Self.staleThresholdMs
         let accent: Color = reached ? p.warning : (device.charging ? p.accent : p.inkSecondary)
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
                 ZStack {
                     Circle()
-                        .fill(accent.opacity(0.16))
-                        .frame(width: 42, height: 42)
+                        .fill(accent.opacity(p.isDark ? 0.18 : 0.12))
+                        .frame(width: 38, height: 38)
+                        .overlay(Circle().strokeBorder(accent.opacity(0.30), lineWidth: 0.75))
                     Image(systemName: iconSymbol(device.resolvedIcon))
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(accent)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(device.name)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(p.ink)
-                            .lineLimit(1)
-                        Text(device.resolvedPlatform == "ios" ? "iOS" : "Android")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(p.inkSecondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(p.inkSecondary.opacity(0.14), in: Capsule())
-                        if device.charging {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 12))
-                                .foregroundStyle(reached ? p.warning : p.accent)
-                        }
-                    }
-                    let stateText = reached
-                        ? NSLocalizedString("device_state_reached", comment: "")
-                        : (device.charging ? NSLocalizedString("device_state_charging", comment: "") : NSLocalizedString("device_state_idle", comment: ""))
-                    let pushText = device.pushReady
-                        ? NSLocalizedString("device_push_ready", comment: "")
-                        : NSLocalizedString("device_push_pending", comment: "")
-                    Text("\(stateText) · \(relativeTime(device.lastSeen)) · \(pushText)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(device.pushReady ? p.inkSecondary : p.danger)
+                HStack(spacing: 5) {
+                    Text(device.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(p.ink)
                         .lineLimit(1)
+                    if device.charging {
+                        PulsingBeacon(color: reached ? p.warning : p.accent, active: true, size: 5.5)
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(reached ? p.warning : p.accent)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer()
+                Text("\(device.batteryLevel)%")
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: Double(device.batteryLevel)))
+                    .animation(CraftMotion.tactileSpring(reduceMotion: reduceMotion), value: device.batteryLevel)
+                    .foregroundStyle(reached ? p.warning : p.ink)
 
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text("\(device.batteryLevel)%")
-                        .font(.system(size: 19, weight: .bold, design: .rounded))
-                        .foregroundStyle(reached ? p.warning : p.ink)
-                    Text(String(format: NSLocalizedString("device_target_short", comment: ""), device.threshold))
-                        .font(.system(size: 11))
-                        .foregroundStyle(p.inkSecondary)
+                if let onRemove {
+                    Button(action: onRemove) {
+                        Image(systemName: "person.badge.minus")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(p.danger.opacity(0.88))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+
+            let stateText = reached
+                ? NSLocalizedString("device_state_reached", comment: "")
+                : (device.charging ? NSLocalizedString("device_state_charging", comment: "") : NSLocalizedString("device_state_idle", comment: ""))
+            let pushText = device.pushReady
+                ? NSLocalizedString("device_push_ready", comment: "")
+                : NSLocalizedString("device_push_pending", comment: "")
+
+            HStack(spacing: 8) {
+                Text("\(stateText) · \(formattedLastSeen(device.lastSeen, nowMs: nowMs))")
+                    .font(.system(size: 12))
+                    .foregroundStyle(reached ? p.warning : p.inkSecondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(device.resolvedPlatform == "ios" ? "iOS" : "Android")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(p.inkSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(p.chipFill, in: Capsule())
+
+                Text(String(format: NSLocalizedString("device_target_short", comment: ""), device.threshold))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(p.inkSecondary)
+            }
+
+            Text(pushText)
+                .font(.system(size: 11.5))
+                .foregroundStyle((stale && !device.pushReady) ? p.warning : p.inkSecondary)
+                .lineLimit(2)
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(p.isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.08))
+                        .fill(p.isDark ? Color.white.opacity(0.15) : Color.black.opacity(0.08))
                     Capsule()
                         .fill(
                             LinearGradient(
                                 colors: reached
-                                    ? [Color.orange, Color.yellow]
-                                    : (device.charging ? [p.energyEnd, p.energyMid, p.energyStart] : [p.inkSecondary.opacity(0.6), p.inkSecondary]),
+                                    ? [p.warning, Color(red: 1.0, green: 0.835, blue: 0.502)]
+                                    : (device.charging ? [p.energyEnd, p.energyMid, p.energyStart] : [p.inkSecondary.opacity(0.55), p.inkSecondary]),
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
                         )
                         .frame(width: geo.size.width * CGFloat(min(max(device.batteryLevel, 0), 100)) / 100.0)
+                        .animation(CraftMotion.tactileSpring(reduceMotion: reduceMotion), value: device.batteryLevel)
                     Rectangle()
-                        .fill(p.isDark ? Color.white : Color.black)
+                        .fill(p.isDark ? Color.white : p.ink)
                         .frame(width: 2, height: 8)
                         .offset(x: max(2, min(geo.size.width - 4, geo.size.width * CGFloat(device.threshold) / 100.0)))
                 }
@@ -418,8 +784,15 @@ struct PeerDeviceRowView: View {
             .frame(height: 8)
         }
         .padding(14)
-        .background(p.isDark ? Color.white.opacity(0.07) : Color.white.opacity(0.55), in: shape)
-        .overlay(shape.strokeBorder(reached ? p.warning.opacity(0.45) : Color.white.opacity(p.isDark ? 0.14 : 0.7), lineWidth: 0.8))
+        .background(p.isDark ? Color(red: 0.08, green: 0.10, blue: 0.14).opacity(0.62) : Color.white.opacity(0.76), in: shape)
+        .overlay(shape.strokeBorder(reached ? p.warning.opacity(0.45) : p.divider, lineWidth: 0.85))
+        .magicBorderBeam(
+            cornerRadius: 18,
+            beamColor: reached ? p.warning : p.accent,
+            lineWidth: 1.4,
+            duration: reached ? 2.6 : 4.4,
+            active: device.charging
+        )
     }
 
     private func iconSymbol(_ icon: String) -> String {
@@ -430,18 +803,21 @@ struct PeerDeviceRowView: View {
         }
     }
 
-    private func relativeTime(_ ms: Int64) -> String {
+    private func formattedLastSeen(_ ms: Int64, nowMs: Int64) -> String {
         guard ms > 0 else { return NSLocalizedString("device_never_synced", comment: "") }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: Date(timeIntervalSince1970: Double(ms) / 1000.0), relativeTo: Date())
+        let date = Date(timeIntervalSince1970: Double(ms) / 1000.0)
+        if (nowMs - ms) >= Self.sevenDaysMs {
+            return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        }
+        return date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
     }
 }
 
 /// Floating Liquid Glass tab dock. Uses native iOS 26 `GlassEffectContainer` + interactive
-/// `.glassEffect` with matched-geometry morphing when available, and `.ultraThinMaterial` on iOS 17–18.
+/// `.glassEffect` when available, and matched-geometry gliding glass lens on iOS 17–18.
 struct LiquidGlassDock: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var dockNamespace
     @Binding var selectedTab: Int
 
@@ -460,8 +836,11 @@ struct LiquidGlassDock: View {
                     ForEach(tabs, id: \.0) { index, title, symbol in
                         let active = selectedTab == index
                         Button {
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-                                selectedTab = index
+                            if selectedTab != index {
+                                CraftMotion.impactLight()
+                                withAnimation(CraftMotion.tactileSpring(reduceMotion: reduceMotion)) {
+                                    selectedTab = index
+                                }
                             }
                         } label: {
                             HStack(spacing: 6) {
@@ -504,8 +883,11 @@ struct LiquidGlassDock: View {
             ForEach(tabs, id: \.0) { index, title, symbol in
                 let active = selectedTab == index
                 Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                        selectedTab = index
+                    if selectedTab != index {
+                        CraftMotion.impactLight()
+                        withAnimation(CraftMotion.tactileSpring(reduceMotion: reduceMotion)) {
+                            selectedTab = index
+                        }
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -518,14 +900,14 @@ struct LiquidGlassDock: View {
                     .foregroundStyle(active ? p.accent : p.inkSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
-                    .background(
-                        Capsule()
-                            .fill(active ? p.accent.opacity(0.18) : Color.clear)
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(active ? p.accent.opacity(0.42) : Color.clear, lineWidth: 0.8)
-                    )
+                    .background {
+                        if active {
+                            Capsule()
+                                .fill(p.isDark ? Color.white.opacity(0.15) : Color.white.opacity(0.92))
+                                .overlay(Capsule().strokeBorder(p.accent.opacity(0.38), lineWidth: 0.8))
+                                .matchedGeometryEffect(id: "dock_active", in: dockNamespace)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
             }
@@ -536,14 +918,14 @@ struct LiquidGlassDock: View {
             Capsule()
                 .strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(p.isDark ? 0.34 : 0.9), p.accent.opacity(0.28)],
+                        colors: [Color.white.opacity(p.isDark ? 0.30 : 0.94), p.divider],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 1
+                    lineWidth: 0.9
                 )
         )
-        .shadow(color: Color.black.opacity(p.isDark ? 0.40 : 0.14), radius: 22, x: 0, y: 10)
+        .shadow(color: Color.black.opacity(p.isDark ? 0.45 : 0.14), radius: 22, x: 0, y: 10)
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
     }

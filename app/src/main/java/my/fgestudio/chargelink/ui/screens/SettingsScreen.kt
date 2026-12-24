@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -59,6 +61,7 @@ import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.LiquidSegmentedBar
 import my.fgestudio.chargelink.ui.components.LiquidToggle
 import my.fgestudio.chargelink.ui.components.StaggeredCraftItem
+import my.fgestudio.chargelink.ui.components.glassOutlinedTextFieldColors
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 
 @Composable
@@ -78,6 +81,7 @@ fun SettingsScreen(
     chargeNotificationsReady: Boolean,
     silentMode: Boolean,
     restrictiveOem: Boolean,
+    animateEntrance: Boolean = true,
     onOpenServerSetup: () -> Unit,
     onOpenOneClickDeploy: () -> Unit,
     onOpenGuide: () -> Unit,
@@ -101,7 +105,7 @@ fun SettingsScreen(
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         // 1. Self-Hosted Server Configuration Card
-        StaggeredCraftItem(index = 0) {
+        StaggeredCraftItem(index = 0, animate = animateEntrance) {
             LiquidGlassCard(strong = true) {
                 GlassSectionHeader(
                     title = stringResource(R.string.settings_server_title),
@@ -158,26 +162,33 @@ fun SettingsScreen(
                 CraftShimmerButton(
                     text = stringResource(if (serverReady) R.string.deploy_btn_upgrade else R.string.deploy_btn_entry),
                     icon = Icons.Rounded.CloudUpload,
+                    shimmer = !serverReady,
                     onClick = onOpenOneClickDeploy,
                 )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     BentoActionTile(
-                        title = stringResource(R.string.settings_server_btn_edit),
+                        title = stringResource(R.string.bento_edit_server),
                         icon = Icons.Rounded.Edit,
                         accent = glass.accent,
                         onClick = onOpenServerSetup,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                     BentoActionTile(
                         title = stringResource(R.string.quickstart_guide_link),
                         icon = Icons.AutoMirrored.Rounded.HelpOutline,
                         accent = glass.ink,
                         onClick = onOpenGuide,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                     )
                 }
 
@@ -193,7 +204,7 @@ fun SettingsScreen(
         }
 
         // 2. Device Identity Card
-        StaggeredCraftItem(index = 1) {
+        StaggeredCraftItem(index = 1, animate = animateEntrance) {
             LiquidGlassCard {
                 GlassSectionHeader(
                     title = stringResource(R.string.settings_device_title),
@@ -206,6 +217,7 @@ fun SettingsScreen(
                     label = { Text(stringResource(R.string.settings_device_name_label)) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
+                    colors = glassOutlinedTextFieldColors(),
                 )
 
                 LiquidSegmentedBar(
@@ -220,13 +232,14 @@ fun SettingsScreen(
                 CraftShimmerButton(
                     text = stringResource(R.string.settings_device_save),
                     icon = Icons.Rounded.Check,
+                    shimmer = false,
                     onClick = onSaveDeviceName,
                 )
             }
         }
 
         // 3. Appearance (Theme) Card
-        StaggeredCraftItem(index = 2) {
+        StaggeredCraftItem(index = 2, animate = animateEntrance) {
             LiquidGlassCard {
                 GlassSectionHeader(
                     title = stringResource(R.string.settings_appearance_title),
@@ -244,7 +257,7 @@ fun SettingsScreen(
         }
 
         // 4. Background Reliability & Notification Diagnostics Card
-        StaggeredCraftItem(index = 3) {
+        StaggeredCraftItem(index = 3, animate = animateEntrance) {
             LiquidGlassCard {
                 GlassSectionHeader(
                     title = stringResource(R.string.settings_health_title),
@@ -401,7 +414,7 @@ fun SettingsScreen(
         }
 
         // 5. Security & Privacy Card
-        StaggeredCraftItem(index = 4) {
+        StaggeredCraftItem(index = 4, animate = animateEntrance) {
             LiquidGlassCard {
                 GlassSectionHeader(
                     title = stringResource(R.string.settings_security_title),
@@ -457,8 +470,8 @@ fun SettingsScreen(
             }
         }
 
-        // 6. About Card
-        StaggeredCraftItem(index = 5) {
+        // 6. About Card (stacked version + MIT badge so narrow screens never crush the badge)
+        StaggeredCraftItem(index = 5, animate = animateEntrance) {
             LiquidGlassCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -486,14 +499,12 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 1.1.sp,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = stringResource(R.string.about_version, BuildConfig.VERSION_NAME),
                         color = glass.accent,
                         fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     LiquidGlassPill(

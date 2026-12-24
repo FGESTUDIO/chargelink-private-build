@@ -67,6 +67,7 @@ fun HomeScreen(
     paired: Boolean,
     remoteDevices: List<RemoteDevice>,
     nowMs: Long,
+    animateEntrance: Boolean = true,
     onToggleMonitoring: (Boolean) -> Unit,
     onThresholdPreview: (Int) -> Unit,
     onThresholdCommit: (Int) -> Unit,
@@ -80,7 +81,7 @@ fun HomeScreen(
     val reached = battery.charging && battery.level >= threshold
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        StaggeredCraftItem(index = 0) {
+        StaggeredCraftItem(index = 0, animate = animateEntrance) {
             EnergyRingHero(
                 battery = battery,
                 threshold = threshold,
@@ -91,7 +92,7 @@ fun HomeScreen(
         }
 
         // Magic UI AnimatedBeam visualizer bridging This Device -> Paired Peer(s)
-        StaggeredCraftItem(index = 1) {
+        StaggeredCraftItem(index = 1, animate = animateEntrance) {
             val primaryPeer = remoteDevices.firstOrNull()
             val peerSummary = when {
                 !paired -> stringResource(R.string.status_unpaired)
@@ -114,7 +115,7 @@ fun HomeScreen(
 
         // Clean interactive 3-step Quick-Start strip shown until setup is finished
         if (!serverConfigured || !paired || !chargeNotificationsReady) {
-            StaggeredCraftItem(index = 2) {
+            StaggeredCraftItem(index = 2, animate = animateEntrance) {
                 LiquidGlassCard(strong = true, contentPadding = 16.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -174,7 +175,7 @@ fun HomeScreen(
         }
 
         // Tactile Target Threshold & Repeat Interval Card
-        StaggeredCraftItem(index = 3) {
+        StaggeredCraftItem(index = 3, animate = animateEntrance) {
             LiquidGlassCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -317,7 +318,7 @@ fun HomeScreen(
         }
 
         // Paired Devices Overview Card
-        StaggeredCraftItem(index = 4) {
+        StaggeredCraftItem(index = 4, animate = animateEntrance) {
             LiquidGlassCard {
                 val subtitle = when {
                     !serverConfigured -> stringResource(R.string.home_peers_need_server)
@@ -340,6 +341,7 @@ fun HomeScreen(
                                 accent = if (monitorHealthy) glass.accent else glass.warning,
                                 container = if (monitorHealthy) glass.accentContainer else glass.warningSurface,
                                 showDot = true,
+                                pulseDot = monitorHealthy,
                             )
                         }
                     } else null,
@@ -364,6 +366,7 @@ fun HomeScreen(
                     )
                 }
 
+                val showDiagnose = (paired && monitoring && !monitorHealthy) || !firebaseConfigured
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -383,7 +386,7 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    if ((paired && monitoring && !monitorHealthy) || !firebaseConfigured) {
+                    if (showDiagnose) {
                         CraftGlassButton(
                             text = stringResource(R.string.home_btn_diagnose),
                             icon = Icons.Rounded.Build,
@@ -391,6 +394,7 @@ fun HomeScreen(
                             tintSurface = glass.warningSurface,
                             borderColor = glass.warning.copy(alpha = 0.40f),
                             onClick = onOpenSettingsTab,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -466,8 +470,10 @@ private fun QuickStepPill(
             text = label,
             color = if (done || active) glass.ink else glass.inkSecondary,
             fontSize = 11.5.sp,
+            lineHeight = 14.5.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }

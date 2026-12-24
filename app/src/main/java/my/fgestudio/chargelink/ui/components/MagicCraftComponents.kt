@@ -1,5 +1,8 @@
 package my.fgestudio.chargelink.ui.components
 
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.SweepGradient
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -38,27 +41,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -66,15 +69,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
- * Magic UI BorderBeam (native Jetpack Compose GPU sweep-gradient perimeter beam).
- * Draws a razor-thin luminous light comet orbiting smoothly around a rounded card border.
+ * Magic UI BorderBeam (zero-allocation GPU sweep-gradient perimeter beam).
+ * Pre-allocates the native SweepGradient, Paint, and Matrix inside drawWithCache and reads
+ * the animated rotation angle strictly in the draw phase (zero recompositions & zero per-frame allocations).
  * Automatically pauses when OS Reduced Motion is enabled or [active] is false.
  */
+@Composable
 fun Modifier.magicBorderBeam(
     cornerRadius: Dp = 24.dp,
     beamColor: Color,
@@ -82,12 +84,13 @@ fun Modifier.magicBorderBeam(
     strokeWidth: Dp = 1.6.dp,
     durationMillis: Int = 4200,
     active: Boolean = true,
-): Modifier = composed {
+): Modifier {
+    val glass = LocalGlassPalette.current
     val reducedMotion = rememberReducedMotion()
-    if (!active || reducedMotion) return@composed this
+    if (!active || reducedMotion) return this
 
     val transition = rememberInfiniteTransition(label = "magic_border_beam")
-    val angle by transition.animateFloat(
+    val angleState: State<Float> = transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -97,69 +100,62 @@ fun Modifier.magicBorderBeam(
         label = "beam_angle",
     )
 
-    this.drawWithContent {
-        drawContent()
-        if (size.width <= 0f || size.height <= 0f) return@drawWithContent
+    val tipColor = if (glass.isDark) Color.White.copy(alpha = 0.90f) else beamColor
+
+    return this.drawWithCache {
         val strokePx = strokeWidth.toPx()
         val halfStroke = strokePx / 2f
         val radiusPx = cornerRadius.toPx()
-        val outlinePath = Path().apply {
-            addRoundRect(
-                androidx.compose.ui.geometry.RoundRect(
-                    left = halfStroke,
-                    top = halfStroke,
-                    right = size.width - halfStroke,
-                    bottom = size.height - halfStroke,
-                    cornerRadius = CornerRadius(radiusPx, radiusPx),
-                ),
-            )
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+
+        val colors = intArrayOf(
+            Color.Transparent.toArgb(),
+            Color.Transparent.toArgb(),
+            trailColor.toArgb(),
+            beamColor.toArgb(),
+            tipColor.toArgb(),
+            Color.Transparent.toArgb(),
+            Color.Transparent.toArgb(),
+            beamColor.copy(alpha = 0.42f).toArgb(),
+            Color.Transparent.toArgb(),
+        )
+        val stops = floatArrayOf(
+            0.00f,
+            0.18f,
+            0.30f,
+            0.40f,
+            0.44f,
+            0.47f,
+            0.84f,
+            0.93f,
+            1.00f,
+        )
+        val shader = SweepGradient(cx, cy, colors, stops)
+        val matrix = Matrix()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            this.strokeWidth = strokePx
+            this.shader = shader
         }
-        val rad = (angle * PI / 180.0)
-        val r = maxOf(size.width, size.height)
-        val cometStart = Offset(
-            x = center.x + (cos(rad) * r * 0.55).toFloat(),
-            y = center.y + (sin(rad) * r * 0.55).toFloat(),
-        )
-        val cometEnd = Offset(
-            x = center.x + (cos(rad - 1.15) * r * 0.55).toFloat(),
-            y = center.y + (sin(rad - 1.15) * r * 0.55).toFloat(),
-        )
-        val linearBeam = Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.88f),
-                beamColor,
-                trailColor,
-                Color.Transparent,
-            ),
-            start = cometStart,
-            end = cometEnd,
-        )
-        drawPath(
-            path = outlinePath,
-            brush = linearBeam,
-            style = Stroke(width = strokePx),
-        )
-        // Secondary subtle opposing micro-glint
-        val oppStart = Offset(
-            x = center.x + (cos(rad + PI) * r * 0.55).toFloat(),
-            y = center.y + (sin(rad + PI) * r * 0.55).toFloat(),
-        )
-        val oppEnd = Offset(
-            x = center.x + (cos(rad + PI - 0.75) * r * 0.55).toFloat(),
-            y = center.y + (sin(rad + PI - 0.75) * r * 0.55).toFloat(),
-        )
-        drawPath(
-            path = outlinePath,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    beamColor.copy(alpha = 0.45f),
-                    Color.Transparent,
-                ),
-                start = oppStart,
-                end = oppEnd,
-            ),
-            style = Stroke(width = strokePx * 0.8f),
-        )
+
+        onDrawWithContent {
+            drawContent()
+            if (size.width <= strokePx || size.height <= strokePx) return@onDrawWithContent
+            matrix.setRotate(angleState.value, cx, cy)
+            shader.setLocalMatrix(matrix)
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRoundRect(
+                    halfStroke,
+                    halfStroke,
+                    size.width - halfStroke,
+                    size.height - halfStroke,
+                    radiusPx,
+                    radiusPx,
+                    paint,
+                )
+            }
+        }
     }
 }
 
@@ -230,7 +226,8 @@ fun NumberTickerText(
 }
 
 /**
- * Live radar-ripple beacon (replaces dead static dots on active monitoring/charging badges).
+ * Live radar-ripple beacon with deferred draw-phase state reads (zero per-frame recomposition).
+ * Displays a crisp static dot when [active] is false or Reduced Motion is enabled.
  */
 @Composable
 fun PulsingBeacon(
@@ -240,7 +237,8 @@ fun PulsingBeacon(
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberReducedMotion()
-    val pulseProgress = if (active && !reducedMotion) {
+    val animateRipple = active && !reducedMotion
+    val pulseState: State<Float>? = if (animateRipple) {
         val transition = rememberInfiniteTransition(label = "pulsing_beacon")
         transition.animateFloat(
             initialValue = 0f,
@@ -250,9 +248,9 @@ fun PulsingBeacon(
                 repeatMode = RepeatMode.Restart,
             ),
             label = "beacon_ripple",
-        ).value
+        )
     } else {
-        0f
+        null
     }
 
     Box(
@@ -261,9 +259,10 @@ fun PulsingBeacon(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val coreR = (size / 2f).toPx()
-            if (active && !reducedMotion) {
-                val rippleR = coreR + (center.x - coreR) * pulseProgress
-                val rippleAlpha = (1f - pulseProgress).coerceIn(0f, 1f) * 0.55f
+            val p = pulseState?.value
+            if (p != null) {
+                val rippleR = coreR + (center.x - coreR) * p
+                val rippleAlpha = (1f - p).coerceIn(0f, 1f) * 0.55f
                 drawCircle(
                     color = color.copy(alpha = rippleAlpha),
                     radius = rippleR,
@@ -281,37 +280,40 @@ fun PulsingBeacon(
 
 /**
  * Motion-inspired staggered spring entrance for screen sections and Bento cards.
+ * Pass [animate] = false for already-visited tabs so tab bouncing stays instantaneous.
  */
 @Composable
 fun StaggeredCraftItem(
     index: Int,
+    animate: Boolean = true,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val reducedMotion = rememberReducedMotion()
-    val progress = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val skipAnimation = !animate || reducedMotion
+    val progress = remember { Animatable(if (skipAnimation) 1f else 0f) }
 
-    LaunchedEffect(reducedMotion) {
-        if (reducedMotion) {
+    LaunchedEffect(skipAnimation) {
+        if (skipAnimation) {
             progress.snapTo(1f)
-        } else {
+        } else if (progress.value < 1f) {
             delay((index.coerceAtMost(6) * 42L))
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = 320,
+                    durationMillis = 300,
                     easing = CraftMotion.EaseOutExpo,
                 ),
             )
         }
     }
 
-    val p = progress.value
     Box(
         modifier = modifier.graphicsLayer {
+            val p = progress.value
             alpha = p
-            translationY = (1f - p) * 26f
-            val s = 0.965f + (0.035f * p)
+            translationY = (1f - p) * 24f
+            val s = 0.968f + (0.032f * p)
             scaleX = s
             scaleY = s
         },
@@ -321,8 +323,9 @@ fun StaggeredCraftItem(
 }
 
 /**
- * Magic UI ShimmerButton — glossy tactile primary CTA with subtle diagonal specular light sweep,
- * physical press recoil, and crisp haptics (replaces stock Material 3 Button).
+ * Magic UI ShimmerButton — glossy tactile primary CTA with optional diagonal specular light sweep,
+ * deferred draw-phase shimmer read (zero recomposition per frame), WCAG AA contrast in both themes,
+ * and crisp haptic press recoil (replaces stock Material 3 Button).
  */
 @Composable
 fun CraftShimmerButton(
@@ -332,30 +335,39 @@ fun CraftShimmerButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     loading: Boolean = false,
+    shimmer: Boolean = true,
     accent: Color = LocalGlassPalette.current.accent,
 ) {
     val glass = LocalGlassPalette.current
     val reducedMotion = rememberReducedMotion()
     val shape = RoundedCornerShape(16.dp)
 
-    val shimmerPhase = if (enabled && !loading && !reducedMotion) {
+    val shimmerState: State<Float>? = if (shimmer && enabled && !loading && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "shimmer_button")
         transition.animateFloat(
             initialValue = -0.6f,
             targetValue = 1.6f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2800, delayMillis = 1200, easing = CraftMotion.EaseOutQuart),
+                animation = tween(durationMillis = 2600, delayMillis = 1600, easing = CraftMotion.EaseOutQuart),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "shimmer_phase",
-        ).value
+        )
     } else {
-        -1f
+        null
     }
 
     val contentColor = if (glass.isDark) Color(0xFF041C10) else Color.White
     val topBg = accent
-    val bottomBg = if (glass.isDark) Color(0xFF1EA847) else Color(0xFF0D823D)
+    val bottomBg = remember(accent, glass.isDark) {
+        val factor = if (glass.isDark) 0.78f else 0.76f
+        Color(
+            red = (accent.red * factor).coerceIn(0f, 1f),
+            green = (accent.green * factor).coerceIn(0f, 1f),
+            blue = (accent.blue * factor).coerceIn(0f, 1f),
+            alpha = accent.alpha,
+        )
+    }
 
     Box(
         modifier = modifier
@@ -372,14 +384,15 @@ fun CraftShimmerButton(
             )
             .drawWithContent {
                 drawContent()
-                if (shimmerPhase in -0.5f..1.5f) {
+                val phase = shimmerState?.value ?: return@drawWithContent
+                if (phase in -0.5f..1.5f) {
                     val beamW = size.width * 0.36f
-                    val startX = shimmerPhase * size.width - beamW
+                    val startX = phase * size.width - beamW
                     drawRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.White.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.26f),
                                 Color.Transparent,
                             ),
                             start = Offset(startX, 0f),
@@ -393,7 +406,7 @@ fun CraftShimmerButton(
                 enabled = enabled && !loading,
                 pressedScale = 0.972f,
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 13.5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -420,9 +433,11 @@ fun CraftShimmerButton(
                 text = text,
                 color = contentColor,
                 fontSize = 14.sp,
+                lineHeight = 18.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.15).sp,
-                maxLines = 1,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -431,7 +446,7 @@ fun CraftShimmerButton(
 
 /**
  * Tactile shadcn/ui + Liquid Glass secondary/danger button with crisp hairline bevel
- * and spring press feel (replaces flat stock Material OutlinedButton).
+ * and spring press feel (replaces flat stock Material OutlinedButton / TextButton).
  */
 @Composable
 fun CraftGlassButton(
@@ -447,7 +462,7 @@ fun CraftGlassButton(
 ) {
     val glass = LocalGlassPalette.current
     val shape = RoundedCornerShape(15.dp)
-    val bg = tintSurface ?: if (glass.isDark) Color(0x18FFFFFF) else Color(0xCCFFFFFF)
+    val bg = tintSurface ?: if (glass.isDark) Color(0x99171C27) else Color(0xDBFFFFFF)
     val rim = borderColor ?: glass.divider
 
     Box(
@@ -461,7 +476,7 @@ fun CraftGlassButton(
                 enabled = enabled && !loading,
                 pressedScale = 0.972f,
             )
-            .padding(horizontal = 14.dp, vertical = 12.5.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -488,8 +503,10 @@ fun CraftGlassButton(
                 text = text,
                 color = accent,
                 fontSize = 13.5.sp,
+                lineHeight = 17.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -497,7 +514,7 @@ fun CraftGlassButton(
 }
 
 /**
- * Magic UI Bento-style tactile 2-column action tile with elevated circular icon badge.
+ * Magic UI Bento-style tactile 2-column action tile with elevated icon badge and 2-line wrap support.
  */
 @Composable
 fun BentoActionTile(
@@ -520,14 +537,14 @@ fun BentoActionTile(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        if (glass.isDark) Color(0x1DFFFFFF) else Color(0xE6FFFFFF),
-                        if (glass.isDark) Color(0x0EFFFFFF) else Color(0xB8F4F6FA),
+                        if (glass.isDark) Color(0xA6171D29) else Color(0xECFFFFFF),
+                        if (glass.isDark) Color(0xBF10151F) else Color(0xC9F3F6FA),
                     ),
                 ),
             )
             .border(
                 width = 0.85.dp,
-                color = accent.copy(alpha = if (glass.isDark) 0.28f else 0.22f),
+                color = accent.copy(alpha = if (glass.isDark) 0.30f else 0.24f),
                 shape = shape,
             )
             .liquidPressable(
@@ -566,8 +583,9 @@ fun BentoActionTile(
                 text = title,
                 color = glass.ink,
                 fontSize = 13.sp,
+                lineHeight = 16.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
@@ -586,7 +604,8 @@ fun BentoActionTile(
 /**
  * Magic UI AnimatedBeam visualizer tailored for ChargeLink:
  * Displays This Device on the left and Peer Device(s) on the right connected by a live glowing
- * energy conduit where light pulses flow smoothly across when paired & charging/monitoring.
+ * energy conduit. Animates photon pulses ONLY while charging/reached to stay serene and battery-efficient
+ * while unplugged, and defers all animation reads into Canvas (zero recomposition per frame).
  */
 @Composable
 fun DeviceLinkBeamCard(
@@ -603,30 +622,35 @@ fun DeviceLinkBeamCard(
 ) {
     val glass = LocalGlassPalette.current
     val reducedMotion = rememberReducedMotion()
-    val beamActive = paired && (localCharging || peerCount > 0)
+    val animateBeam = paired && (localCharging || localReached)
     val beamColor = when {
         localReached -> glass.warning
         localCharging -> glass.accent
-        paired -> glass.accent.copy(alpha = 0.85f)
-        else -> glass.inkTertiary
+        paired -> glass.accent
+        else -> glass.inkSecondary
+    }
+    val badgeTextColor = when {
+        localReached -> glass.warning
+        paired -> glass.accent
+        else -> glass.inkSecondary
     }
 
-    val packetProgress = if (beamActive && !reducedMotion) {
+    val packetState: State<Float>? = if (animateBeam && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "device_link_beam")
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(
-                    durationMillis = if (localCharging) 1700 else 2800,
+                    durationMillis = if (localReached) 1500 else 1900,
                     easing = LinearEasing,
                 ),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "beam_packet",
-        ).value
+        )
     } else {
-        0.5f
+        null
     }
 
     val shape = RoundedCornerShape(22.dp)
@@ -637,8 +661,8 @@ fun DeviceLinkBeamCard(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        if (glass.isDark) Color(0x20FFFFFF) else Color(0xDEFFFFFF),
-                        if (glass.isDark) Color(0x0EFFFFFF) else Color(0xB8F2F5FA),
+                        if (glass.isDark) glass.glassFillTop else Color(0xE6FFFFFF),
+                        if (glass.isDark) glass.glassFillBottom else Color(0xC7F2F5FA),
                     ),
                 ),
             )
@@ -648,7 +672,7 @@ fun DeviceLinkBeamCard(
                 beamColor = beamColor,
                 strokeWidth = 1.4.dp,
                 durationMillis = if (localReached) 2600 else 4400,
-                active = localCharging || localReached,
+                active = animateBeam,
             )
             .liquidPressable(onClick = onClick, pressedScale = 0.985f)
             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -695,31 +719,33 @@ fun DeviceLinkBeamCard(
                 )
             }
 
-            // Center Animated Beam Conduit
+            // Center Animated Beam Conduit (state read strictly inside Canvas draw phase)
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(52.dp),
+                    .height(54.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                val photonCore = if (glass.isDark) Color.White else beamColor
+                val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 10f)) }
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val yMid = size.height * 0.42f
+                    val yMid = size.height * 0.40f
                     val startX = 6.dp.toPx()
                     val endX = size.width - 6.dp.toPx()
                     val span = (endX - startX).coerceAtLeast(1f)
 
-                    // Base track (dashed when unpaired, solid subtle line when paired)
                     drawLine(
-                        color = if (paired) beamColor.copy(alpha = 0.25f) else glass.divider,
+                        color = if (paired) beamColor.copy(alpha = 0.30f) else glass.divider,
                         start = Offset(startX, yMid),
                         end = Offset(endX, yMid),
                         strokeWidth = 2.2.dp.toPx(),
                         cap = StrokeCap.Round,
-                        pathEffect = if (!paired) PathEffect.dashPathEffect(floatArrayOf(10f, 10f)) else null,
+                        pathEffect = if (!paired) dashEffect else null,
                     )
 
-                    if (beamActive) {
-                        val packetX = startX + span * packetProgress
+                    val progress = packetState?.value
+                    if (progress != null) {
+                        val packetX = startX + span * progress
                         val tailLen = span * 0.34f
                         val tailStartX = (packetX - tailLen).coerceAtLeast(startX)
                         drawLine(
@@ -727,7 +753,7 @@ fun DeviceLinkBeamCard(
                                 colors = listOf(
                                     Color.Transparent,
                                     beamColor.copy(alpha = 0.85f),
-                                    Color.White,
+                                    photonCore,
                                 ),
                                 startX = tailStartX,
                                 endX = packetX.coerceAtLeast(tailStartX + 1f),
@@ -737,11 +763,10 @@ fun DeviceLinkBeamCard(
                             strokeWidth = 3.dp.toPx(),
                             cap = StrokeCap.Round,
                         )
-                        // Glowing photon head
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.95f),
+                                    photonCore.copy(alpha = 0.95f),
                                     beamColor.copy(alpha = 0.55f),
                                     Color.Transparent,
                                 ),
@@ -753,31 +778,29 @@ fun DeviceLinkBeamCard(
                         )
                     }
 
-                    // Endpoint anchor dots
                     drawCircle(color = beamColor, radius = 3.dp.toPx(), center = Offset(startX, yMid))
                     drawCircle(
-                        color = if (paired) beamColor else glass.inkTertiary,
+                        color = if (paired) beamColor else glass.inkSecondary,
                         radius = 3.dp.toPx(),
                         center = Offset(endX, yMid),
                     )
                 }
 
-                // Floating center node badge
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .clip(CircleShape)
                         .background(if (glass.isDark) Color(0xFF141820) else Color.White)
-                        .border(0.75.dp, beamColor.copy(alpha = 0.35f), CircleShape)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                        .border(0.75.dp, badgeTextColor.copy(alpha = 0.38f), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 2.5.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         PulsingBeacon(
-                            color = beamColor,
-                            active = beamActive,
+                            color = badgeTextColor,
+                            active = animateBeam,
                             size = 5.dp,
                         )
                         Text(
@@ -786,10 +809,10 @@ fun DeviceLinkBeamCard(
                             } else {
                                 "OFF"
                             },
-                            color = beamColor,
-                            fontSize = 9.5.sp,
+                            color = badgeTextColor,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
+                            letterSpacing = 0.7.sp,
                         )
                     }
                 }

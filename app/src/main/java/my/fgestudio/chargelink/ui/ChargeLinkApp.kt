@@ -39,18 +39,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +90,7 @@ import my.fgestudio.chargelink.notifications.RemoteAlertTracker
 import my.fgestudio.chargelink.notifications.RoomAlertReconciler
 import my.fgestudio.chargelink.ui.components.CraftMotion
 import my.fgestudio.chargelink.ui.components.LiquidGlassBackground
+import my.fgestudio.chargelink.ui.components.LiquidGlassConfirmDialog
 import my.fgestudio.chargelink.ui.components.LiquidGlassDock
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.LiquidSonnerToast
@@ -540,6 +537,17 @@ fun ChargeLinkApp(
     }
 
     val reducedMotion = rememberReducedMotion()
+    val homeScroll = rememberScrollState()
+    val devicesScroll = rememberScrollState()
+    val settingsScroll = rememberScrollState()
+    val animatedTabs = remember { mutableStateMapOf<Int, Boolean>() }
+
+    LaunchedEffect(selectedTab) {
+        if (animatedTabs[selectedTab] != true) {
+            delay(520L)
+            animatedTabs[selectedTab] = true
+        }
+    }
 
     LaunchedEffect(monitoring, selectedTab, paired, activeInvite, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -560,6 +568,11 @@ fun ChargeLinkApp(
         reached = battery.charging && battery.level >= threshold,
     ) {
         val contentHaze = LocalContentHazeState.current
+        val activeScroll = when (selectedTab) {
+            0 -> homeScroll
+            1 -> devicesScroll
+            else -> settingsScroll
+        }
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
@@ -571,7 +584,7 @@ fun ChargeLinkApp(
                     .then(if (contentHaze != null) Modifier.hazeSource(state = contentHaze) else Modifier)
                     .statusBarsPadding()
                     .imePadding()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(activeScroll)
                     .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 108.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -642,6 +655,7 @@ fun ChargeLinkApp(
                     },
                     label = "tab_content_transition",
                 ) { tab ->
+                    val shouldAnimateEntrance = animatedTabs[tab] != true
                     when (tab) {
                         0 -> HomeScreen(
                             localDeviceName = deviceNameDraft.trim().ifEmpty { Build.MODEL.orEmpty().ifBlank { "Android" } },
@@ -656,6 +670,7 @@ fun ChargeLinkApp(
                             paired = paired,
                             remoteDevices = remoteDevices,
                             nowMs = nowMs,
+                            animateEntrance = shouldAnimateEntrance,
                             onToggleMonitoring = { enabled ->
                                 monitoring = enabled
                                 preferences.monitorEnabled = enabled
@@ -723,6 +738,7 @@ fun ChargeLinkApp(
                         busy = busy,
                         refreshing = refreshing,
                         nowMs = nowMs,
+                        animateEntrance = shouldAnimateEntrance,
                         onJoinCodeChange = { joinCode = it },
                         onOpenServerSetup = { showServerDialog = true },
                         onOpenOneClickDeploy = { showOneClickDeploy = true },
@@ -846,6 +862,7 @@ fun ChargeLinkApp(
                         chargeNotificationsReady = chargeNotificationsReady,
                         silentMode = silentMode,
                         restrictiveOem = restrictiveOem,
+                        animateEntrance = shouldAnimateEntrance,
                         onOpenServerSetup = { showServerDialog = true },
                         onOpenOneClickDeploy = { showOneClickDeploy = true },
                         onOpenGuide = { showGuideSheet = true },
@@ -1050,101 +1067,75 @@ fun ChargeLinkApp(
     }
 
     if (confirmLeave) {
-        AlertDialog(
-            onDismissRequest = { confirmLeave = false },
-            title = { Text(stringResource(R.string.unpair_dialog_title)) },
-            text = { Text(stringResource(R.string.unpair_dialog_body)) },
-            dismissButton = {
-                TextButton(onClick = { confirmLeave = false }) {
-                    Text(stringResource(R.string.unpair_btn_keep))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (busy) return@TextButton
-                        confirmLeave = false
-                        busy = true
-                        scope.launch {
-                            try {
-                                when (val result = backend().leaveRoom(preferences)) {
-                                    is ApiResult.Success -> clearLocalPairing(context.getString(R.string.msg_unpaired))
-                                    is ApiResult.Error -> {
-                                        if (result.httpStatus == 404 || result.httpStatus == 401 || !serverConfigured) {
-                                            clearLocalPairing(context.getString(R.string.msg_unpaired))
-                                        } else {
-                                            forceUnpairOffer = localizeApiError(context, result)
-                                        }
-                                    }
+        LiquidGlassConfirmDialog(
+            title = stringResource(R.string.unpair_dialog_title),
+            body = stringResource(R.string.unpair_dialog_body),
+            cancelLabel = stringResource(R.string.unpair_btn_keep),
+            confirmLabel = stringResource(R.string.unpair_btn_confirm),
+            destructive = true,
+            onDismiss = { confirmLeave = false },
+            onConfirm = {
+                if (busy) return@LiquidGlassConfirmDialog
+                confirmLeave = false
+                busy = true
+                scope.launch {
+                    try {
+                        when (val result = backend().leaveRoom(preferences)) {
+                            is ApiResult.Success -> clearLocalPairing(context.getString(R.string.msg_unpaired))
+                            is ApiResult.Error -> {
+                                if (result.httpStatus == 404 || result.httpStatus == 401 || !serverConfigured) {
+                                    clearLocalPairing(context.getString(R.string.msg_unpaired))
+                                } else {
+                                    forceUnpairOffer = localizeApiError(context, result)
                                 }
-                            } finally {
-                                busy = false
                             }
                         }
-                    },
-                ) {
-                    Text(stringResource(R.string.unpair_btn_confirm), color = glass.danger)
+                    } finally {
+                        busy = false
+                    }
                 }
             },
         )
     }
 
     pendingRemoveDevice?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingRemoveDevice = null },
-            title = { Text(stringResource(R.string.remove_peer_title, target.name)) },
-            text = { Text(stringResource(R.string.remove_peer_body)) },
-            dismissButton = {
-                TextButton(onClick = { pendingRemoveDevice = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (busy) return@TextButton
-                        pendingRemoveDevice = null
-                        busy = true
-                        scope.launch {
-                            try {
-                                when (val result = backend().removeDevice(preferences, target.id)) {
-                                    is ApiResult.Success -> {
-                                        remoteDevices = remoteDevices.filterNot { it.id == target.id }
-                                        showMessage(context.getString(R.string.msg_peer_removed, target.name))
-                                    }
-                                    is ApiResult.Error -> showMessage(localizeApiError(context, result), true)
-                                }
-                            } finally {
-                                busy = false
+        LiquidGlassConfirmDialog(
+            title = stringResource(R.string.remove_peer_title, target.name),
+            body = stringResource(R.string.remove_peer_body),
+            confirmLabel = stringResource(R.string.remove_peer_confirm),
+            destructive = true,
+            onDismiss = { pendingRemoveDevice = null },
+            onConfirm = {
+                if (busy) return@LiquidGlassConfirmDialog
+                pendingRemoveDevice = null
+                busy = true
+                scope.launch {
+                    try {
+                        when (val result = backend().removeDevice(preferences, target.id)) {
+                            is ApiResult.Success -> {
+                                remoteDevices = remoteDevices.filterNot { it.id == target.id }
+                                showMessage(context.getString(R.string.msg_peer_removed, target.name))
                             }
+                            is ApiResult.Error -> showMessage(localizeApiError(context, result), true)
                         }
-                    },
-                ) {
-                    Text(stringResource(R.string.remove_peer_confirm), color = glass.danger)
+                    } finally {
+                        busy = false
+                    }
                 }
             },
         )
     }
 
     if (forceUnpairOffer != null) {
-        AlertDialog(
-            onDismissRequest = { forceUnpairOffer = null },
-            title = { Text(stringResource(R.string.force_unpair_title)) },
-            text = { Text(stringResource(R.string.force_unpair_body, forceUnpairOffer.orEmpty())) },
-            dismissButton = {
-                TextButton(onClick = { forceUnpairOffer = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        forceUnpairOffer = null
-                        clearLocalPairing(context.getString(R.string.msg_unpaired_local))
-                    },
-                ) {
-                    Text(stringResource(R.string.force_unpair_confirm), color = glass.danger)
-                }
+        LiquidGlassConfirmDialog(
+            title = stringResource(R.string.force_unpair_title),
+            body = stringResource(R.string.force_unpair_body, forceUnpairOffer.orEmpty()),
+            confirmLabel = stringResource(R.string.force_unpair_confirm),
+            destructive = true,
+            onDismiss = { forceUnpairOffer = null },
+            onConfirm = {
+                forceUnpairOffer = null
+                clearLocalPairing(context.getString(R.string.msg_unpaired_local))
             },
         )
     }
@@ -1155,24 +1146,15 @@ fun ChargeLinkApp(
                 .getOrDefault(pending.backendUrl.orEmpty())
                 .ifBlank { pending.backendUrl.orEmpty() }
         }
-        AlertDialog(
-            onDismissRequest = { pendingQrPayload = null },
-            title = { Text(stringResource(R.string.qr_confirm_server_title)) },
-            text = { Text(stringResource(R.string.qr_confirm_server_body, hostLabel)) },
-            dismissButton = {
-                TextButton(onClick = { pendingQrPayload = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingQrPayload = null
-                        applyQrPayload(pending)
-                    },
-                ) {
-                    Text(stringResource(R.string.qr_confirm_server_apply), color = glass.accent)
-                }
+        LiquidGlassConfirmDialog(
+            title = stringResource(R.string.qr_confirm_server_title),
+            body = stringResource(R.string.qr_confirm_server_body, hostLabel),
+            confirmLabel = stringResource(R.string.qr_confirm_server_apply),
+            destructive = false,
+            onDismiss = { pendingQrPayload = null },
+            onConfirm = {
+                pendingQrPayload = null
+                applyQrPayload(pending)
             },
         )
     }
