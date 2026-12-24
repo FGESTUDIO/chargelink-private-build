@@ -1,16 +1,23 @@
 package my.fgestudio.chargelink.data
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
@@ -52,8 +59,9 @@ sealed class CloudflareDeployResult {
  */
 object CloudflareDeployer {
     private const val CF_API = "https://api.cloudflare.com/client/v4"
-    private const val CONNECT_TIMEOUT_MS = 15_000
-    private const val READ_TIMEOUT_MS = 30_000
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val READ_TIMEOUT_MS = 20_000
+    private const val OVERALL_TIMEOUT_MS = 55_000L
     private const val KV_TITLE = "CHARGE_ROOMS"
     private val WORKER_NAME_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     private val SUBDOMAIN_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -153,153 +161,163 @@ object CloudflareDeployer {
         }
 
         try {
-            // 1. Discover Cloudflare Account ID
-            onProgress("1/5 正在验证 Cloudflare 账号权限…")
-            val accountsResp = cfRequest("GET", "/accounts?per_page=10", token)
-            val accounts = accountsResp.optJSONArray("result")
-            if (accounts == null || accounts.length() == 0) {
-                return@withContext CloudflareDeployResult.Error(
-                    "无法读取 Cloudflare 账号，请确认 API Token 拥有 Workers Scripts、Workers KV 与 Account Settings 权限。",
-                )
-            }
-            val accountId = accounts.getJSONObject(0).getString("id")
-            val encAccount = urlEncode(accountId)
-            val encWorker = urlEncode(workerName)
+            withTimeout(OVERALL_TIMEOUT_MS) {
+                // 1. Discover Cloudflare Account ID
+                onProgress("1/5 正在验证 Cloudflare 账号权限…")
+                val accountsResp = cfRequest("GET", "/accounts?per_page=10", token)
+                val accounts = accountsResp.optJSONArray("result")
+                if (accounts == null || accounts.length() == 0) {
+                    return@withTimeout CloudflareDeployResult.Error(
+                        "无法读取 Cloudflare 账号，请确认 API Token 拥有 Workers Scripts、Workers KV 与 Account Settings（只读）权限。",
+                    )
+                }
+                val accountId = accounts.getJSONObject(0).getString("id")
+                val encAccount = urlEncode(accountId)
+                val encWorker = urlEncode(workerName)
 
-            // 2. Fetch workers.dev subdomain
-            onProgress("2/5 正在获取你的专属 workers.dev 子域名…")
-            val subdomainResp = runCatching {
-                cfRequest("GET", "/accounts/$encAccount/workers/subdomain", token)
-            }.getOrNull()
-            val subdomain = subdomainResp?.optJSONObject("result")?.optString("subdomain", "")?.trim()?.lowercase(Locale.US).orEmpty()
-            if (subdomain.isEmpty() || !SUBDOMAIN_REGEX.matches(subdomain)) {
-                return@withContext CloudflareDeployResult.Error(
-                    "尚未启用免费的 workers.dev 子域名。请先打开 Cloudflare 控制台进入 Workers & Pages 启用一次默认子域名后再重试。",
-                )
-            }
+                // 2. Fetch workers.dev subdomain
+                onProgress("2/5 正在获取你的专属 workers.dev 子域名…")
+                val subdomainResp = runCatching {
+                    cfRequest("GET", "/accounts/$encAccount/workers/subdomain", token)
+                }.getOrNull()
+                val subdomain = subdomainResp?.optJSONObject("result")?.optString("subdomain", "")?.trim()?.lowercase(Locale.US).orEmpty()
+                if (subdomain.isEmpty() || !SUBDOMAIN_REGEX.matches(subdomain)) {
+                    return@withTimeout CloudflareDeployResult.Error(
+                        "尚未启用免费的 workers.dev 子域名。请先打开 Cloudflare 控制台进入 Workers & Pages 启用一次默认子域名后再重试。",
+                    )
+                }
 
-            // 3. Check if Worker already exists (safe upgrade vs fresh deploy).
-            // Only treat explicit HTTP 404 / CF 10007 (script_not_found) as a fresh deploy;
-            // abort on any other error so an existing Worker's secrets & KV are NEVER wiped.
-            onProgress("3/5 正在检查现有 Worker 与 CHARGE_ROOMS 数据库…")
-            val existingSettings: JSONObject? = try {
-                cfRequest("GET", "/accounts/$encAccount/workers/scripts/$encWorker/settings", token)
-                    .optJSONObject("result")
-            } catch (e: CfApiException) {
-                if (e.httpStatus == 404 || e.cfCode == 10007) {
-                    null
+                // 3. Check if Worker already exists (safe upgrade vs fresh deploy).
+                // Only treat explicit HTTP 404 / CF 10007 (script_not_found) as a fresh deploy;
+                // abort on any other error so an existing Worker's secrets & KV are NEVER wiped.
+                onProgress("3/5 正在检查现有 Worker 与 CHARGE_ROOMS 数据库…")
+                val existingSettings: JSONObject? = try {
+                    cfRequest("GET", "/accounts/$encAccount/workers/scripts/$encWorker/settings", token)
+                        .optJSONObject("result")
+                } catch (e: CfApiException) {
+                    if (e.httpStatus == 404 || e.cfCode == 10007) {
+                        null
+                    } else {
+                        throw e
+                    }
+                }
+                val existingBindings = existingSettings?.optJSONArray("bindings")
+                val upgraded = existingSettings != null
+
+                val overrideNames = mutableSetOf<String>()
+                val newSecrets = linkedMapOf<String, String>()
+                request.firebaseAccount?.let { fb ->
+                    newSecrets["FIREBASE_PROJECT_ID"] = fb.projectId
+                    newSecrets["FIREBASE_CLIENT_EMAIL"] = fb.clientEmail
+                    newSecrets["FIREBASE_PRIVATE_KEY"] = fb.privateKey
+                    overrideNames += listOf("FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY")
+                }
+                val trimmedKey = request.accessKey.trim().filter { it.code in 0x20..0x7E }
+                if (trimmedKey.isNotEmpty()) {
+                    newSecrets["SERVER_ACCESS_KEY"] = trimmedKey
+                    overrideNames += "SERVER_ACCESS_KEY"
+                }
+
+                val bindingsArray = JSONArray()
+                var hasKvBinding = false
+
+                if (upgraded && existingBindings != null) {
+                    for (i in 0 until existingBindings.length()) {
+                        val b = existingBindings.getJSONObject(i)
+                        val bName = b.optString("name", "")
+                        val bType = b.optString("type", "")
+                        if (bName == KV_TITLE && bType == "kv_namespace") {
+                            hasKvBinding = true
+                        }
+                        if (bName.isNotEmpty() && bName !in overrideNames) {
+                            bindingsArray.put(
+                                JSONObject()
+                                    .put("name", bName)
+                                    .put("type", "inherit"),
+                            )
+                        }
+                    }
+                }
+
+                if (!hasKvBinding) {
+                    val kvId = ensureChargeRoomsKv(encAccount, token)
+                    bindingsArray.put(
+                        JSONObject()
+                            .put("name", KV_TITLE)
+                            .put("type", "kv_namespace")
+                            .put("namespace_id", kvId),
+                    )
+                }
+
+                for ((secretName, secretValue) in newSecrets) {
+                    bindingsArray.put(
+                        JSONObject()
+                            .put("name", secretName)
+                            .put("type", "secret_text")
+                            .put("text", secretValue),
+                    )
+                }
+
+                // 4. Upload ES module Worker + bindings
+                onProgress(if (upgraded) "4/5 正在升级 Worker 代码（自动保留原有 KV 与密钥）…" else "4/5 正在上传并部署新版 Worker…")
+                val metadata = JSONObject()
+                    .put("main_module", "worker.js")
+                    .put("compatibility_date", existingSettings?.optString("compatibility_date")?.takeIf { it.isNotBlank() } ?: "2026-08-23")
+                    .put("bindings", bindingsArray)
+                if (existingSettings != null) {
+                    metadata.put("keep_bindings", JSONArray().put("kv_namespace").put("plain_text").put("secret_text"))
+                    existingSettings.optJSONArray("compatibility_flags")?.let { metadata.put("compatibility_flags", it) }
+                    existingSettings.optJSONObject("observability")?.let { metadata.put("observability", it) }
+                    if (existingSettings.has("logpush")) metadata.put("logpush", existingSettings.optBoolean("logpush"))
+                    existingSettings.optJSONObject("limits")?.let { metadata.put("limits", it) }
+                    existingSettings.optString("usage_model").takeIf { it.isNotBlank() }?.let { metadata.put("usage_model", it) }
+                }
+
+                val uploadPath = if (upgraded) {
+                    "/accounts/$encAccount/workers/scripts/$encWorker?bindings_inherit=strict"
                 } else {
-                    throw e
+                    "/accounts/$encAccount/workers/scripts/$encWorker"
                 }
-            }
-            val existingBindings = existingSettings?.optJSONArray("bindings")
-            val upgraded = existingSettings != null
+                cfUploadWorker(uploadPath, token, metadata.toString(), workerSource)
 
-            val overrideNames = mutableSetOf<String>()
-            val newSecrets = linkedMapOf<String, String>()
-            request.firebaseAccount?.let { fb ->
-                newSecrets["FIREBASE_PROJECT_ID"] = fb.projectId
-                newSecrets["FIREBASE_CLIENT_EMAIL"] = fb.clientEmail
-                newSecrets["FIREBASE_PRIVATE_KEY"] = fb.privateKey
-                overrideNames += listOf("FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY")
-            }
-            val trimmedKey = request.accessKey.trim().filter { it.code in 0x20..0x7E }
-            if (trimmedKey.isNotEmpty()) {
-                newSecrets["SERVER_ACCESS_KEY"] = trimmedKey
-                overrideNames += "SERVER_ACCESS_KEY"
-            }
+                // Enable workers.dev route
+                runCatching {
+                    cfRequest(
+                        method = "POST",
+                        path = "/accounts/$encAccount/workers/scripts/$encWorker/subdomain",
+                        token = token,
+                        jsonBody = JSONObject().put("enabled", true).toString(),
+                    )
+                }
 
-            val bindingsArray = JSONArray()
-            var hasKvBinding = false
-
-            if (upgraded && existingBindings != null) {
-                for (i in 0 until existingBindings.length()) {
-                    val b = existingBindings.getJSONObject(i)
-                    val bName = b.optString("name", "")
-                    val bType = b.optString("type", "")
-                    if (bName == KV_TITLE && bType == "kv_namespace") {
-                        hasKvBinding = true
-                    }
-                    if (bName.isNotEmpty() && bName !in overrideNames) {
-                        bindingsArray.put(
-                            JSONObject()
-                                .put("name", bName)
-                                .put("type", "inherit"),
-                        )
+                // 5. Verify live /health
+                val workerUrl = "https://$workerName.$subdomain.workers.dev"
+                onProgress("5/5 正在验证 $workerUrl/health …")
+                var health: HealthStatus? = null
+                for (attempt in 0 until 3) {
+                    if (attempt > 0) delay(1_200L)
+                    val check = BackendClient(workerUrl, trimmedKey).checkHealth()
+                    if (check is ApiResult.Success && check.value.ok) {
+                        health = check.value
+                        break
                     }
                 }
-            }
 
-            if (!hasKvBinding) {
-                val kvId = ensureChargeRoomsKv(encAccount, token)
-                bindingsArray.put(
-                    JSONObject()
-                        .put("name", KV_TITLE)
-                        .put("type", "kv_namespace")
-                        .put("namespace_id", kvId),
+                CloudflareDeployResult.Success(
+                    workerUrl = workerUrl,
+                    upgraded = upgraded,
+                    firebaseConfigured = health?.firebaseConfigured ?: (request.firebaseAccount != null),
+                    accessKeyRequired = health?.accessKeyRequired ?: trimmedKey.isNotEmpty(),
                 )
             }
-
-            for ((secretName, secretValue) in newSecrets) {
-                bindingsArray.put(
-                    JSONObject()
-                        .put("name", secretName)
-                        .put("type", "secret_text")
-                        .put("text", secretValue),
-                )
-            }
-
-            // 4. Upload ES module Worker + bindings
-            onProgress(if (upgraded) "4/5 正在升级 Worker 代码（自动保留原有 KV 与密钥）…" else "4/5 正在上传并部署新版 Worker…")
-            val metadata = JSONObject()
-                .put("main_module", "worker.js")
-                .put("compatibility_date", existingSettings?.optString("compatibility_date")?.takeIf { it.isNotBlank() } ?: "2026-08-23")
-                .put("bindings", bindingsArray)
-            if (upgraded && existingSettings != null) {
-                metadata.put("keep_bindings", JSONArray().put("kv_namespace").put("plain_text").put("secret_text"))
-                existingSettings.optJSONArray("compatibility_flags")?.let { metadata.put("compatibility_flags", it) }
-                existingSettings.optJSONObject("observability")?.let { metadata.put("observability", it) }
-                if (existingSettings.has("logpush")) metadata.put("logpush", existingSettings.optBoolean("logpush"))
-                existingSettings.optJSONObject("limits")?.let { metadata.put("limits", it) }
-                existingSettings.optString("usage_model").takeIf { it.isNotBlank() }?.let { metadata.put("usage_model", it) }
-            }
-
-            val uploadPath = if (upgraded) {
-                "/accounts/$encAccount/workers/scripts/$encWorker?bindings_inherit=strict"
-            } else {
-                "/accounts/$encAccount/workers/scripts/$encWorker"
-            }
-            cfUploadWorker(uploadPath, token, metadata.toString(), workerSource)
-
-            // Enable workers.dev route
-            runCatching {
-                cfRequest(
-                    method = "POST",
-                    path = "/accounts/$encAccount/workers/scripts/$encWorker/subdomain",
-                    token = token,
-                    jsonBody = JSONObject().put("enabled", true).toString(),
-                )
-            }
-
-            // 5. Verify live /health
-            val workerUrl = "https://$workerName.$subdomain.workers.dev"
-            onProgress("5/5 正在验证 $workerUrl/health …")
-            var health: HealthStatus? = null
-            for (attempt in 0 until 3) {
-                if (attempt > 0) delay(1_200L)
-                val check = BackendClient(workerUrl, trimmedKey).checkHealth()
-                if (check is ApiResult.Success && check.value.ok) {
-                    health = check.value
-                    break
-                }
-            }
-
-            CloudflareDeployResult.Success(
-                workerUrl = workerUrl,
-                upgraded = upgraded,
-                firebaseConfigured = health?.firebaseConfigured ?: (request.firebaseAccount != null),
-                accessKeyRequired = health?.accessKeyRequired ?: trimmedKey.isNotEmpty(),
-            )
+        } catch (_: TimeoutCancellationException) {
+            CloudflareDeployResult.Error("连接 Cloudflare 超时，请检查网络或切换稳定 Wi-Fi 后重试。")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SocketTimeoutException) {
+            CloudflareDeployResult.Error("连接 Cloudflare 超时，请检查网络或切换稳定 Wi-Fi 后重试。")
+        } catch (_: UnknownHostException) {
+            CloudflareDeployResult.Error("无法解析 api.cloudflare.com，请检查当前网络连接。")
         } catch (e: CfApiException) {
             CloudflareDeployResult.Error(e.message ?: "Cloudflare API 请求失败，请检查权限。")
         } catch (e: IllegalStateException) {
@@ -310,7 +328,7 @@ object CloudflareDeployer {
         }
     }
 
-    private fun ensureChargeRoomsKv(encAccount: String, token: String): String {
+    private suspend fun ensureChargeRoomsKv(encAccount: String, token: String): String {
         val listResp = cfRequest("GET", "/accounts/$encAccount/storage/kv/namespaces?per_page=100", token)
         val arr = listResp.optJSONArray("result")
         if (arr != null) {
@@ -335,7 +353,7 @@ object CloudflareDeployer {
         return newId
     }
 
-    private fun cfRequest(
+    private suspend fun cfRequest(
         method: String,
         path: String,
         token: String,
@@ -352,6 +370,9 @@ object CloudflareDeployer {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
+        }
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) runCatching { conn.disconnect() }
         }
         try {
             if (jsonBody != null) {
@@ -372,11 +393,12 @@ object CloudflareDeployer {
             }
             return parsed
         } finally {
+            cancelHandle?.dispose()
             conn.disconnect()
         }
     }
 
-    private fun cfUploadWorker(
+    private suspend fun cfUploadWorker(
         path: String,
         token: String,
         metadataJson: String,
@@ -412,6 +434,9 @@ object CloudflareDeployer {
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             setFixedLengthStreamingMode(payload.size)
         }
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) runCatching { conn.disconnect() }
+        }
         try {
             conn.outputStream.use { it.write(payload) }
             val code = conn.responseCode
@@ -429,6 +454,7 @@ object CloudflareDeployer {
             }
             return parsed
         } finally {
+            cancelHandle?.dispose()
             conn.disconnect()
         }
     }

@@ -93,8 +93,17 @@ fun OneClickDeployDialog(
     var firebaseAccount by remember { mutableStateOf<FirebaseServiceAccount?>(null) }
     var firebaseFileError by remember { mutableStateOf<String?>(null) }
     var deploying by remember { mutableStateOf(false) }
+    var deployJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var progressText by remember { mutableStateOf<String?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
+
+    fun cancelAndDismiss() {
+        deployJob?.cancel()
+        deployJob = null
+        deploying = false
+        progressText = null
+        onDismiss()
+    }
 
     val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -112,7 +121,7 @@ fun OneClickDeployDialog(
     }
 
     Dialog(
-        onDismissRequest = { if (!deploying) onDismiss() },
+        onDismissRequest = { cancelAndDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         val shape = RoundedCornerShape(28.dp)
@@ -125,9 +134,9 @@ fun OneClickDeployDialog(
                 .background(
                     Brush.verticalGradient(
                         if (glass.isDark) {
-                            listOf(glass.dockFillTop, glass.dockFillBottom)
+                            listOf(androidx.compose.ui.graphics.Color(0xF5121826), androidx.compose.ui.graphics.Color(0xFA0B0F19))
                         } else {
-                            listOf(glass.glassStrongTop, glass.glassStrongBottom)
+                            listOf(androidx.compose.ui.graphics.Color(0xFAFFFFFF), androidx.compose.ui.graphics.Color(0xF7F1F5FA))
                         },
                     ),
                 )
@@ -410,8 +419,7 @@ fun OneClickDeployDialog(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(
-                    onClick = onDismiss,
-                    enabled = !deploying,
+                    onClick = { cancelAndDismiss() },
                 ) {
                     Text(stringResource(R.string.common_cancel))
                 }
@@ -422,28 +430,32 @@ fun OneClickDeployDialog(
                         deploying = true
                         errorText = null
                         progressText = context.getString(R.string.deploy_starting)
-                        scope.launch {
-                            val result = CloudflareDeployer.deployFromAssets(
-                                context = context,
-                                request = CloudflareDeployRequest(
-                                    apiToken = apiToken,
-                                    workerName = workerName,
-                                    accessKey = accessKey,
-                                    firebaseAccount = firebaseAccount,
-                                ),
-                                onProgress = { msg -> progressText = msg },
-                            )
-                            deploying = false
-                            when (result) {
-                                is CloudflareDeployResult.Success -> {
-                                    progressText = null
-                                    val effectiveKey = accessKey.trim().ifEmpty { if (result.upgraded) initialAccessKey else "" }
-                                    onDeployed(result.workerUrl, effectiveKey, result.upgraded)
+                        deployJob = scope.launch {
+                            try {
+                                val result = CloudflareDeployer.deployFromAssets(
+                                    context = context,
+                                    request = CloudflareDeployRequest(
+                                        apiToken = apiToken,
+                                        workerName = workerName,
+                                        accessKey = accessKey,
+                                        firebaseAccount = firebaseAccount,
+                                    ),
+                                    onProgress = { msg -> progressText = msg },
+                                )
+                                when (result) {
+                                    is CloudflareDeployResult.Success -> {
+                                        progressText = null
+                                        val effectiveKey = accessKey.trim().ifEmpty { if (result.upgraded) initialAccessKey else "" }
+                                        onDeployed(result.workerUrl, effectiveKey, result.upgraded)
+                                    }
+                                    is CloudflareDeployResult.Error -> {
+                                        progressText = null
+                                        errorText = result.message
+                                    }
                                 }
-                                is CloudflareDeployResult.Error -> {
-                                    progressText = null
-                                    errorText = result.message
-                                }
+                            } finally {
+                                deploying = false
+                                deployJob = null
                             }
                         }
                     },

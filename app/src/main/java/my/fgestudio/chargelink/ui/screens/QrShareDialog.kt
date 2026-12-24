@@ -105,9 +105,9 @@ fun QrShareDialog(
                 .background(
                     Brush.verticalGradient(
                         if (glass.isDark) {
-                            listOf(glass.dockFillTop, glass.dockFillBottom)
+                            listOf(androidx.compose.ui.graphics.Color(0xF5121826), androidx.compose.ui.graphics.Color(0xFA0B0F19))
                         } else {
-                            listOf(glass.glassStrongTop, glass.glassStrongBottom)
+                            listOf(androidx.compose.ui.graphics.Color(0xFAFFFFFF), androidx.compose.ui.graphics.Color(0xF7F1F5FA))
                         },
                     ),
                 )
