@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -137,6 +138,7 @@ fun OneClickDeployDialog(
                     ),
                     shape = shape,
                 )
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -435,7 +437,7 @@ fun OneClickDeployDialog(
                             when (result) {
                                 is CloudflareDeployResult.Success -> {
                                     progressText = null
-                                    val effectiveKey = accessKey.trim().ifEmpty { initialAccessKey }
+                                    val effectiveKey = accessKey.trim().ifEmpty { if (result.upgraded) initialAccessKey else "" }
                                     onDeployed(result.workerUrl, effectiveKey, result.upgraded)
                                 }
                                 is CloudflareDeployResult.Error -> {

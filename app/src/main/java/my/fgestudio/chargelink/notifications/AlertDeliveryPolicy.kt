@@ -29,6 +29,7 @@ object AlertDeliveryPolicy {
         test: Boolean = false,
         isFallback: Boolean = false,
         maxAgeMs: Long = MAX_MESSAGE_AGE_MS,
+        minReminderGapMs: Long = MIN_REMINDER_GAP_MS,
     ): Boolean {
         if (sentAt > 0L && now - sentAt > maxAgeMs) return false
         if (eventId == state.lastEventId) return false
@@ -39,15 +40,18 @@ object AlertDeliveryPolicy {
             if (isFallback && state.stoppedAtMs > 0L && now - state.stoppedAtMs in 0 until KV_STOP_GRACE_MS) {
                 return false
             }
-            if (revision < state.revision) return false
-            if (revision <= state.stoppedRevision) return false
-            // A new charging cycle may notify immediately; repeats stay at least one minute apart.
+            if (revision > 0L && revision < state.revision) return false
+            if (revision > 0L && revision <= state.stoppedRevision) return false
+            // A new charging cycle may notify immediately; repeats stay at least one reminder interval apart.
             val sameCycle = sessionId == null || sessionId == state.sessionId
             val elapsed = now - state.lastShownAt
-            if (sameCycle && state.lastShownAt > 0L && elapsed in 0 until MIN_REMINDER_GAP_MS) {
+            val effectiveGap = minReminderGapMs.coerceAtLeast(MIN_REMINDER_GAP_MS)
+            if (sameCycle && state.lastShownAt > 0L && elapsed in 0 until effectiveGap) {
                 return false
             }
-            state.revision = maxOf(state.revision, revision)
+            if (revision > 0L) {
+                state.revision = maxOf(state.revision, revision)
+            }
             state.sessionId = sessionId
             state.lastShownAt = now
         }
@@ -66,19 +70,25 @@ object AlertDeliveryPolicy {
         if (sessionId != null) {
             state.closedSessions = (state.closedSessions + sessionId).toList().takeLast(8).toSet()
         }
-        // Ignore already-processed idle stop revisions so routine idle polls never keep extending stoppedAtMs.
-        if (revision <= state.stoppedRevision && (sessionId == null || alreadyClosed)) {
+        // An observedAt of 0 means the peer has not reported a device-clock revision yet; never advance revisions.
+        if (revision <= 0L && sessionId == null) {
             return false
         }
-        if (revision < state.revision) return false
+        // Ignore already-processed idle stop revisions so routine idle polls never keep extending stoppedAtMs.
+        if (revision > 0L && revision <= state.stoppedRevision && (sessionId == null || alreadyClosed)) {
+            return false
+        }
+        if (revision > 0L && revision < state.revision) return false
         if (sessionId != null && state.sessionId != null && sessionId != state.sessionId) return false
         val hadActiveCycle = state.lastShownAt > 0L || state.sessionId != null || (sessionId != null && !alreadyClosed)
         if (sessionId == null && state.sessionId != null) {
             state.closedSessions = (state.closedSessions + state.sessionId!!).toList().takeLast(8).toSet()
         }
         state.sessionId = null
-        state.revision = maxOf(state.revision, revision)
-        state.stoppedRevision = maxOf(state.stoppedRevision, revision)
+        if (revision > 0L) {
+            state.revision = maxOf(state.revision, revision)
+            state.stoppedRevision = maxOf(state.stoppedRevision, revision)
+        }
         if (now > 0L && hadActiveCycle) state.stoppedAtMs = maxOf(state.stoppedAtMs, now)
         state.lastShownAt = 0L
         state.mutedUntil = 0L

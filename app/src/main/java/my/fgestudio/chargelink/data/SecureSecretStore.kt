@@ -1,6 +1,7 @@
 package my.fgestudio.chargelink.data
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
@@ -27,7 +28,15 @@ object SecureSecretStore {
     var isEncryptionActive: Boolean = false
         private set
 
+    @Volatile
+    private var hasProbed: Boolean = false
+
     fun isEncryptedValue(stored: String?): Boolean = stored?.startsWith(PREFIX) == true
+
+    fun ensureProbed(): Boolean {
+        if (hasProbed) return isEncryptionActive
+        return probeAvailability()
+    }
 
     @Synchronized
     fun encrypt(plaintext: String): String {
@@ -39,6 +48,7 @@ object SecureSecretStore {
             val iv = cipher.iv
             val cipherBytes = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
             isEncryptionActive = true
+            hasProbed = true
             PREFIX + encode(iv) + ":" + encode(cipherBytes)
         }.getOrElse {
             isEncryptionActive = false
@@ -60,25 +70,32 @@ object SecureSecretStore {
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             val plainBytes = cipher.doFinal(cipherBytes)
             isEncryptionActive = true
+            hasProbed = true
             String(plainBytes, Charsets.UTF_8)
         }.getOrNull()
     }
 
+    @Synchronized
     fun probeAvailability(): Boolean {
         return runCatching {
             getOrCreateKey()
             isEncryptionActive = true
+            hasProbed = true
             true
         }.getOrElse {
             isEncryptionActive = false
+            hasProbed = true
             false
         }
     }
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        val existing = runCatching { keyStore.getKey(KEY_ALIAS, null) as? SecretKey }.getOrElse {
-            // Corrupted / permanently invalidated Keystore alias — recreate cleanly.
+        val existing: SecretKey? = try {
+            keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            // Only remove and regenerate when Android explicitly marks the key permanently invalidated.
+            // Never delete on transient ProviderException / binder errors so stored secrets aren't bricked.
             runCatching { keyStore.deleteEntry(KEY_ALIAS) }
             null
         }

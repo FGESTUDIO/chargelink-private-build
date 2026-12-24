@@ -32,10 +32,12 @@ object ChargeAlertNotifier {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(false)
             .setAutoCancel(true)
             .setContentIntent(openApp)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setTimeoutAfter(90_000L)
+            .setTimeoutAfter(15 * 60_000L)
 
         if (includeSilenceActions && !sourceId.isNullOrBlank()) {
             val snoozeIntent = Intent(context, AlertActionReceiver::class.java).apply {
@@ -73,8 +75,10 @@ object ChargeAlertNotifier {
             )
         }
 
-        context.getSystemService(NotificationManager::class.java)
-            .notify(notificationId, builder.build())
+        val manager = context.getSystemService(NotificationManager::class.java)
+        // Cancel active prior reminder first so Android 12-16 / OEM cooldowns re-trigger heads-up & sound.
+        manager.cancel(notificationId)
+        manager.notify(notificationId, builder.build())
     }
 
     fun cancel(context: Context, notificationId: Int) {

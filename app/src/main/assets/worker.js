@@ -10,6 +10,7 @@ const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PROTOCOL_VERSION = 3;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_ROOM_CREATE = 15;
 const RATE_LIMIT_MAX_PAIRING = 60;
 const RATE_LIMIT_MAX_PAIRING_FAIL = 20;
 const RATE_LIMIT_MAX_AUTH_FAIL = 30;
@@ -98,6 +99,7 @@ export function resetRuntimeStateForTests() {
 }
 
 async function createRoom(request, env) {
+  await enforceRateLimit(request, "room_create", RATE_LIMIT_MAX_ROOM_CREATE);
   await enforceRateLimit(request, "pairing", RATE_LIMIT_MAX_PAIRING);
   await enforceAccessKey(request, env);
 
@@ -125,6 +127,7 @@ async function createRoom(request, env) {
     refreshedAt: now,
     pairingExpiresAt: now + PAIRING_TTL_SECONDS * 1000,
     pairLocked: false,
+    revEpoch: 0,
     devices: {
       [deviceId]: newDevice(deviceId, deviceName, await sha256(authToken), now, deviceIcon, platform),
     },
@@ -143,7 +146,7 @@ async function createInvite(request, env) {
   const body = await readJson(request);
   const code = normalizeRoomCode(body.roomCode);
   const deviceId = requiredId(body.deviceId, "Device ID");
-  const { room } = await loadAuthenticatedRoom(request, env, code, bearerToken, deviceId);
+  const { room, device } = await loadAuthenticatedRoom(request, env, code, bearerToken, deviceId);
   await enforceRateLimitKey(`invite:${room.code}`, RATE_LIMIT_MAX_PAIRING);
 
   if (Object.keys(room.devices).length >= MAX_DEVICES) {
@@ -162,17 +165,37 @@ async function createInvite(request, env) {
 
   const now = Date.now();
   const expiresAt = now + PAIRING_TTL_SECONDS * 1000;
-  // Refresh room TTL so the invite cannot outlive an unpaired or aging room.
-  room.refreshedAt = now;
-  const roomTtl = Object.keys(room.devices).length > 1 || room.pairLocked ? ROOM_TTL_SECONDS : UNPAIRED_ROOM_TTL_SECONDS;
-  await Promise.all([
-    saveRoom(env, room, roomTtl),
-    env.CHARGE_ROOMS.put(
-      inviteKey(inviteCode),
-      JSON.stringify({ roomCode: room.code, createdAt: now, expiresAt }),
-      { expirationTtl: PAIRING_TTL_SECONDS },
-    ),
-  ]);
+  const isPairedRoom = Object.keys(room.devices).length > 1 || Boolean(room.pairLocked);
+  const lastRefreshed = room.refreshedAt || room.createdAt || 0;
+  const needsRoomRefresh = isPairedRoom
+    ? now - lastRefreshed >= ROOM_REFRESH_INTERVAL_MS
+    : now - lastRefreshed >= 6 * 60 * 60 * 1000;
+
+  await env.CHARGE_ROOMS.put(
+    inviteKey(inviteCode),
+    JSON.stringify({
+      roomCode: room.code,
+      createdBy: device.id,
+      revEpoch: room.revEpoch || 0,
+      createdAt: now,
+      expiresAt,
+    }),
+    { expirationTtl: PAIRING_TTL_SECONDS },
+  );
+
+  // Only refresh room TTL when actually approaching expiry, re-reading fresh state to avoid clobbering concurrent mutations.
+  if (needsRoomRefresh) {
+    const freshRoom = await env.CHARGE_ROOMS.get(roomKey(room.code));
+    if (freshRoom) {
+      const parsed = JSON.parse(freshRoom);
+      parsed.refreshedAt = now;
+      const roomTtl = Object.keys(parsed.devices || {}).length > 1 || parsed.pairLocked
+        ? ROOM_TTL_SECONDS
+        : UNPAIRED_ROOM_TTL_SECONDS;
+      await saveRoom(env, parsed, roomTtl);
+    }
+  }
+
   return json({
     inviteCode,
     roomCode: room.code,
@@ -184,6 +207,7 @@ async function createInvite(request, env) {
 
 async function joinRoom(request, env) {
   await enforceRateLimit(request, "pairing", RATE_LIMIT_MAX_PAIRING);
+  await assertNotRateLimited(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
   await enforceAccessKey(request, env);
 
   const body = await readJson(request);
@@ -195,6 +219,7 @@ async function joinRoom(request, env) {
 
   let targetRoomCode = submittedCode;
   let usedInviteKey = null;
+  let usedInvite = null;
 
   const rawInvite = await env.CHARGE_ROOMS.get(inviteKey(submittedCode));
   if (rawInvite) {
@@ -207,10 +232,12 @@ async function joinRoom(request, env) {
     }
     if (!invite?.roomCode || Date.now() > Number(invite.expiresAt || 0)) {
       await env.CHARGE_ROOMS.delete(inviteKey(submittedCode));
+      await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
       throw httpError(410, "Invite code expired, please generate a new one", "PAIRING_EXPIRED");
     }
     targetRoomCode = invite.roomCode;
     usedInviteKey = inviteKey(submittedCode);
+    usedInvite = invite;
   }
 
   let room;
@@ -223,16 +250,27 @@ async function joinRoom(request, env) {
     throw err;
   }
 
-  if (!usedInviteKey) {
+  if (usedInviteKey) {
+    const inviteEpoch = Number(usedInvite?.revEpoch || 0);
+    const roomEpoch = Number(room.revEpoch || 0);
+    const creatorValid = !usedInvite?.createdBy || Object.hasOwn(room.devices, usedInvite.createdBy);
+    if (inviteEpoch !== roomEpoch || !creatorValid) {
+      await env.CHARGE_ROOMS.delete(usedInviteKey);
+      await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
+      throw httpError(410, "Invite code revoked or expired, please generate a new one", "PAIRING_EXPIRED");
+    }
+  } else {
     if (room.pairLocked) {
+      await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
       throw httpError(409, "Pairing code already used. Generate a new invite code from a paired device.", "PAIRING_LOCKED");
     }
     if (Date.now() > room.pairingExpiresAt) {
+      await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
       throw httpError(410, "Pairing code expired, please create a new one", "PAIRING_EXPIRED");
     }
   }
 
-  if (room.devices[deviceId]) {
+  if (Object.hasOwn(room.devices, deviceId)) {
     throw httpError(409, "Device ID is already paired in this group", "DEVICE_ALREADY_PAIRED");
   }
   if (Object.keys(room.devices).length >= MAX_DEVICES) {
@@ -332,6 +370,9 @@ async function updateDevice(request, env) {
   const deviceIcon = body.deviceIcon !== undefined ? optionalDeviceIcon(body.deviceIcon) : undefined;
   const threshold = body.threshold !== undefined ? clampInt(body.threshold, 50, 100) : undefined;
   const batteryLevel = body.batteryLevel !== undefined ? clampInt(body.batteryLevel, 0, 100) : undefined;
+  const reminderIntervalMinutes = body.reminderIntervalMinutes !== undefined
+    ? clampInt(body.reminderIntervalMinutes, 1, 60)
+    : undefined;
   if (body.charging !== undefined && typeof body.charging !== "boolean") {
     throw httpError(400, "Invalid charging state format", "INVALID_INPUT");
   }
@@ -370,6 +411,7 @@ async function updateDevice(request, env) {
     if (deviceIcon !== undefined) nextState.icon = deviceIcon;
     if (threshold !== undefined) nextState.threshold = threshold;
     if (batteryLevel !== undefined) nextState.batteryLevel = batteryLevel;
+    if (reminderIntervalMinutes !== undefined) nextState.reminderIntervalMinutes = reminderIntervalMinutes;
     if (body.charging !== undefined) {
       nextState.charging = body.charging && body.monitorEnabled !== false;
     } else if (body.monitorEnabled === false) {
@@ -408,7 +450,6 @@ async function updateDevice(request, env) {
     );
     const allFailed = stopResults.every((r) => r.status === "rejected");
     if (allFailed) {
-      if (nextState) await saveDeviceState(env, room.code, nextState);
       throw stopResults[0].reason;
     }
   }
@@ -603,14 +644,15 @@ async function removeDevice(request, env) {
   if (targetId === actor.id) {
     throw httpError(400, "Use leave endpoint to remove this device", "INVALID_INPUT");
   }
-  const target = room.devices[targetId];
-  if (!target) {
+  if (!Object.hasOwn(room.devices, targetId)) {
     throw httpError(404, "Target device is not in this pairing group", "DEVICE_NOT_FOUND");
   }
+  const target = room.devices[targetId];
 
   const targetState = await loadDeviceState(env, code, target);
   delete room.devices[targetId];
   room.pairLocked = true;
+  room.revEpoch = (room.revEpoch || 0) + 1;
   room.refreshedAt = Date.now();
   await saveRoom(env, room, ROOM_TTL_SECONDS);
 
@@ -741,6 +783,18 @@ async function dispatchThresholdAlert({
     return { sent: 0, queuedForPoll: candidates.length, reason: "no_registered_targets" };
   }
 
+  // Persist activeAlert BEFORE Google OAuth / FCM so direct-polling peers always receive alerts even if OAuth/FCM fails.
+  await mergeChargingAlertState(env, code, source, {
+    name: sourceName,
+    batteryLevel: level,
+    threshold,
+    observedAt,
+    sessionId,
+    eventId: null,
+    testAlert,
+    activeAlert: candidates.length > 0 ? activeAlert : null,
+  });
+
   const collapseKey = await safeCollapseKey("charging", source.id);
   const accessToken = await getGoogleAccessToken(env);
   const payloadData = {
@@ -777,7 +831,16 @@ async function dispatchThresholdAlert({
     console.warn({ event: "push_token_removed", count: invalidTargets.length });
   }
 
-  // Always persist activeAlert so direct-polling peers receive alerts even if FCM fails transiently.
+  const sent = results.filter((result) => result.ok).length;
+  if (sent === 0) {
+    console.error({
+      event: "charge_alert_failed",
+      failures: results.map((result) => ({ status: result.status, code: result.errorCode })),
+    });
+    // Do NOT record eventId in recentEventIds on total FCM failure so the sender's retry can re-attempt FCM.
+    throw httpError(502, "Failed to deliver alert via Firebase", "FCM_DELIVERY_FAILED");
+  }
+
   await mergeChargingAlertState(env, code, source, {
     name: sourceName,
     batteryLevel: level,
@@ -788,15 +851,6 @@ async function dispatchThresholdAlert({
     testAlert,
     activeAlert: candidates.length > 0 ? activeAlert : null,
   });
-
-  const sent = results.filter((result) => result.ok).length;
-  if (sent === 0) {
-    console.error({
-      event: "charge_alert_failed",
-      failures: results.map((result) => ({ status: result.status, code: result.errorCode })),
-    });
-    throw httpError(502, "Failed to deliver alert via Firebase", "FCM_DELIVERY_FAILED");
-  }
 
   console.log({ event: "charge_alert_sent", targetCount: targets.length, sent });
   return { sent, queuedForPoll: Math.max(0, candidates.length - sent) };
@@ -1100,6 +1154,7 @@ async function importPrivateKey(pem) {
 async function enforceAccessKey(request, env) {
   const expected = typeof env.SERVER_ACCESS_KEY === "string" ? env.SERVER_ACCESS_KEY.trim() : "";
   if (!expected) return;
+  await assertNotRateLimited(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
   const provided = (request.headers.get("X-Access-Key") || "").trim();
   if (!provided) {
     await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
@@ -1110,6 +1165,24 @@ async function enforceAccessKey(request, env) {
     await enforceRateLimit(request, "pairing_fail", RATE_LIMIT_MAX_PAIRING_FAIL);
     throw httpError(403, "Invalid server access key", "INVALID_ACCESS_KEY");
   }
+}
+
+function normalizeRateLimitClientIp(request) {
+  // Rely solely on Cloudflare-injected CF-Connecting-IP (never spoofable X-Forwarded-For).
+  const raw = (request.headers.get("CF-Connecting-IP") || "unknown").trim().toLowerCase();
+  if (!raw.includes(":")) return raw;
+  // Normalize IPv6 addresses to their /64 prefix so rotating the lower 64 bits cannot bypass rate limits.
+  const withoutZone = raw.split("%")[0];
+  const [leftPart, rightPart] = withoutZone.split("::");
+  const left = leftPart ? leftPart.split(":").filter(Boolean) : [];
+  const right = rightPart !== undefined && rightPart ? rightPart.split(":").filter(Boolean) : [];
+  const full = rightPart !== undefined
+    ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right]
+    : left;
+  if (full.length >= 4) {
+    return `${full.slice(0, 4).map((g) => g.padStart(4, "0")).join(":")}::/64`;
+  }
+  return withoutZone;
 }
 
 function resetRateBucket(key, now) {
@@ -1123,7 +1196,7 @@ function resetRateBucket(key, now) {
 }
 
 async function assertNotRateLimited(request, bucketName, maxRequests) {
-  const clientIp = (request.headers.get("CF-Connecting-IP") || "unknown").trim();
+  const clientIp = normalizeRateLimitClientIp(request);
   const key = `${bucketName}:${clientIp}`;
   const entry = rateBuckets.get(key);
   if (!entry || entry.count < maxRequests) return;
@@ -1142,8 +1215,7 @@ async function assertNotRateLimited(request, bucketName, maxRequests) {
 }
 
 async function enforceRateLimit(request, bucketName, maxRequests) {
-  // Rely solely on Cloudflare-injected CF-Connecting-IP (never spoofable X-Forwarded-For).
-  const clientIp = (request.headers.get("CF-Connecting-IP") || "unknown").trim();
+  const clientIp = normalizeRateLimitClientIp(request);
   await enforceRateLimitKey(`${bucketName}:${clientIp}`, maxRequests);
 }
 
@@ -1229,8 +1301,12 @@ async function touchRoomIfAging(env, room) {
   const now = Date.now();
   const lastRefreshed = room.refreshedAt || room.createdAt || 0;
   if (now - lastRefreshed >= ROOM_REFRESH_INTERVAL_MS && Object.keys(room.devices).length > 0) {
-    room.refreshedAt = now;
-    await saveRoom(env, room, ROOM_TTL_SECONDS);
+    const raw = await env.CHARGE_ROOMS.get(roomKey(room.code));
+    if (!raw) return;
+    const latest = JSON.parse(raw);
+    if (Object.keys(latest.devices || {}).length === 0) return;
+    latest.refreshedAt = now;
+    await saveRoom(env, latest, ROOM_TTL_SECONDS);
   }
 }
 
@@ -1245,6 +1321,7 @@ function newDevice(id, name, authHash, now, icon = "phone", platform = "android"
     threshold: 95,
     batteryLevel: 0,
     charging: false,
+    reminderIntervalMinutes: 1,
     lastSeen: now,
   };
 }
@@ -1260,8 +1337,10 @@ function publicDevice(device, pushReady = false) {
     charging: device.charging,
     lastSeen: device.lastSeen,
     pushReady,
-    observedAt: device.observedAt || device.lastSeen,
+    // Keep observedAt strictly in the sender's clock domain (0 until first device report) so server lastSeen never poisons stoppedRevision.
+    observedAt: Number(device.observedAt || 0),
     sessionId: device.sessionId || null,
+    reminderIntervalMinutes: Number(device.reminderIntervalMinutes || 1),
   };
 }
 
@@ -1416,9 +1495,11 @@ function requiredName(value) {
   return name;
 }
 
+const FORBIDDEN_IDS = new Set(["__proto__", "constructor", "prototype"]);
+
 function requiredId(value, label) {
   const id = String(value || "").trim();
-  if (!id || id.length > 100 || !/^[A-Za-z0-9._:-]+$/.test(id)) {
+  if (!id || id.length > 100 || !/^[A-Za-z0-9._:-]+$/.test(id) || FORBIDDEN_IDS.has(id)) {
     throw httpError(400, `Invalid ${label}`, "INVALID_INPUT");
   }
   return id;

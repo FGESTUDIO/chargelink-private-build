@@ -32,8 +32,9 @@ data class RemoteDevice(
     val charging: Boolean,
     val lastSeen: Long,
     val pushReady: Boolean,
-    val observedAt: Long = lastSeen,
+    val observedAt: Long = 0L,
     val sessionId: String? = null,
+    val reminderIntervalMinutes: Int = 1,
 )
 
 data class DirectAlert(

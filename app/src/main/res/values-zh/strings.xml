@@ -346,4 +346,5 @@
     <string name="qr_confirm_server_title">确认切换服务器？</string>
     <string name="qr_confirm_server_body">该二维码指向新的服务器（%1$s）。确认后将替换当前服务器地址，并解除原有配对组。</string>
     <string name="qr_confirm_server_apply">确认切换</string>
+    <string name="err_already_paired">当前已加入配对组，请先解除配对后再扫码加入新组。</string>
 </resources>

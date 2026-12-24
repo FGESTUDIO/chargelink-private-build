@@ -1,6 +1,5 @@
 package my.fgestudio.chargelink.monitor
 
-import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -38,6 +37,7 @@ import my.fgestudio.chargelink.data.BatteryReader
 import my.fgestudio.chargelink.data.BatterySnapshot
 import my.fgestudio.chargelink.notifications.NotificationChannels
 import my.fgestudio.chargelink.notifications.RemoteAlertTracker
+import my.fgestudio.chargelink.notifications.RoomAlertReconciler
 import java.util.UUID
 
 class BatteryMonitorService : Service() {
@@ -52,6 +52,9 @@ class BatteryMonitorService : Service() {
     private var lastReportedCharging: Boolean? = null
     private var lastReportAt = 0L
     private var lastNotificationKey = ""
+    private var lastNetPollElapsedMs = 0L
+    private var lastReminderSentElapsedMs = 0L
+    private var plugDebounceUntilElapsedMs = 0L
     private var reminderJob: Job? = null
     private var plugDebounceSyncJob: Job? = null
     private var reminderIntervalSnapshotMin = 1
@@ -65,11 +68,14 @@ class BatteryMonitorService : Service() {
             if (preferences.pendingStoppedSessions.isNotEmpty() || lastSnapshot?.charging == true) {
                 updates.trySend(true)
             }
-            if (!BuildConfig.FIREBASE_CONFIGURED || fastFallback) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (nowElapsed - lastNetPollElapsedMs >= 10_000L) {
+                lastNetPollElapsedMs = nowElapsed
                 scope.launch {
                     withBoundedWakeLock(active = true, tag = "ChargeLink:NetPoll") {
                         pollRemoteThresholds()
                     }
+                    scheduleNextWatchdog()
                 }
             }
         }
@@ -84,8 +90,10 @@ class BatteryMonitorService : Service() {
                 val raw = BatteryReader.read(context)
                 val effective = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
                 handleBattery(effective)
-                scope.launch { pollRemoteThresholds() }
-                scheduleNextWatchdog()
+                scope.launch {
+                    pollRemoteThresholds()
+                    scheduleNextWatchdog()
+                }
                 return
             }
             if (action == Intent.ACTION_POWER_CONNECTED) {
@@ -103,6 +111,10 @@ class BatteryMonitorService : Service() {
             } else {
                 current
             }
+            if (stopping || action == Intent.ACTION_POWER_CONNECTED) {
+                // Brief handoff WakeLock so CPU does not suspend between onReceive() and coroutine wakeup.
+                acquireShortHandoffWakeLock()
+            }
             handleBattery(effective, forceSync = stopping || action == Intent.ACTION_POWER_CONNECTED)
         }
     }
@@ -110,13 +122,20 @@ class BatteryMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         preferences = AppPreferences(this)
+        val initialSnapshot = BatteryReader.read(this)
+        // Always satisfy startForeground() first if the service was launched via startForegroundService()
+        // so an eligibility race (e.g., user unpairing mid-start) never throws ForegroundServiceDidNotStartInTimeException.
+        val startedForeground = runCatching {
+            startInForeground(initialSnapshot)
+        }.isSuccess
         if (!preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
+            if (startedForeground) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
+            WatchdogAlarmReceiver.cancel(this)
             stopSelf()
             return
         }
-        val startedForeground = runCatching {
-            startInForeground(BatteryReader.read(this))
-        }.isSuccess
         if (!startedForeground) {
             // Android 12-16 may block background FGS restart after process death; fail cleanly without crashing.
             stopSelf()
@@ -160,11 +179,16 @@ class BatteryMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+        if (action == ACTION_STOP_MONITOR) {
+            flushStopAndShutdown()
+            return START_NOT_STICKY
+        }
         if (!initialized || !preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
+            WatchdogAlarmReceiver.cancel(this)
             stopSelf()
             return START_NOT_STICKY
         }
-        val action = intent?.action
         val forceSync = action == ACTION_REFRESH_CONFIG || intent == null
         val raw = BatteryReader.read(this)
         val guarded = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
@@ -173,17 +197,24 @@ class BatteryMonitorService : Service() {
         if (action == ACTION_WAKE_POLL) {
             scope.launch {
                 withBoundedWakeLock(active = true, tag = "ChargeLink:WakePoll") {
+                    // Advance any charging threshold reminder stalled while CPU was asleep in Doze.
+                    maybeDispatchDueReminderOnWake()
                     pollRemoteThresholds()
                 }
+                // Schedule next watchdog AFTER pollRemoteThresholds() updates fastFallback!
+                scheduleNextWatchdog()
             }
+        } else {
+            scheduleNextWatchdog()
         }
-        scheduleNextWatchdog()
         return START_STICKY
     }
 
     override fun onDestroy() {
         MonitorRuntime.running = false
-        cancelWatchdog()
+        if (!preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
+            WatchdogAlarmReceiver.cancel(this)
+        }
         if (initialized) {
             runCatching { unregisterReceiver(batteryReceiver) }
             runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
@@ -197,54 +228,64 @@ class BatteryMonitorService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun flushStopAndShutdown() {
+        WatchdogAlarmReceiver.cancel(this)
+        plugDebounceSyncJob?.cancel()
+        reminderJob?.cancel()
+        if (!initialized || !preferences.isPaired || !preferences.isBackendConfigured) {
+            stopSelf()
+            return
+        }
+        scope.launch {
+            withBoundedWakeLock(active = true, tag = "ChargeLink:StopFlush") {
+                if (preferences.chargeSessionId != null) {
+                    preferences.endChargingSession()
+                }
+                val snapshot = BatteryReader.read(this@BatteryMonitorService).copy(charging = false)
+                val stopped = preferences.pendingStoppedSessions
+                for (attempt in 0..1) {
+                    val res = BackendClient.from(preferences, requestTimeoutMs = 6_000).updateDevice(
+                        preferences = preferences,
+                        battery = snapshot,
+                        stoppedSessions = stopped,
+                    )
+                    if (res is ApiResult.Success) break
+                    if (attempt == 0) delay(1_500L)
+                }
+            }
+            stopSelf()
+        }
+    }
+
     /**
-     * Schedules a Doze-safe AlarmManager.setAndAllowWhileIdle wake-up while the Foreground Service
-     * is active so screen-off Doze never freezes Direct-Poll alerts or charging status heartbeats.
+     * Schedules a Doze-safe AlarmManager.setAndAllowWhileIdle wake-up via [WatchdogAlarmReceiver]
+     * so screen-off Doze never freezes Direct-Poll alerts or charging status heartbeats.
      */
     private fun scheduleNextWatchdog() {
         if (!initialized || !preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
-            cancelWatchdog()
+            WatchdogAlarmReceiver.cancel(this)
             return
         }
-        val alarmManager = getSystemService(AlarmManager::class.java) ?: return
         val intervalMs = when {
             !BuildConfig.FIREBASE_CONFIGURED -> DIRECT_WATCHDOG_MS
             lastSnapshot?.charging == true || fastFallback -> CHARGING_WATCHDOG_MS
             else -> IDLE_WATCHDOG_MS
         }
-        val triggerAt = SystemClock.elapsedRealtime() + intervalMs
-        val pending = watchdogPendingIntent()
-        runCatching {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
-        }
-    }
-
-    private fun cancelWatchdog() {
-        val alarmManager = getSystemService(AlarmManager::class.java) ?: return
-        runCatching { alarmManager.cancel(watchdogPendingIntent()) }
-    }
-
-    private fun watchdogPendingIntent(): PendingIntent {
-        val intent = Intent(this, BatteryMonitorService::class.java).apply {
-            action = ACTION_WAKE_POLL
-        }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            PendingIntent.getForegroundService(this, WATCHDOG_REQUEST_CODE, intent, flags)
-        } else {
-            PendingIntent.getService(this, WATCHDOG_REQUEST_CODE, intent, flags)
-        }
+        WatchdogAlarmReceiver.schedule(this, intervalMs)
     }
 
     private fun handleBattery(snapshot: BatterySnapshot, forceSync: Boolean = false) {
         val wasCharging = lastSnapshot?.charging == true
         val newlyConnected = !wasCharging && snapshot.charging
+        val nowElapsed = SystemClock.elapsedRealtime()
         lastSnapshot = snapshot
         if (snapshot.charging) {
             if (preferences.chargeSessionId == null) {
                 preferences.chargeSessionId = UUID.randomUUID().toString()
             }
         } else {
+            plugDebounceUntilElapsedMs = 0L
+            lastReminderSentElapsedMs = 0L
             plugDebounceSyncJob?.cancel()
             plugDebounceSyncJob = null
             reminderJob?.cancel()
@@ -264,14 +305,21 @@ class BatteryMonitorService : Service() {
         // If newly connected while already >= threshold, debounce cloud KV status write by 4s
         // so wall-switch / GaN charger capacitor flickers never publish a transient charging=true state.
         if (newlyConnected && snapshot.level >= preferences.threshold) {
+            plugDebounceUntilElapsedMs = nowElapsed + PLUG_IN_DEBOUNCE_MS
             plugDebounceSyncJob?.cancel()
             plugDebounceSyncJob = scope.launch {
-                delay(PLUG_IN_DEBOUNCE_MS)
+                withBoundedWakeLock(active = true, tag = "ChargeLink:PlugDebounce", timeoutMs = 8_000L) {
+                    delay(PLUG_IN_DEBOUNCE_MS)
+                }
+                plugDebounceUntilElapsedMs = 0L
                 val stable = BatteryReader.read(this@BatteryMonitorService)
                 if (stable.charging && lastSnapshot?.charging == true && !MonitorRuntime.isInDisconnectGuard()) {
                     updates.trySend(true)
                 }
             }
+        } else if (snapshot.charging && nowElapsed < plugDebounceUntilElapsedMs && !forceSync) {
+            // Suppress companion ACTION_BATTERY_CHANGED broadcasts arriving ~50ms after ACTION_POWER_CONNECTED
+            // during the 4-second anti-flicker window.
         } else {
             val shouldSync = BatteryReportPolicy.shouldReport(
                 currentLevel = snapshot.level,
@@ -294,42 +342,67 @@ class BatteryMonitorService : Service() {
     private suspend fun reportUpdates() {
         for (ignored in updates) {
             if (!preferences.isPaired || !preferences.isBackendConfigured) continue
-            for (attempt in 0..2) {
-                val (result, sentSnapshot) = statusLock.withLock {
-                    val snapshot = lastSnapshot ?: BatteryReader.read(this@BatteryMonitorService)
-                    val stopped = preferences.pendingStoppedSessions
-                    val response = withBoundedWakeLock(
-                        active = stopped.isNotEmpty() || snapshot.charging,
-                        tag = "ChargeLink:StatusSync",
-                    ) {
-                        BackendClient.from(preferences).updateDevice(
+            val urgentUnplug = preferences.pendingStoppedSessions.isNotEmpty() || lastSnapshot?.charging == false
+            withBoundedWakeLock(
+                active = urgentUnplug || lastSnapshot?.charging == true,
+                tag = "ChargeLink:StatusSync",
+                timeoutMs = if (urgentUnplug) 22_000L else WAKELOCK_TIMEOUT_MS,
+            ) {
+                for (attempt in 0..2) {
+                    val (result, sentSnapshot) = statusLock.withLock {
+                        val snapshot = lastSnapshot ?: BatteryReader.read(this@BatteryMonitorService)
+                        val stopped = preferences.pendingStoppedSessions
+                        val response = BackendClient.from(preferences).updateDevice(
                             preferences = preferences,
                             battery = snapshot,
                             stoppedSessions = stopped,
                         )
+                        Pair(response, snapshot)
                     }
-                    Pair(response, snapshot)
-                }
-                if (result is ApiResult.Success) {
-                    lastReportAt = System.currentTimeMillis()
-                    lastReportedLevel = sentSnapshot.level
-                    lastReportedCharging = sentSnapshot.charging
-                    if (lastSnapshot != sentSnapshot || preferences.pendingStoppedSessions.isNotEmpty()) {
-                        updates.trySend(true)
+                    if (result is ApiResult.Success) {
+                        lastReportAt = System.currentTimeMillis()
+                        lastReportedLevel = sentSnapshot.level
+                        lastReportedCharging = sentSnapshot.charging
+                        val current = lastSnapshot
+                        val stateChanged = current != null && (
+                            current.level != sentSnapshot.level || current.charging != sentSnapshot.charging
+                        )
+                        if (stateChanged || preferences.pendingStoppedSessions.isNotEmpty()) {
+                            updates.trySend(true)
+                        }
+                        break
                     }
-                    break
-                }
-                if (attempt < 2) {
-                    // Break backoff early if a new urgent unplug arrived while retrying.
-                    val backoffMs = if (attempt == 0) 3_000L else 8_000L
-                    val startedWait = SystemClock.elapsedRealtime()
-                    while (SystemClock.elapsedRealtime() - startedWait < backoffMs) {
-                        if (preferences.pendingStoppedSessions.isNotEmpty() && sentSnapshot.charging) break
-                        delay(500L)
+                    if (result is ApiResult.Error && handleUnauthorizedIfNeeded(result)) {
+                        break
+                    }
+                    if (attempt < 2) {
+                        // Break backoff early if a new urgent unplug arrived while retrying.
+                        val backoffMs = if (attempt == 0) 3_000L else 8_000L
+                        val startedWait = SystemClock.elapsedRealtime()
+                        while (SystemClock.elapsedRealtime() - startedWait < backoffMs) {
+                            if (preferences.pendingStoppedSessions.isNotEmpty() && sentSnapshot.charging) break
+                            delay(500L)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private suspend fun maybeDispatchDueReminderOnWake() {
+        val current = BatteryReader.read(this)
+        val chargingStable = current.charging && lastSnapshot?.charging == true && !MonitorRuntime.isInDisconnectGuard()
+        if (!chargingStable || current.level < preferences.threshold || !preferences.isPaired || !preferences.isBackendConfigured) {
+            return
+        }
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (nowElapsed < plugDebounceUntilElapsedMs) return
+        val intervalMs = preferences.reminderIntervalMinutes * 60_000L
+        if (lastReminderSentElapsedMs > 0L && nowElapsed - lastReminderSentElapsedMs < intervalMs - 2_000L) {
+            return
+        }
+        val session = preferences.chargeSessionId ?: return
+        sendThresholdAlertWithRetry(session)
     }
 
     private fun updateReminderLoop(snapshot: BatterySnapshot, newlyConnected: Boolean) {
@@ -346,42 +419,70 @@ class BatteryMonitorService : Service() {
         val session = preferences.chargeSessionId ?: return
         reminderJob = scope.launch {
             if (newlyConnected) {
-                delay(PLUG_IN_DEBOUNCE_MS)
+                withBoundedWakeLock(active = true, tag = "ChargeLink:AlertDebounce", timeoutMs = 8_000L) {
+                    delay(PLUG_IN_DEBOUNCE_MS)
+                }
             }
             while (isActive) {
                 val intervalMs = preferences.reminderIntervalMinutes * 60_000L
-                val startedAt = SystemClock.elapsedRealtime()
-                var keepGoing = true
-                alertLock.withLock {
-                    val current = BatteryReader.read(this@BatteryMonitorService)
-                    val isStillStableCharging = current.charging &&
-                        lastSnapshot?.charging == true &&
-                        !MonitorRuntime.isInDisconnectGuard()
-                    if (
-                        !isStillStableCharging ||
-                        current.level < preferences.threshold ||
-                        !preferences.isPaired ||
-                        !preferences.isBackendConfigured ||
-                        preferences.chargeSessionId != session
-                    ) {
-                        keepGoing = false
-                        return@withLock
-                    }
-                    withBoundedWakeLock(active = true, tag = "ChargeLink:ThresholdAlert") {
-                        val eventId = "$session:${System.currentTimeMillis()}"
-                        val res = BackendClient.from(preferences).sendThresholdAlert(preferences, current, eventId)
-                        if (res is ApiResult.Success) {
-                            lastReportAt = System.currentTimeMillis()
-                            lastReportedLevel = current.level
-                            lastReportedCharging = current.charging
-                        }
-                    }
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val alreadySentRecently = lastReminderSentElapsedMs > 0L &&
+                    nowElapsed - lastReminderSentElapsedMs < intervalMs - 2_000L
+                if (!alreadySentRecently) {
+                    val keepGoing = sendThresholdAlertWithRetry(session)
+                    if (!keepGoing) break
                 }
-                if (!keepGoing) break
-                val elapsed = SystemClock.elapsedRealtime() - startedAt
-                val waitMs = (intervalMs - elapsed).coerceAtLeast(15_000L)
+                val elapsedSinceSend = if (lastReminderSentElapsedMs > 0L) {
+                    (SystemClock.elapsedRealtime() - lastReminderSentElapsedMs).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val waitMs = (intervalMs - elapsedSinceSend).coerceAtLeast(15_000L)
                 delay(waitMs)
             }
+        }
+    }
+
+    private suspend fun sendThresholdAlertWithRetry(session: String): Boolean = alertLock.withLock {
+        val current = BatteryReader.read(this@BatteryMonitorService)
+        val isStillStableCharging = current.charging &&
+            lastSnapshot?.charging == true &&
+            !MonitorRuntime.isInDisconnectGuard()
+        if (
+            !isStillStableCharging ||
+            current.level < preferences.threshold ||
+            !preferences.isPaired ||
+            !preferences.isBackendConfigured ||
+            preferences.chargeSessionId != session
+        ) {
+            return@withLock false
+        }
+        withBoundedWakeLock(active = true, tag = "ChargeLink:ThresholdAlert", timeoutMs = 22_000L) {
+            val eventId = "$session:${System.currentTimeMillis()}"
+            for (attempt in 0..2) {
+                val latest = BatteryReader.read(this@BatteryMonitorService)
+                if (!latest.charging || lastSnapshot?.charging != true || MonitorRuntime.isInDisconnectGuard() ||
+                    latest.level < preferences.threshold || preferences.chargeSessionId != session
+                ) {
+                    return@withBoundedWakeLock false
+                }
+                val res = BackendClient.from(preferences).sendThresholdAlert(preferences, latest, eventId)
+                if (res is ApiResult.Success) {
+                    val nowWall = System.currentTimeMillis()
+                    lastReportAt = nowWall
+                    lastReportedLevel = latest.level
+                    lastReportedCharging = latest.charging
+                    lastReminderSentElapsedMs = SystemClock.elapsedRealtime()
+                    return@withBoundedWakeLock true
+                }
+                if (res is ApiResult.Error && handleUnauthorizedIfNeeded(res)) {
+                    return@withBoundedWakeLock false
+                }
+                if (attempt < 2) {
+                    delay(if (attempt == 0) 3_000L else 6_000L)
+                }
+            }
+            true
         }
     }
 
@@ -392,74 +493,49 @@ class BatteryMonitorService : Service() {
             return@withLock
         }
         val result = BackendClient.from(preferences).roomStatus(preferences)
-        if (result !is ApiResult.Success) return@withLock
-        modernBackend = result.value.protocolVersion >= 2
-        fastFallback = false
-        val serverNow = result.value.serverNow
-        val localNow = System.currentTimeMillis()
-
-        // 1. Direct-poll alerts from Worker (clock-skew-safe relative age via serverNow - createdAt)
-        val deliveredSourceIds = mutableSetOf<String>()
-        result.value.activeAlerts.forEach { alert ->
-            if (alert.sourceDeviceId == preferences.deviceId) return@forEach
-            val relativeAgeMs = if (alert.createdAt > 0L && serverNow > 0L) {
-                (serverNow - alert.createdAt).coerceAtLeast(0L)
-            } else {
-                0L
-            }
-            val normalizedSentAt = localNow - relativeAgeMs
-            val maxAgeMs = if (alert.testAlert) DIRECT_TEST_ALERT_MAX_AGE_MS else DIRECT_ALERT_MAX_AGE_MS
-            val shown = RemoteAlertTracker.show(
-                context = this,
-                sourceId = alert.sourceDeviceId,
-                sourceName = alert.sourceDeviceName,
-                level = alert.batteryLevel,
-                threshold = alert.threshold,
-                sessionId = alert.sessionId,
-                revision = alert.observedAt,
-                eventId = alert.eventId,
-                sentAt = normalizedSentAt,
-                test = alert.testAlert,
-                maxAgeMs = maxAgeMs,
-            )
-            if (shown) {
-                deliveredSourceIds += alert.sourceDeviceId
-            }
+        if (result is ApiResult.Error) {
+            handleUnauthorizedIfNeeded(result)
+            return@withLock
         }
+        if (result !is ApiResult.Success) return@withLock
+        val reconciled = RoomAlertReconciler.reconcile(this, preferences, result.value)
+        modernBackend = reconciled.modernBackend
+        fastFallback = reconciled.hasActiveThresholdPeer
+    }
 
-        // 2. Reconcile charging state & clear notifications immediately upon unplug
-        result.value.devices.filter { it.id != preferences.deviceId }.forEach { device ->
-            if (!device.charging) {
-                RemoteAlertTracker.stopped(this, device.id, device.sessionId, device.observedAt)
-            } else if (device.batteryLevel >= device.threshold) {
-                fastFallback = true
-                if (device.id in deliveredSourceIds || RemoteAlertTracker.hasRecentThresholdPush(device.id)) return@forEach
-                val age = serverNow - device.lastSeen
-                if (age in 0..REMOTE_STATUS_MAX_AGE_MS) {
-                    RemoteAlertTracker.show(
-                        context = this,
-                        sourceId = device.id,
-                        sourceName = device.name,
-                        level = device.batteryLevel,
-                        threshold = device.threshold,
-                        sessionId = device.sessionId,
-                        revision = device.observedAt,
-                        eventId = "fallback:${device.observedAt}:${localNow / 60_000L}",
-                        sentAt = localNow,
-                        isFallback = true,
-                    )
-                }
+    private fun handleUnauthorizedIfNeeded(error: ApiResult.Error): Boolean {
+        if (error.httpStatus == 401 && error.code == "UNAUTHORIZED") {
+            preferences.leaveRoom()
+            RemoteAlertTracker.clear(this)
+            WatchdogAlarmReceiver.cancel(this)
+            stopSelf()
+            return true
+        }
+        return false
+    }
+
+    private fun acquireShortHandoffWakeLock() {
+        val pm = getSystemService(PowerManager::class.java) ?: return
+        runCatching {
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ChargeLink:RxHandoff").apply {
+                setReferenceCounted(false)
+                acquire(3_000L)
             }
         }
     }
 
-    private suspend fun <T> withBoundedWakeLock(active: Boolean, tag: String, block: suspend () -> T): T {
+    private suspend fun <T> withBoundedWakeLock(
+        active: Boolean,
+        tag: String,
+        timeoutMs: Long = WAKELOCK_TIMEOUT_MS,
+        block: suspend () -> T,
+    ): T {
         if (!active) return block()
         val pm = getSystemService(PowerManager::class.java)
         val wakeLock = runCatching {
             pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag)?.apply {
                 setReferenceCounted(false)
-                acquire(WAKELOCK_TIMEOUT_MS)
+                acquire(timeoutMs)
             }
         }.getOrNull()
         return try {
@@ -485,7 +561,9 @@ class BatteryMonitorService : Service() {
         val openApp = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java),
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val stateText = if (snapshot.charging) {
@@ -508,20 +586,17 @@ class BatteryMonitorService : Service() {
     companion object {
         const val ACTION_REFRESH_CONFIG = "my.fgestudio.chargelink.ACTION_REFRESH_CONFIG"
         const val ACTION_WAKE_POLL = "my.fgestudio.chargelink.ACTION_WAKE_POLL"
-        private const val WATCHDOG_REQUEST_CODE = 202
+        const val ACTION_STOP_MONITOR = "my.fgestudio.chargelink.ACTION_STOP_MONITOR"
+        const val DIRECT_WATCHDOG_MS = 45_000L
+        const val CHARGING_WATCHDOG_MS = 60_000L
+        const val IDLE_WATCHDOG_MS = 15 * 60_000L
         private const val MONITOR_NOTIFICATION_ID = 101
         private const val DISCONNECT_GUARD_MS = 2_500L
         private const val PLUG_IN_DEBOUNCE_MS = 4_000L
         private const val DIRECT_POLL_INTERVAL_MS = 20_000L
-        private const val DIRECT_WATCHDOG_MS = 45_000L
-        private const val CHARGING_WATCHDOG_MS = 60_000L
-        private const val IDLE_WATCHDOG_MS = 15 * 60_000L
         private const val FALLBACK_POLL_INTERVAL_MS = 60_000L
         private const val IDLE_POLL_INTERVAL_MS = 15 * 60_000L
         private const val LEGACY_IDLE_POLL_INTERVAL_MS = 5 * 60_000L
-        private const val REMOTE_STATUS_MAX_AGE_MS = 10 * 60_000L
-        private const val DIRECT_ALERT_MAX_AGE_MS = 15 * 60_000L
-        private const val DIRECT_TEST_ALERT_MAX_AGE_MS = 2 * 60_000L
         private const val WAKELOCK_TIMEOUT_MS = 20_000L
     }
 }

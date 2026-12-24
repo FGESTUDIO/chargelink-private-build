@@ -188,6 +188,7 @@ fun SettingsScreen(
                         color = glass.accent,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
                 OutlinedButton(
@@ -207,6 +208,7 @@ fun SettingsScreen(
                         color = glass.ink,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
             }

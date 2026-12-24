@@ -154,7 +154,10 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.Bottom) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
                     AnimatedContent(
                         targetState = threshold,
                         transitionSpec = {
@@ -170,6 +173,7 @@ fun HomeScreen(
                             fontSize = 36.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-1.2).sp,
+                            maxLines = 1,
                             style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
@@ -179,6 +183,8 @@ fun HomeScreen(
                             text = stringResource(R.string.home_threshold_title),
                             color = glass.inkSecondary,
                             fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                         Text(
                             text = if (monitoring) {
@@ -189,6 +195,8 @@ fun HomeScreen(
                             color = if (monitoring) glass.accent else glass.inkSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -448,6 +456,7 @@ private fun QuickStepPill(
             fontSize = 11.5.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
 }

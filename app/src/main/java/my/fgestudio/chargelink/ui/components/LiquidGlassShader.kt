@@ -83,16 +83,17 @@ half4 main(float2 fragCoord) {
     half4 cG = content.eval(sampleCoord);
     half4 cB = content.eval(clamp(sampleCoord - dispVec, float2(0.5), resolution - float2(0.5)));
 
-    half4 refracted = half4(cR.r, cG.g, cB.b, cG.a);
+    // Preserve strict premultiplied alpha invariant (rgb <= a) to avoid bright rim compositing artifacts
+    half3 dispersedRgb = clamp(half3(cR.r, cG.g, cB.b), half3(0.0), half3(cG.a));
 
-    // Angle-aware top-left optical rim specular reflection
+    // Angle-aware top-left optical rim specular reflection (clamp base >= 0.0001 for GPU pow portability)
     float2 lightDir = normalize(float2(-0.55, -0.83));
-    float directional = pow(clamp(dot(normal, lightDir) * 0.5 + 0.5, 0.0, 1.0), 2.2);
+    float directional = pow(clamp(dot(normal, lightDir) * 0.5 + 0.5, 0.0001, 1.0), 2.2);
     float edgeBand = smoothstep(0.55, 1.0, rimT);
     float fresnel = edgeBand * (0.28 + 0.72 * directional) * specularStrength;
 
-    half3 lit = refracted.rgb + half3(fresnel + touchGlow) * refracted.a;
-    return half4(clamp(lit, half3(0.0), half3(1.0)), refracted.a);
+    half3 lit = dispersedRgb + half3(fresnel + touchGlow) * cG.a;
+    return half4(clamp(lit, half3(0.0), half3(cG.a)), cG.a);
 }
 """
 
@@ -107,8 +108,8 @@ fun Modifier.liquidOpticalRefraction(
     refractionStrength: Float = 3.2f,
     dispersion: Float = 0.85f,
     specularStrength: Float = 0.22f,
-    touchPosition: Offset = Offset.Unspecified,
-    touchStrength: Float = 0f,
+    touchPosition: () -> Offset = { Offset.Unspecified },
+    touchStrength: () -> Float = { 0f },
     enabled: Boolean = true,
 ): Modifier {
     if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -118,16 +119,18 @@ fun Modifier.liquidOpticalRefraction(
     return this.graphicsLayer {
         if (size.width < 12f || size.height < 12f) return@graphicsLayer
         runCatching {
+            val pos = touchPosition()
+            val strength = touchStrength().coerceIn(0f, 1f)
             shader.setFloatUniform("resolution", size.width, size.height)
             shader.setFloatUniform("cornerRadius", cornerRadius.toPx())
             shader.setFloatUniform("bezelWidth", bezelWidth.toPx())
             shader.setFloatUniform("refractionStrength", refractionStrength)
             shader.setFloatUniform("dispersion", dispersion)
             shader.setFloatUniform("specularStrength", specularStrength)
-            val tx = if (touchPosition == Offset.Unspecified) size.width * 0.5f else touchPosition.x
-            val ty = if (touchPosition == Offset.Unspecified) size.height * 0.5f else touchPosition.y
+            val tx = if (pos == Offset.Unspecified) size.width * 0.5f else pos.x
+            val ty = if (pos == Offset.Unspecified) size.height * 0.5f else pos.y
             shader.setFloatUniform("touchPos", tx, ty)
-            shader.setFloatUniform("touchStrength", touchStrength.coerceIn(0f, 1f))
+            shader.setFloatUniform("touchStrength", strength)
             renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
                 .asComposeRenderEffect()
         }

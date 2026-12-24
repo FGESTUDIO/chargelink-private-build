@@ -31,7 +31,8 @@ class ChargeMessagingService : FirebaseMessagingService() {
 
         when (data["type"]) {
             "charge_threshold" -> {
-                if (message.sentTime > 0L && System.currentTimeMillis() - message.sentTime > AlertDeliveryPolicy.MAX_MESSAGE_AGE_MS) return
+                // Rely on FCM's server-enforced 45s TTL rather than raw local-vs-server clock diff
+                // so a receiver phone whose clock is >90s ahead never silently drops 100% of alerts.
                 val eventId = data["eventId"] ?: message.messageId ?: return
                 val isTest = data["testAlert"] == "true" || eventId.startsWith("test-")
                 val level = data["batteryLevel"]?.toIntOrNull()
@@ -41,7 +42,7 @@ class ChargeMessagingService : FirebaseMessagingService() {
                 }
                 val revision = data["observedAt"]?.toLongOrNull()
                     ?: eventId.substringAfterLast(':').toLongOrNull()
-                    ?: message.sentTime
+                    ?: 0L
                 RemoteAlertTracker.show(
                     context = this,
                     sourceId = sourceId,
@@ -52,7 +53,7 @@ class ChargeMessagingService : FirebaseMessagingService() {
                     sessionId = data["sessionId"]?.takeIf { it.isNotBlank() },
                     revision = revision,
                     eventId = eventId,
-                    sentAt = message.sentTime,
+                    sentAt = 0L,
                     test = isTest,
                 )
             }
@@ -60,7 +61,7 @@ class ChargeMessagingService : FirebaseMessagingService() {
                 context = this,
                 sourceId = sourceId,
                 sessionId = data["sessionId"]?.takeIf { it.isNotBlank() },
-                revision = data["observedAt"]?.toLongOrNull() ?: message.sentTime,
+                revision = data["observedAt"]?.toLongOrNull() ?: 0L,
             )
             "status_request" -> reportCurrentStatus(preferences)
         }
@@ -74,6 +75,12 @@ class ChargeMessagingService : FirebaseMessagingService() {
             raw.copy(charging = false)
         } else {
             raw
+        }
+        // Reconcile chargeSessionId in case BatteryMonitorService was killed while plugging/unplugging.
+        if (!safeBattery.charging && preferences.chargeSessionId != null) {
+            preferences.endChargingSession()
+        } else if (safeBattery.charging && preferences.chargeSessionId == null) {
+            preferences.chargeSessionId = java.util.UUID.randomUUID().toString()
         }
         runBlocking(Dispatchers.IO) {
             withTimeoutOrNull(6_000L) {

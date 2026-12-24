@@ -8,6 +8,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.URL
 import kotlin.coroutines.resume
 
@@ -50,7 +53,7 @@ class BackendClient(
     ) { json ->
         PairingResult(
             roomCode = json.getString("roomCode"),
-            authToken = json.getString("authToken"),
+            authToken = sanitizeHeaderToken(json.getString("authToken")),
             maxDevices = json.optInt("maxDevices", 5),
             expiresAt = json.optLong("expiresAt", System.currentTimeMillis() + 10 * 60_000L),
         )
@@ -74,7 +77,7 @@ class BackendClient(
     ) { json ->
         PairingResult(
             roomCode = json.getString("roomCode"),
-            authToken = json.getString("authToken"),
+            authToken = sanitizeHeaderToken(json.getString("authToken")),
             maxDevices = json.optInt("maxDevices", 5),
         )
     }
@@ -113,6 +116,7 @@ class BackendClient(
             .put("deviceIcon", preferences.deviceIcon)
             .put("platform", "android")
             .put("threshold", preferences.threshold)
+            .put("reminderIntervalMinutes", preferences.reminderIntervalMinutes)
             .put("protocolVersion", 3)
             .put("monitorEnabled", preferences.monitorEnabled)
             .put("observedAt", preferences.nextStatusRevision())
@@ -216,8 +220,9 @@ class BackendClient(
                             charging = item.optBoolean("charging", false),
                             lastSeen = item.optLong("lastSeen", 0L),
                             pushReady = item.optBoolean("pushReady", false),
-                            observedAt = item.optLong("observedAt", item.optLong("lastSeen", 0L)),
+                            observedAt = item.optLong("observedAt", 0L),
                             sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
+                            reminderIntervalMinutes = item.optInt("reminderIntervalMinutes", 1).coerceIn(1, 60),
                         ),
                     )
                 }
@@ -288,14 +293,20 @@ class BackendClient(
         try {
             suspendCancellableCoroutine<ApiResult<T>> { cont ->
                 val result: ApiResult<T> = runCatching {
-                    val conn = (URL("$normalizedBaseUrl$path").openConnection() as HttpURLConnection).apply {
+                    val targetUrl = URL("$normalizedBaseUrl$path")
+                    if (!resolvesToPublicIp(targetUrl.host)) {
+                        return@runCatching ApiResult.Error("Blocked private/loopback server host", code = "UNSAFE_SERVER_URL")
+                    }
+                    val safeToken = token?.let(::sanitizeHeaderToken)?.takeIf { it.isNotEmpty() }
+                    val safeAccessKey = sanitizeHeaderToken(accessKey)
+                    val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = method
                         instanceFollowRedirects = false
                         connectTimeout = requestTimeoutMs
                         readTimeout = requestTimeoutMs
-                        token?.let { setRequestProperty("Authorization", "Bearer $it") }
-                        if (includeAccessKey && accessKey.isNotBlank()) {
-                            setRequestProperty("X-Access-Key", accessKey)
+                        safeToken?.let { setRequestProperty("Authorization", "Bearer $it") }
+                        if (includeAccessKey && safeAccessKey.isNotEmpty()) {
+                            setRequestProperty("X-Access-Key", safeAccessKey)
                         }
                         if (body != null) {
                             doOutput = true
@@ -347,7 +358,48 @@ class BackendClient(
     private fun Throwable.userMessage(): String = when (this) {
         is java.net.SocketTimeoutException -> "Connection timed out"
         is java.net.UnknownHostException -> "Cannot reach server"
-        else -> message ?: "Unexpected network error"
+        is IllegalArgumentException -> "Invalid request configuration"
+        else -> "Network request failed"
+    }
+
+    private fun sanitizeHeaderToken(raw: String): String =
+        raw.trim().filter { ch -> ch.code in 0x20..0x7E }
+
+    private fun resolvesToPublicIp(host: String): Boolean {
+        val addresses = InetAddress.getAllByName(host)
+        if (addresses.isEmpty()) return false
+        return addresses.all { addr -> !isPrivateOrNonPublicAddress(addr) }
+    }
+
+    private fun isPrivateOrNonPublicAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isMulticastAddress
+        ) {
+            return true
+        }
+        val bytes = addr.address
+        if (addr is Inet4Address && bytes.size == 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0 || b0 == 10 || b0 == 127) return true
+            if (b0 == 100 && b1 in 64..127) return true // CGNAT 100.64.0.0/10
+            if (b0 == 169 && b1 == 254) return true
+            if (b0 == 172 && b1 in 16..31) return true
+            if (b0 == 192 && b1 == 168) return true
+            if (b0 == 198 && b1 in 18..19) return true // Benchmarking 198.18.0.0/15
+        }
+        if (addr is Inet6Address && bytes.size == 16) {
+            val first = bytes[0].toInt() and 0xFF
+            if ((first and 0xFE) == 0xFC) return true // ULA fc00::/7
+            // IPv4-mapped ::ffff:0:0/96
+            val isV4Mapped = (0..9).all { bytes[it].toInt() == 0 } &&
+                (bytes[10].toInt() and 0xFF) == 0xFF && (bytes[11].toInt() and 0xFF) == 0xFF
+            if (isV4Mapped) {
+                val v4 = InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                return isPrivateOrNonPublicAddress(v4)
+            }
+        }
+        return false
     }
 
     companion object {

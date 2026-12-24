@@ -19,9 +19,23 @@ object MonitorController {
         }
     }
 
+    fun stopGracefully(context: Context) {
+        val appContext = context.applicationContext
+        if (MonitorRuntime.running) {
+            val intent = Intent(appContext, BatteryMonitorService::class.java).apply {
+                action = BatteryMonitorService.ACTION_STOP_MONITOR
+            }
+            val delivered = runCatching { appContext.startService(intent) != null }.getOrDefault(false)
+            if (delivered) return
+        }
+        stop(appContext)
+    }
+
     fun stop(context: Context) {
-        context.applicationContext.stopService(
-            Intent(context.applicationContext, BatteryMonitorService::class.java),
+        val appContext = context.applicationContext
+        WatchdogAlarmReceiver.cancel(appContext)
+        appContext.stopService(
+            Intent(appContext, BatteryMonitorService::class.java),
         )
     }
 }

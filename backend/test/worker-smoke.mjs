@@ -504,4 +504,74 @@ const daPollAfterUnplug = await call(`/v1/rooms/${daRoom.body.roomCode}`, {
 });
 assert.equal(daPollAfterUnplug.body.activeAlerts.length, 0, "activeAlert must clear on unplug");
 
+// 20. Revoked device's pre-generated invite code is invalidated after removeDevice (+ prototype key guard)
+const revRoom = await call("/v1/rooms", {
+  body: { deviceId: "rev-owner", deviceName: "Owner" },
+  ip: "198.51.100.77",
+});
+assert.equal(revRoom.status, 201);
+const revJoinB = await call("/v1/rooms/join", {
+  body: { roomCode: revRoom.body.roomCode, deviceId: "rev-guest", deviceName: "Guest" },
+  ip: "198.51.100.77",
+});
+assert.equal(revJoinB.status, 200);
+// Guest stockpiles an invite code before being removed
+const stockpiledInvite = await call("/v1/rooms/invite", {
+  token: revJoinB.body.authToken,
+  body: { roomCode: revRoom.body.roomCode, deviceId: "rev-guest" },
+  ip: "198.51.100.77",
+});
+assert.equal(stockpiledInvite.status, 201);
+// Owner removes prototype key -> rejected cleanly (404/400, never 200)
+const protoRemove = await call("/v1/devices/remove", {
+  token: revRoom.body.authToken,
+  body: { roomCode: revRoom.body.roomCode, deviceId: "rev-owner", targetDeviceId: "toString" },
+  ip: "198.51.100.77",
+});
+assert.equal(protoRemove.status, 404);
+const protoForbidden = await call("/v1/devices/remove", {
+  token: revRoom.body.authToken,
+  body: { roomCode: revRoom.body.roomCode, deviceId: "rev-owner", targetDeviceId: "__proto__" },
+  ip: "198.51.100.77",
+});
+assert.equal(protoForbidden.status, 400);
+// Owner removes Guest
+const kickGuest = await call("/v1/devices/remove", {
+  token: revRoom.body.authToken,
+  body: { roomCode: revRoom.body.roomCode, deviceId: "rev-owner", targetDeviceId: "rev-guest" },
+  ip: "198.51.100.77",
+});
+assert.equal(kickGuest.status, 200);
+// Guest tries to re-join with stockpiled invite -> MUST fail with 410 PAIRING_EXPIRED
+const replayJoin = await call("/v1/rooms/join", {
+  body: { roomCode: stockpiledInvite.body.inviteCode, deviceId: "rev-guest-2", deviceName: "Attacker" },
+  ip: "198.51.100.78",
+});
+assert.equal(replayJoin.status, 410);
+assert.equal(replayJoin.body.code, "PAIRING_EXPIRED");
+
+// 21. Upfront pairing_fail rate limit blocks even valid access key after 20 failures across rotated IPv6 /64
+resetRuntimeStateForTests();
+const keyedEnv = { CHARGE_ROOMS: env.CHARGE_ROOMS, SERVER_ACCESS_KEY: "CL-StrictKey-2026" };
+for (let i = 0; i < 20; i++) {
+  const wrong = await call("/v1/rooms/join", {
+    targetEnv: keyedEnv,
+    accessKey: "wrong-key",
+    body: { roomCode: "23456789", deviceId: "brute-1", deviceName: "Brute" },
+    ip: `2001:db8:abcd:0001::${(i + 1).toString(16)}`,
+  });
+  assert.equal(wrong.status, 403);
+}
+// 21st request from another host in the SAME /64 with the CORRECT key MUST still be 429 rate-limited upfront
+const blockedValid = await call("/v1/rooms/join", {
+  targetEnv: keyedEnv,
+  accessKey: "CL-StrictKey-2026",
+  body: { roomCode: "23456789", deviceId: "brute-1", deviceName: "Brute" },
+  ip: "2001:db8:abcd:0001::ffff",
+});
+assert.equal(blockedValid.status, 429);
+assert.equal(blockedValid.body.code, "RATE_LIMITED");
+
 console.log("ChargeLink Worker smoke & security tests passed");
+
+

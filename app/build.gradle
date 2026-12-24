@@ -25,8 +25,8 @@ android {
         applicationId 'my.fgestudio.chargelink'
         minSdk 26
         targetSdk 36
-        versionCode 9
-        versionName '2.0.0'
+        versionCode 10
+        versionName '2.0.1'
 
         buildConfigField 'String', 'BACKEND_BASE_URL', '"' + backendUrl + '"'
         buildConfigField 'boolean', 'FIREBASE_CONFIGURED', firebaseConfig.exists().toString()

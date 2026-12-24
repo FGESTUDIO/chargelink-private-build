@@ -28,20 +28,30 @@ struct ContentView: View {
                     headerBar(palette: p)
 
                     if let banner = vm.bannerMessage {
-                        Text(banner)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(vm.bannerIsError ? p.danger : p.accent)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 12)
-                            .background(
-                                (vm.bannerIsError ? p.danger : p.accent).opacity(0.16),
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder((vm.bannerIsError ? p.danger : p.accent).opacity(0.4), lineWidth: 0.8)
-                            )
+                        HStack(spacing: 8) {
+                            Text(banner)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(vm.bannerIsError ? p.danger : p.accent)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                vm.bannerMessage = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(vm.bannerIsError ? p.danger : p.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 12)
+                        .background(
+                            (vm.bannerIsError ? p.danger : p.accent).opacity(0.16),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder((vm.bannerIsError ? p.danger : p.accent).opacity(0.4), lineWidth: 0.8)
+                        )
                     }
 
                     if selectedTab == 0 {
@@ -96,7 +106,9 @@ struct ContentView: View {
         .sheet(isPresented: $showQRShare) {
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let validInvite = vm.activeInvite.flatMap { $0.expiresAt > nowMs ? $0 : nil }
-            let code = validInvite?.inviteCode ?? (vm.paired && vm.remoteDevices.isEmpty && vm.roomCode.count == 8 ? vm.roomCode : nil)
+            let roomCodeUsable = vm.paired && vm.remoteDevices.isEmpty && !vm.pairLocked &&
+                vm.roomCode.count == 8 && (vm.pairingExpiresAt <= 0 || vm.pairingExpiresAt > nowMs)
+            let code = validInvite?.inviteCode ?? (roomCodeUsable ? vm.roomCode : nil)
             QRShareSheet(
                 backendUrl: vm.backendUrl,
                 accessKey: vm.serverAccessKey,
@@ -467,7 +479,9 @@ struct ContentView: View {
             let total = vm.remoteDevices.count + 1
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let validInvite = vm.activeInvite.flatMap { $0.expiresAt > nowMs ? $0 : nil }
-            let visibleCode = validInvite?.inviteCode ?? (vm.remoteDevices.isEmpty ? vm.roomCode : nil)
+            let roomCodeUsable = vm.remoteDevices.isEmpty && !vm.pairLocked &&
+                vm.roomCode.count == 8 && (vm.pairingExpiresAt <= 0 || vm.pairingExpiresAt > nowMs)
+            let visibleCode = validInvite?.inviteCode ?? (roomCodeUsable ? vm.roomCode : nil)
 
             LiquidGlassCard(strong: true) {
                 HStack {
@@ -746,8 +760,9 @@ struct ContentView: View {
                     .frame(height: 18)
                     .accessibilityLabel("FGESTUDIO")
                 Spacer()
+                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0.0"
                 LiquidGlassPill(
-                    label: "v1.0.0",
+                    label: "v\(appVersion)",
                     accent: p.accent
                 )
             }

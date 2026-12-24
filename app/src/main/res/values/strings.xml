@@ -346,4 +346,5 @@
     <string name="qr_confirm_server_title">Switch Server From QR?</string>
     <string name="qr_confirm_server_body">This QR points to a new server (%1$s). Switching will update your server URL and unpair any existing group.</string>
     <string name="qr_confirm_server_apply">Switch &amp; Apply</string>
+    <string name="err_already_paired">Already paired to a group. Unpair first to join another group.</string>
 </resources>

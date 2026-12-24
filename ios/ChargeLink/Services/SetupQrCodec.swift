@@ -40,18 +40,18 @@ enum SetupQrCodec {
         components.scheme = scheme
         components.host = host
 
-        var items: [URLQueryItem] = [URLQueryItem(name: "u", value: normalized)]
+        var queryParts: [String] = ["u=\(encodeQueryValue(normalized))"]
         let cleanKey = accessKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanKey.isEmpty {
-            items.append(URLQueryItem(name: "k", value: String(cleanKey.prefix(maxAccessKeyLength))))
+            queryParts.append("k=\(encodeQueryValue(String(cleanKey.prefix(maxAccessKeyLength))))")
         }
         if let rawCode = pairingCode {
             let cleanCode = sanitizeCode(rawCode)
             if cleanCode.count == 8 {
-                items.append(URLQueryItem(name: "c", value: cleanCode))
+                queryParts.append("c=\(cleanCode)")
             }
         }
-        components.queryItems = items
+        components.percentEncodedQuery = queryParts.joined(separator: "&")
         return components.url?.absoluteString
     }
 
@@ -114,8 +114,14 @@ enum SetupQrCodec {
         return .invalid(.unrecognizedFormat)
     }
 
+    private static func encodeQueryValue(_ value: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?#")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
     private static func sanitizeCode(_ raw: String) -> String {
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        let allowed = CharacterSet(charactersIn: "23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
         return String(
             raw.uppercased().unicodeScalars.filter { allowed.contains($0) }.map { Character($0) }
         )

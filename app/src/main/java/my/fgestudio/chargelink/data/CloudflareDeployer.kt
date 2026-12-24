@@ -57,6 +57,7 @@ object CloudflareDeployer {
     private const val KV_TITLE = "CHARGE_ROOMS"
     private val WORKER_NAME_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     private val SUBDOMAIN_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+    private val TOKEN_REGEX = Regex("^[\\x21-\\x7E]{16,512}$")
 
     fun sanitizeWorkerName(raw: String): String {
         val cleaned = raw.trim().lowercase(Locale.US)
@@ -143,8 +144,8 @@ object CloudflareDeployer {
         onProgress: (String) -> Unit = {},
     ): CloudflareDeployResult = withContext(Dispatchers.IO) {
         val token = request.apiToken.trim()
-        if (token.length < 16) {
-            return@withContext CloudflareDeployResult.Error("Cloudflare API Token 格式无效，请粘贴完整 Token。")
+        if (!TOKEN_REGEX.matches(token)) {
+            return@withContext CloudflareDeployResult.Error("Cloudflare API Token 格式无效，请粘贴不含空格或换行的完整 Token。")
         }
         val workerName = sanitizeWorkerName(request.workerName)
         if (!isValidWorkerName(workerName)) {
@@ -202,7 +203,7 @@ object CloudflareDeployer {
                 newSecrets["FIREBASE_PRIVATE_KEY"] = fb.privateKey
                 overrideNames += listOf("FIREBASE_PROJECT_ID", "FIREBASE_CLIENT_EMAIL", "FIREBASE_PRIVATE_KEY")
             }
-            val trimmedKey = request.accessKey.trim()
+            val trimmedKey = request.accessKey.trim().filter { it.code in 0x20..0x7E }
             if (trimmedKey.isNotEmpty()) {
                 newSecrets["SERVER_ACCESS_KEY"] = trimmedKey
                 overrideNames += "SERVER_ACCESS_KEY"
@@ -254,8 +255,13 @@ object CloudflareDeployer {
                 .put("main_module", "worker.js")
                 .put("compatibility_date", existingSettings?.optString("compatibility_date")?.takeIf { it.isNotBlank() } ?: "2026-08-23")
                 .put("bindings", bindingsArray)
-            if (upgraded) {
+            if (upgraded && existingSettings != null) {
                 metadata.put("keep_bindings", JSONArray().put("kv_namespace").put("plain_text").put("secret_text"))
+                existingSettings.optJSONArray("compatibility_flags")?.let { metadata.put("compatibility_flags", it) }
+                existingSettings.optJSONObject("observability")?.let { metadata.put("observability", it) }
+                if (existingSettings.has("logpush")) metadata.put("logpush", existingSettings.optBoolean("logpush"))
+                existingSettings.optJSONObject("limits")?.let { metadata.put("limits", it) }
+                existingSettings.optString("usage_model").takeIf { it.isNotBlank() }?.let { metadata.put("usage_model", it) }
             }
 
             val uploadPath = if (upgraded) {
@@ -279,12 +285,12 @@ object CloudflareDeployer {
             val workerUrl = "https://$workerName.$subdomain.workers.dev"
             onProgress("5/5 正在验证 $workerUrl/health …")
             var health: HealthStatus? = null
-            repeat(3) { attempt ->
+            for (attempt in 0 until 3) {
                 if (attempt > 0) delay(1_200L)
                 val check = BackendClient(workerUrl, trimmedKey).checkHealth()
                 if (check is ApiResult.Success && check.value.ok) {
                     health = check.value
-                    return@repeat
+                    break
                 }
             }
 
@@ -294,8 +300,13 @@ object CloudflareDeployer {
                 firebaseConfigured = health?.firebaseConfigured ?: (request.firebaseAccount != null),
                 accessKeyRequired = health?.accessKeyRequired ?: trimmedKey.isNotEmpty(),
             )
-        } catch (e: Exception) {
-            CloudflareDeployResult.Error(e.message ?: "部署失败，请检查网络和 Cloudflare API Token 权限。")
+        } catch (e: CfApiException) {
+            CloudflareDeployResult.Error(e.message ?: "Cloudflare API 请求失败，请检查权限。")
+        } catch (e: IllegalStateException) {
+            CloudflareDeployResult.Error(e.message ?: "部署失败，请检查 Cloudflare API Token 权限。")
+        } catch (_: Exception) {
+            // Never echo raw runtime exceptions (e.g. OkHttp header validation errors) that could contain API tokens.
+            CloudflareDeployResult.Error("部署失败，请检查网络连接和 Cloudflare API Token 格式与权限。")
         }
     }
 

@@ -1,5 +1,6 @@
 package my.fgestudio.chargelink.notifications
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -30,6 +31,7 @@ object NotificationChannels {
                 ).apply {
                     description = context.getString(R.string.alert_channel_desc)
                     enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },
             ),
         )
