@@ -1,13 +1,5 @@
 package my.fgestudio.chargelink.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,13 +15,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -39,11 +30,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.BatterySnapshot
 import my.fgestudio.chargelink.data.RemoteDevice
+import my.fgestudio.chargelink.ui.components.CraftGlassButton
+import my.fgestudio.chargelink.ui.components.CraftShimmerButton
+import my.fgestudio.chargelink.ui.components.DeviceLinkBeamCard
 import my.fgestudio.chargelink.ui.components.EnergyRingHero
 import my.fgestudio.chargelink.ui.components.GlassSectionHeader
 import my.fgestudio.chargelink.ui.components.LiquidGlassCard
@@ -51,12 +46,16 @@ import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.LiquidSegmentedBar
 import my.fgestudio.chargelink.ui.components.LiquidThresholdSlider
 import my.fgestudio.chargelink.ui.components.LiquidToggle
+import my.fgestudio.chargelink.ui.components.NumberTickerText
 import my.fgestudio.chargelink.ui.components.PeerDeviceItem
+import my.fgestudio.chargelink.ui.components.StaggeredCraftItem
+import my.fgestudio.chargelink.ui.components.deviceIconVector
 import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 
 @Composable
 fun HomeScreen(
+    localDeviceName: String,
     battery: BatterySnapshot,
     threshold: Int,
     reminderIntervalMinutes: Int,
@@ -78,307 +77,320 @@ fun HomeScreen(
     onOpenSettingsTab: () -> Unit,
 ) {
     val glass = LocalGlassPalette.current
+    val reached = battery.charging && battery.level >= threshold
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        EnergyRingHero(
-            battery = battery,
-            threshold = threshold,
-            reminderIntervalMinutes = reminderIntervalMinutes,
-            monitoring = monitoring,
-            onTapRing = { onToggleMonitoring(!monitoring) },
-        )
+        StaggeredCraftItem(index = 0) {
+            EnergyRingHero(
+                battery = battery,
+                threshold = threshold,
+                reminderIntervalMinutes = reminderIntervalMinutes,
+                monitoring = monitoring,
+                onTapRing = { onToggleMonitoring(!monitoring) },
+            )
+        }
+
+        // Magic UI AnimatedBeam visualizer bridging This Device -> Paired Peer(s)
+        StaggeredCraftItem(index = 1) {
+            val primaryPeer = remoteDevices.firstOrNull()
+            val peerSummary = when {
+                !paired -> stringResource(R.string.status_unpaired)
+                primaryPeer != null && remoteDevices.size == 1 -> primaryPeer.name
+                remoteDevices.isNotEmpty() -> "${primaryPeer!!.name} +${remoteDevices.size - 1}"
+                else -> stringResource(R.string.home_peers_title)
+            }
+            DeviceLinkBeamCard(
+                localName = localDeviceName,
+                localLevel = battery.level,
+                localCharging = battery.charging,
+                localReached = reached,
+                paired = paired,
+                peerCount = remoteDevices.size,
+                peerSummary = peerSummary,
+                peerIcon = primaryPeer?.let { deviceIconVector(it.icon) } ?: Icons.Rounded.Devices,
+                onClick = onOpenDevicesTab,
+            )
+        }
 
         // Clean interactive 3-step Quick-Start strip shown until setup is finished
         if (!serverConfigured || !paired || !chargeNotificationsReady) {
-            LiquidGlassCard(strong = true, contentPadding = 16.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(R.string.quickstart_title),
-                        color = glass.ink,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = stringResource(R.string.quickstart_guide_link),
-                        color = glass.accent,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(glass.accentContainer)
-                            .liquidPressable(onClick = onOpenGuide)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
+            StaggeredCraftItem(index = 2) {
+                LiquidGlassCard(strong = true, contentPadding = 16.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.quickstart_title),
+                            color = glass.ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.quickstart_guide_link),
+                            color = glass.accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(glass.accentContainer)
+                                .liquidPressable(onClick = onOpenGuide)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    QuickStepPill(
-                        step = 1,
-                        label = stringResource(R.string.quickstart_step_server),
-                        done = serverConfigured,
-                        active = !serverConfigured,
-                        onClick = onOpenServerSetup,
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickStepPill(
-                        step = 2,
-                        label = stringResource(R.string.quickstart_step_pair),
-                        done = paired,
-                        active = serverConfigured && !paired,
-                        onClick = onOpenDevicesTab,
-                        modifier = Modifier.weight(1f),
-                    )
-                    QuickStepPill(
-                        step = 3,
-                        label = stringResource(R.string.quickstart_step_notif),
-                        done = chargeNotificationsReady,
-                        active = serverConfigured && paired && !chargeNotificationsReady,
-                        onClick = onOpenSettingsTab,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        QuickStepPill(
+                            step = 1,
+                            label = stringResource(R.string.quickstart_step_server),
+                            done = serverConfigured,
+                            active = !serverConfigured,
+                            onClick = onOpenServerSetup,
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuickStepPill(
+                            step = 2,
+                            label = stringResource(R.string.quickstart_step_pair),
+                            done = paired,
+                            active = serverConfigured && !paired,
+                            onClick = onOpenDevicesTab,
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuickStepPill(
+                            step = 3,
+                            label = stringResource(R.string.quickstart_step_notif),
+                            done = chargeNotificationsReady,
+                            active = serverConfigured && paired && !chargeNotificationsReady,
+                            onClick = onOpenSettingsTab,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
 
         // Tactile Target Threshold & Repeat Interval Card
-        LiquidGlassCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    AnimatedContent(
-                        targetState = threshold,
-                        transitionSpec = {
-                            val dir = if (targetState > initialState) 1 else -1
-                            (fadeIn(tween(140)) + slideInVertically { dir * it / 3 })
-                                .togetherWith(fadeOut(tween(110)) + slideOutVertically { -dir * it / 3 })
-                        },
-                        label = "threshold_roll",
-                    ) { value ->
-                        Text(
-                            text = "$value%",
-                            color = glass.ink,
-                            fontSize = 36.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-1.2).sp,
-                            maxLines = 1,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.padding(bottom = 5.dp)) {
-                        Text(
-                            text = stringResource(R.string.home_threshold_title),
-                            color = glass.inkSecondary,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (monitoring) {
-                                stringResource(R.string.home_monitor_on)
-                            } else {
-                                stringResource(R.string.home_monitor_off)
-                            },
-                            color = if (monitoring) glass.accent else glass.inkSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                LiquidToggle(
-                    checked = monitoring,
-                    onCheckedChange = onToggleMonitoring,
-                )
-            }
-
-            // Sliding Liquid Glass preset bar
-            val presets = listOf(80, 85, 90, 95, 100)
-            if (threshold in presets) {
-                LiquidSegmentedBar(
-                    options = presets.map { it to "$it%" },
-                    selected = threshold,
-                    onSelect = { preset ->
-                        onThresholdPreview(preset)
-                        onThresholdCommit(preset)
-                    },
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    presets.forEach { preset ->
-                        val shape = RoundedCornerShape(13.dp)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(shape)
-                                .background(glass.chipFill)
-                                .border(0.8.dp, glass.divider, shape)
-                                .liquidPressable(
-                                    onClick = {
-                                        onThresholdPreview(preset)
-                                        onThresholdCommit(preset)
-                                    },
-                                )
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "$preset%",
-                                color = glass.inkSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                    }
-                }
-            }
-
-            LiquidThresholdSlider(
-                value = threshold,
-                onValuePreview = onThresholdPreview,
-                onValueCommit = onThresholdCommit,
-            )
-
-            // Sliding Liquid Glass repeat-interval bar
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        StaggeredCraftItem(index = 3) {
+            LiquidGlassCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalAlignment = Alignment.Bottom,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = glass.inkSecondary,
-                            modifier = Modifier.size(14.dp),
+                        NumberTickerText(
+                            value = threshold,
+                            suffix = "%",
+                            color = glass.ink,
+                            fontSize = 36.sp,
+                            letterSpacing = (-1.2).sp,
                         )
-                        Text(
-                            text = stringResource(R.string.home_repeat_label),
-                            color = glass.inkSecondary,
-                            fontSize = 12.sp,
-                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.padding(bottom = 5.dp)) {
+                            Text(
+                                text = stringResource(R.string.home_threshold_title),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (monitoring) {
+                                    stringResource(R.string.home_monitor_on)
+                                } else {
+                                    stringResource(R.string.home_monitor_off)
+                                },
+                                color = if (monitoring) glass.accent else glass.inkSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    LiquidGlassPill(
-                        label = stringResource(R.string.interval_pill, reminderIntervalMinutes),
-                        icon = Icons.Rounded.Schedule,
-                        accent = glass.inkSecondary,
-                        container = glass.chipFill,
+                    LiquidToggle(
+                        checked = monitoring,
+                        onCheckedChange = onToggleMonitoring,
                     )
                 }
-                val intervalOptions = listOf(1, 2, 3, 5).map { m ->
-                    m to stringResource(R.string.interval_short, m)
+
+                // Sliding Liquid Glass preset bar
+                val presets = listOf(80, 85, 90, 95, 100)
+                if (threshold in presets) {
+                    LiquidSegmentedBar(
+                        options = presets.map { it to "$it%" },
+                        selected = threshold,
+                        onSelect = { preset ->
+                            onThresholdPreview(preset)
+                            onThresholdCommit(preset)
+                        },
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        presets.forEach { preset ->
+                            val shape = RoundedCornerShape(13.dp)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(shape)
+                                    .background(glass.chipFill)
+                                    .border(0.8.dp, glass.divider, shape)
+                                    .liquidPressable(
+                                        onClick = {
+                                            onThresholdPreview(preset)
+                                            onThresholdCommit(preset)
+                                        },
+                                    )
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "$preset%",
+                                    color = glass.inkSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
+                    }
                 }
-                LiquidSegmentedBar(
-                    options = intervalOptions,
-                    selected = reminderIntervalMinutes,
-                    onSelect = onReminderIntervalChange,
+
+                LiquidThresholdSlider(
+                    value = threshold,
+                    onValuePreview = onThresholdPreview,
+                    onValueCommit = onThresholdCommit,
                 )
+
+                // Sliding Liquid Glass repeat-interval bar
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = glass.inkSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.home_repeat_label),
+                                color = glass.inkSecondary,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        LiquidGlassPill(
+                            label = stringResource(R.string.interval_pill, reminderIntervalMinutes),
+                            icon = Icons.Rounded.Schedule,
+                            accent = glass.inkSecondary,
+                            container = glass.chipFill,
+                        )
+                    }
+                    val intervalOptions = listOf(1, 2, 3, 5).map { m ->
+                        m to stringResource(R.string.interval_short, m)
+                    }
+                    LiquidSegmentedBar(
+                        options = intervalOptions,
+                        selected = reminderIntervalMinutes,
+                        onSelect = onReminderIntervalChange,
+                    )
+                }
             }
         }
 
         // Paired Devices Overview Card
-        LiquidGlassCard {
-            val subtitle = when {
-                !serverConfigured -> stringResource(R.string.home_peers_need_server)
-                !paired -> stringResource(R.string.home_peers_unpaired)
-                !monitoring -> stringResource(R.string.home_peers_paused)
-                monitorHealthy -> stringResource(R.string.home_peers_healthy)
-                else -> stringResource(R.string.home_peers_check_settings)
-            }
-            GlassSectionHeader(
-                title = stringResource(R.string.home_peers_title),
-                subtitle = subtitle,
-                trailing = if (paired && monitoring) {
-                    {
-                        LiquidGlassPill(
-                            label = if (monitorHealthy) {
-                                stringResource(R.string.pill_live)
-                            } else {
-                                stringResource(R.string.pill_check)
-                            },
-                            accent = if (monitorHealthy) glass.accent else glass.warning,
-                            container = if (monitorHealthy) glass.accentContainer else glass.warningSurface,
-                            showDot = true,
-                        )
-                    }
-                } else null,
-            )
-
-            if (paired && remoteDevices.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    remoteDevices.forEach { device ->
-                        PeerDeviceItem(device = device, nowMs = nowMs)
-                    }
+        StaggeredCraftItem(index = 4) {
+            LiquidGlassCard {
+                val subtitle = when {
+                    !serverConfigured -> stringResource(R.string.home_peers_need_server)
+                    !paired -> stringResource(R.string.home_peers_unpaired)
+                    !monitoring -> stringResource(R.string.home_peers_paused)
+                    monitorHealthy -> stringResource(R.string.home_peers_healthy)
+                    else -> stringResource(R.string.home_peers_check_settings)
                 }
-            } else {
-                Text(
-                    text = if (paired) {
-                        stringResource(R.string.home_peers_waiting)
-                    } else {
-                        stringResource(R.string.home_peers_intro)
-                    },
-                    color = glass.inkSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
+                GlassSectionHeader(
+                    title = stringResource(R.string.home_peers_title),
+                    subtitle = subtitle,
+                    trailing = if (paired && monitoring) {
+                        {
+                            LiquidGlassPill(
+                                label = if (monitorHealthy) {
+                                    stringResource(R.string.pill_live)
+                                } else {
+                                    stringResource(R.string.pill_check)
+                                },
+                                accent = if (monitorHealthy) glass.accent else glass.warning,
+                                container = if (monitorHealthy) glass.accentContainer else glass.warningSurface,
+                                showDot = true,
+                            )
+                        }
+                    } else null,
                 )
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onOpenDevicesTab,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, glass.divider),
-                ) {
+                if (paired && remoteDevices.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        remoteDevices.forEach { device ->
+                            PeerDeviceItem(device = device, nowMs = nowMs)
+                        }
+                    }
+                } else {
                     Text(
                         text = if (paired) {
-                            stringResource(R.string.home_btn_manage_devices)
+                            stringResource(R.string.home_peers_waiting)
                         } else {
-                            stringResource(R.string.home_btn_pair_now)
+                            stringResource(R.string.home_peers_intro)
                         },
-                        color = glass.ink,
-                        fontWeight = FontWeight.SemiBold,
+                        color = glass.inkSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                     )
                 }
-                if ((paired && monitoring && !monitorHealthy) || !firebaseConfigured) {
-                    Button(
-                        onClick = onOpenSettingsTab,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = glass.warningSurface,
-                            contentColor = glass.warning,
-                        ),
-                    ) {
-                        Text(
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (paired) {
+                        CraftGlassButton(
+                            text = stringResource(R.string.home_btn_manage_devices),
+                            icon = Icons.Rounded.Devices,
+                            onClick = onOpenDevicesTab,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        CraftShimmerButton(
+                            text = stringResource(R.string.home_btn_pair_now),
+                            icon = Icons.Rounded.Devices,
+                            onClick = onOpenDevicesTab,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if ((paired && monitoring && !monitorHealthy) || !firebaseConfigured) {
+                        CraftGlassButton(
                             text = stringResource(R.string.home_btn_diagnose),
-                            fontWeight = FontWeight.SemiBold,
+                            icon = Icons.Rounded.Build,
+                            accent = glass.warning,
+                            tintSurface = glass.warningSurface,
+                            borderColor = glass.warning.copy(alpha = 0.40f),
+                            onClick = onOpenSettingsTab,
                         )
                     }
                 }
@@ -456,7 +468,7 @@ private fun QuickStepPill(
             fontSize = 11.5.sp,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

@@ -644,6 +644,7 @@ fun ChargeLinkApp(
                 ) { tab ->
                     when (tab) {
                         0 -> HomeScreen(
+                            localDeviceName = deviceNameDraft.trim().ifEmpty { Build.MODEL.orEmpty().ifBlank { "Android" } },
                             battery = battery,
                             threshold = threshold,
                             reminderIntervalMinutes = reminderIntervalMinutes,

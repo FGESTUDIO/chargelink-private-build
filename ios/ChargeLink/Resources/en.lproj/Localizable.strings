@@ -91,7 +91,7 @@
 "health_notif_blocked" = "Notifications are disabled in iOS Settings";
 "health_btn_local_test" = "Local Test";
 "about_title" = "About ChargeLink";
-"about_version_ios" = "Version 2.1.0 · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT";
+"about_version_ios" = "Version 2.2.0 · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT";
 "about_desc_1" = "Works across Android and Apple devices over Wi-Fi or cellular — no shared LAN needed.";
 "about_desc_2" = "ChargeLink alerts you to unplug manually to prevent overcharging.";
 
