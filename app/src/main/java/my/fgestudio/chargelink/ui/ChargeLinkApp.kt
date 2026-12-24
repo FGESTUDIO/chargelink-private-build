@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -91,11 +92,14 @@ import my.fgestudio.chargelink.monitor.MonitorRuntime
 import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
 import my.fgestudio.chargelink.notifications.RemoteAlertTracker
 import my.fgestudio.chargelink.notifications.RoomAlertReconciler
+import my.fgestudio.chargelink.ui.components.CraftMotion
 import my.fgestudio.chargelink.ui.components.LiquidGlassBackground
 import my.fgestudio.chargelink.ui.components.LiquidGlassDock
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
+import my.fgestudio.chargelink.ui.components.LiquidSonnerToast
 import my.fgestudio.chargelink.ui.components.LocalContentHazeState
 import my.fgestudio.chargelink.ui.components.liquidPressable
+import my.fgestudio.chargelink.ui.components.rememberReducedMotion
 import my.fgestudio.chargelink.ui.qr.QrCodeUtils
 import my.fgestudio.chargelink.ui.screens.DevicesScreen
 import my.fgestudio.chargelink.ui.screens.HomeScreen
@@ -535,12 +539,7 @@ fun ChargeLinkApp(
         }
     }
 
-    LaunchedEffect(messageId) {
-        if (message != null && !messageIsError) {
-            delay(5_000L)
-            message = null
-        }
-    }
+    val reducedMotion = rememberReducedMotion()
 
     LaunchedEffect(monitoring, selectedTab, paired, activeInvite, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -625,51 +624,21 @@ fun ChargeLinkApp(
                     }
                 }
 
-                // Dismissable Liquid Glass toast banner
-                AnimatedVisibility(
-                    visible = message != null,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                ) {
-                    val toastShape = RoundedCornerShape(16.dp)
-                    val accent = if (messageIsError) glass.danger else glass.accent
-                    val bg = if (messageIsError) glass.dangerSurface else glass.accentContainer
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(toastShape)
-                            .background(bg)
-                            .border(0.8.dp, accent.copy(alpha = 0.45f), toastShape)
-                            .padding(start = 15.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = message.orEmpty(),
-                            color = accent,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f).padding(vertical = 4.dp),
-                        )
-                        IconButton(
-                            onClick = { message = null },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.common_cancel),
-                                tint = accent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        val dir = if (targetState > initialState) 1 else -1
-                        (fadeIn(tween(220)) + slideInHorizontally(tween(240)) { dir * it / 8 })
-                            .togetherWith(fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { -dir * it / 10 })
+                        if (reducedMotion) {
+                            fadeIn(tween(1)).togetherWith(fadeOut(tween(1)))
+                        } else {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (fadeIn(CraftMotion.enterSpec()) +
+                                scaleIn(CraftMotion.enterSpec(), initialScale = 0.985f) +
+                                slideInHorizontally(CraftMotion.enterSpec()) { dir * it / 10 })
+                                .togetherWith(
+                                    fadeOut(CraftMotion.exitSpec()) +
+                                        slideOutHorizontally(CraftMotion.exitSpec()) { -dir * it / 14 },
+                                )
+                        }
                     },
                     label = "tab_content_transition",
                 ) { tab ->
@@ -951,6 +920,14 @@ fun ChargeLinkApp(
                 selectedTab = selectedTab,
                 onSelect = { selectedTab = it },
                 modifier = Modifier.align(Alignment.BottomCenter),
+            )
+
+            LiquidSonnerToast(
+                message = message,
+                messageId = messageId,
+                isError = messageIsError,
+                onDismiss = { message = null },
+                modifier = Modifier.align(Alignment.TopCenter),
             )
         }
     }

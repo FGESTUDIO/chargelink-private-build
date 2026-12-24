@@ -140,18 +140,16 @@ val LocalContentHazeState = compositionLocalOf<HazeState?> { null }
 fun Modifier.liquidPressable(
     onClick: () -> Unit,
     enabled: Boolean = true,
-    pressedScale: Float = 0.968f,
+    pressedScale: Float = CraftMotion.PRESS_SCALE,
     haptic: Boolean = true,
 ): Modifier {
     val haptics = LocalHapticFeedback.current
+    val reducedMotion = rememberReducedMotion()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.62f,
-            stiffness = Spring.StiffnessMedium,
-        ),
+        targetValue = if (pressed && enabled && !reducedMotion) pressedScale else 1f,
+        animationSpec = CraftMotion.tactileSpring(reducedMotion),
         label = "liquid_press_scale",
     )
     return this
