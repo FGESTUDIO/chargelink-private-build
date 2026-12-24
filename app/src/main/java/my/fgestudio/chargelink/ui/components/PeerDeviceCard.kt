@@ -60,16 +60,21 @@ fun PeerDeviceItem(
     onRemove: (() -> Unit)? = null,
 ) {
     val glass = LocalGlassPalette.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val reached = device.charging && device.batteryLevel >= device.threshold
-    val relative = if (device.lastSeen > 0L) {
-        DateUtils.getRelativeTimeSpanString(
+    val relative = when {
+        device.lastSeen <= 0L -> stringResource(R.string.device_never_synced)
+        nowMs - device.lastSeen >= 7L * DateUtils.DAY_IN_MILLIS -> DateUtils.formatDateTime(
+            context,
+            device.lastSeen,
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
+        )
+        else -> DateUtils.getRelativeTimeSpanString(
             device.lastSeen,
             nowMs,
             DateUtils.MINUTE_IN_MILLIS,
             DateUtils.FORMAT_ABBREV_RELATIVE,
         ).toString()
-    } else {
-        stringResource(R.string.device_never_synced)
     }
     val stale = device.lastSeen <= 0L || nowMs - device.lastSeen > STALE_THRESHOLD_MS
 
@@ -218,7 +223,12 @@ fun PeerDeviceItem(
             )
         }
 
-        // Sleek battery bar with threshold tick marker
+        // Sleek battery bar with smooth spring fill and threshold tick marker
+        val animatedBatteryRatio = androidx.compose.animation.core.animateFloatAsState(
+            targetValue = (device.batteryLevel / 100f).coerceIn(0f, 1f),
+            animationSpec = CraftMotion.tactileSpring(rememberReducedMotion()),
+            label = "peer_battery_fill",
+        ).value
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -232,7 +242,7 @@ fun PeerDeviceItem(
                 size = Size(size.width, h),
                 cornerRadius = r,
             )
-            val fillWidth = (size.width * (device.batteryLevel / 100f)).coerceIn(0f, size.width)
+            val fillWidth = (size.width * animatedBatteryRatio).coerceIn(0f, size.width)
             if (fillWidth > 0f) {
                 val barBrush = when {
                     reached -> Brush.horizontalGradient(listOf(glass.warning, Color(0xFFFFD580)))

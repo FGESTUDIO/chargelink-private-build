@@ -91,7 +91,7 @@
 "health_notif_blocked" = "通知权限未开启，请前往系统设置允许";
 "health_btn_local_test" = "本机测试通知";
 "about_title" = "关于充电互联";
-"about_version_ios" = "版本 2.0.1 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
+"about_version_ios" = "版本 2.1.0 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
 "about_desc_1" = "支持 Android 与 Apple 跨平台互联，设备联网即可，无需同一 Wi-Fi。";
 "about_desc_2" = "本应用用于提醒你手动拔掉电源防止过充。";
 

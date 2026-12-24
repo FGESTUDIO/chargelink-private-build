@@ -308,11 +308,11 @@
 
     <!-- App 内原生一键部署 / 升级 Worker 与免 Firebase 直连模式 -->
     <string name="device_direct_ready">直连通道在线</string>
-    <string name="devices_direct_mode_banner">⚡ 免 Firebase 直连提醒已启用：无需重新打包也能收发跨设备提醒（请保持后台守护开启，约 20 秒内送达）。如需原生系统推送，按教程填 Firebase 后打包即可。</string>
+    <string name="devices_direct_mode_banner">免 Firebase 直连提醒已启用：无需重新打包也能收发跨设备提醒（请保持后台守护开启，约 20 秒内送达）。如需原生系统推送，按教程填 Firebase 后打包即可。</string>
     <string name="msg_test_queued_direct">测试提醒已通过直连通道下发给 %1$d 台设备（约 20 秒内响铃）</string>
     <string name="msg_status_refreshed_direct">已同步云端最新状态（免 Firebase 直连模式）</string>
-    <string name="deploy_btn_entry">☁️ App 内一键部署 / 升级 Worker</string>
-    <string name="deploy_btn_upgrade">☁️ 一键升级 / 重新部署 Worker</string>
+    <string name="deploy_btn_entry">App 内一键部署 / 升级 Worker</string>
+    <string name="deploy_btn_upgrade">一键升级 / 重新部署 Worker</string>
     <string name="deploy_dialog_title">App 内一键部署 / 升级 Worker</string>
     <string name="deploy_dialog_subtitle">无需进网页粘贴代码！自动建 CHARGE_ROOMS 数据库或无损升级你原有的 Worker（自动保留旧密钥与配对数据）。</string>
     <string name="deploy_btn_get_token">去 Cloudflare 生成 API Token（选 Edit Cloudflare Workers 模板）</string>

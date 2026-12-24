@@ -308,11 +308,11 @@
 
     <!-- In-App 1-Click Cloudflare Worker Deploy / Upgrade & Direct-Poll Mode -->
     <string name="device_direct_ready">Direct link active</string>
-    <string name="devices_direct_mode_banner">⚡ Firebase-free Direct Alert mode active: alerts &amp; unplug cancels work right out of the box (~20s poll while background monitor is on). Add Firebase later anytime for instant FCM wake-ups.</string>
+    <string name="devices_direct_mode_banner">Firebase-free Direct Alert mode active: alerts &amp; unplug cancels work right out of the box (~20s poll while background monitor is on). Add Firebase later anytime for instant FCM wake-ups.</string>
     <string name="msg_test_queued_direct">Test alert queued via Direct Link for %1$d device(s) (~20s delivery)</string>
     <string name="msg_status_refreshed_direct">Synced latest cloud status (Direct Link mode)</string>
-    <string name="deploy_btn_entry">☁️ 1-Click Deploy / Upgrade Worker In-App</string>
-    <string name="deploy_btn_upgrade">☁️ Upgrade / Redeploy Worker In-App</string>
+    <string name="deploy_btn_entry">1-Click Deploy / Upgrade Worker In-App</string>
+    <string name="deploy_btn_upgrade">Upgrade / Redeploy Worker In-App</string>
     <string name="deploy_dialog_title">In-App Worker Deploy &amp; Upgrade</string>
     <string name="deploy_dialog_subtitle">No dashboard copy-paste needed! Auto-creates CHARGE_ROOMS KV or safely upgrades your existing Worker while preserving all KV data &amp; secrets.</string>
     <string name="deploy_btn_get_token">Create Cloudflare API Token (Edit Cloudflare Workers template)</string>
