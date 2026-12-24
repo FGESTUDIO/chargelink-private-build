@@ -81,7 +81,7 @@ fun PeerDeviceItem(
     val iconBg = when {
         reached -> glass.warningSurface
         device.charging -> glass.accentContainer
-        else -> if (glass.isDark) Color(0x1EFFFFFF) else Color(0x140D1F19)
+        else -> glass.chipFill
     }
 
     val shape = RoundedCornerShape(18.dp)
@@ -89,7 +89,7 @@ fun PeerDeviceItem(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (glass.isDark) Color(0x1AFFFFFF) else Color(0x88FFFFFF))
+            .background(if (glass.isDark) Color(0x16FFFFFF) else Color(0x99FFFFFF))
             .border(
                 width = 0.8.dp,
                 color = if (reached) glass.warning.copy(alpha = 0.45f) else glass.divider,
@@ -107,7 +107,7 @@ fun PeerDeviceItem(
                 modifier = Modifier
                     .size(38.dp)
                     .background(iconBg, CircleShape)
-                    .border(0.8.dp, iconAccent.copy(alpha = 0.35f), CircleShape),
+                    .border(0.75.dp, iconAccent.copy(alpha = 0.30f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -151,6 +151,7 @@ fun PeerDeviceItem(
                 color = if (reached) glass.warning else glass.ink,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
+                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
             )
 
             if (onRemove != null) {
@@ -183,6 +184,7 @@ fun PeerDeviceItem(
             val channelLabel = when {
                 device.pushReady -> stringResource(R.string.device_push_ready)
                 !stale -> stringResource(R.string.device_direct_ready)
+                !my.fgestudio.chargelink.BuildConfig.FIREBASE_CONFIGURED -> stringResource(R.string.device_direct_offline)
                 else -> stringResource(R.string.device_push_pending)
             }
             Text(
@@ -204,7 +206,7 @@ fun PeerDeviceItem(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (glass.isDark) Color(0x22FFFFFF) else Color(0x140D1F19))
+                    .background(glass.chipFill)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
             Text(
@@ -212,6 +214,7 @@ fun PeerDeviceItem(
                 color = glass.inkSecondary,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
+                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
             )
         }
 
@@ -225,16 +228,16 @@ fun PeerDeviceItem(
             val h = size.height
             val r = CornerRadius(h / 2f, h / 2f)
             drawRoundRect(
-                color = if (glass.isDark) Color(0x28FFFFFF) else Color(0x1A0D1F19),
+                color = glass.sliderTrack,
                 size = Size(size.width, h),
                 cornerRadius = r,
             )
             val fillWidth = (size.width * (device.batteryLevel / 100f)).coerceIn(0f, size.width)
             if (fillWidth > 0f) {
                 val barBrush = when {
-                    reached -> Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFFDE68A)))
+                    reached -> Brush.horizontalGradient(listOf(glass.warning, Color(0xFFFFD580)))
                     device.charging -> Brush.horizontalGradient(listOf(glass.energyEnd, glass.energyMid, glass.energyStart))
-                    else -> Brush.horizontalGradient(listOf(glass.inkSecondary.copy(alpha = 0.6f), glass.inkSecondary))
+                    else -> Brush.horizontalGradient(listOf(glass.inkSecondary.copy(alpha = 0.55f), glass.inkSecondary))
                 }
                 drawRoundRect(
                     brush = barBrush,
@@ -244,7 +247,7 @@ fun PeerDeviceItem(
             }
             val markerX = (size.width * (device.threshold / 100f)).coerceIn(3f, size.width - 3f)
             drawLine(
-                color = if (glass.isDark) Color.White else Color(0xFF0D1F19),
+                color = if (glass.isDark) Color.White else glass.ink,
                 start = Offset(markerX, 0f),
                 end = Offset(markerX, h),
                 strokeWidth = 2.dp.toPx(),

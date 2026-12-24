@@ -86,6 +86,16 @@ private val THIRD_PARTY_LICENSES = listOf(
         license = "Apache-2.0",
     ),
     ThirdPartyLicenseEntry(
+        name = "Haze (chrisbanes/haze)",
+        detail = "Chris Banes · Real-time GPU backdrop blur for Jetpack Compose",
+        license = "Apache-2.0",
+    ),
+    ThirdPartyLicenseEntry(
+        name = "AGSL Liquid Glass Refraction Optics",
+        detail = "Inspired by Kyant0/AndroidLiquidGlass SDF lensing · Native Android 13+ AGSL",
+        license = "Apache-2.0",
+    ),
+    ThirdPartyLicenseEntry(
         name = "ZXing & ZXing Android Embedded",
         detail = "ZXing Authors & JourneyApps · Offline QR encode/scan",
         license = "Apache-2.0",

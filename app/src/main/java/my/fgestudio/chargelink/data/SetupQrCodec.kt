@@ -39,7 +39,7 @@ object SetupQrCodec {
     private const val SCHEME = "chargelink"
     private const val HOST = "setup"
     private const val MAX_ACCESS_KEY_LENGTH = 256
-    private val CODE_REGEX = Regex("^[A-Z0-9]{8}$")
+    private val CODE_REGEX = Regex("^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$")
 
     fun encode(
         backendUrl: String,

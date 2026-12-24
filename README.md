@@ -27,9 +27,10 @@ When any of your phones or tablets reaches your custom battery target (50%–100
 - **Anti-Phantom-Alert Hardening**: 4-second power-stability debounce (filters wall-switch & GaN charger capacitor flickers), `DISCHARGING` hardware check, priority unplug stop-sync, and Cloudflare KV propagation grace window.
 - **Instant Stop on Unplug + Quick Actions**: Repeats on your chosen interval (1 / 2 / 3 / 5 min) until power is disconnected, then cancels active alerts across peers automatically. Notification buttons let you **Snooze 10m** or **Mute this charge**.
 - **Native Apple Lock-Screen Automation (iOS)**: Exposes native `AppIntents` (`Sync ChargeLink Battery` & `Notify ChargeLink Unplugged`) for 1-tap Apple Shortcuts Personal Automations — giving iOS zero-drain, instant lock-screen alerts to Android/iOS peers.
-- **Liquid Glass Energy Dashboard**: Jetpack Compose Material 3 (Android) & SwiftUI native iOS 26 **`.glassEffect` / `GlassEffectContainer`** (with automatic `.ultraThinMaterial` fallback on iOS 17–18), glowing battery ring with target-threshold tick marker, floating Liquid Glass dock, and adaptive Dark/Light/System themes.
+- **v2.0.0 Optical Liquid Glass & Tactile Motion**: Powered on Android by **[chrisbanes/haze](https://github.com/chrisbanes/haze)** (Apache-2.0) real-time GPU backdrop blur + native **Android 13+ AGSL SDF optical lens refraction** (inspired by `Kyant0/AndroidLiquidGlass`), featuring a finger-draggable gelatinous Liquid Glass Dock, custom spring `LiquidToggle` / `LiquidThresholdSlider`, fluid-wave battery core, and native iOS 26 **`.glassEffect` / `GlassEffectContainer`** on Apple devices.
+- **Instant Pairing Refresh & 3-Second QR Clone**: Live `mm:ss` pairing countdown with 1-tap code refresh (no waiting 10 min or unpairing), 24h solo-room persistence, and auto-refreshing Setup & Pairing QR codes.
 - **Self-Hosted & Hardened**:
-  - Configure your own Cloudflare Worker URL directly inside the app with built-in `/health` connection testing.
+  - In-app 1-click Cloudflare Worker deploy & safe in-place upgrade, plus Firebase-free Direct Alert mode out of the box.
   - Optional `SERVER_ACCESS_KEY` secret protects your private Worker from unauthorized room creation.
   - KV-quota-aware reporting cuts idle writes by ~80% to stay comfortably within Cloudflare Workers Free Tier limits.
 - **Bilingual UI**: Automatic English & Simplified Chinese switching based on system language.

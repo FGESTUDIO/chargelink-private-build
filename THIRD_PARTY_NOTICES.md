@@ -31,6 +31,8 @@ ChargeLink is built with the following open-source libraries and developer tools
 | **AndroidX Jetpack Compose & Material 3** (`androidx.compose.*`) | Declarative UI, Liquid Glass animations & icons | **Apache License 2.0** | https://developer.android.com/jetpack/compose |
 | **AndroidX Core / Activity / Fragment / Lifecycle** (`androidx.core`, `androidx.activity`, `androidx.fragment`, `androidx.lifecycle`) | Android system & lifecycle bindings | **Apache License 2.0** | https://developer.android.com/jetpack/androidx |
 | **Firebase Android SDK** (`com.google.firebase:firebase-bom`, `firebase-messaging`) | Optional FCM push messaging client | **Apache License 2.0** | https://github.com/firebase/firebase-android-sdk |
+| **Haze (`dev.chrisbanes.haze:haze`, `haze-materials`)** | Real-time GPU backdrop blur & frosted materials for Compose | **Apache License 2.0** | https://github.com/chrisbanes/haze |
+| **AGSL Liquid Glass Refraction Optics** (`LiquidGlassShader.kt`) | Rounded-box SDF lensing & chromatic rim inspired by `Kyant0/AndroidLiquidGlass` | **Apache License 2.0** | https://github.com/Kyant0/AndroidLiquidGlass |
 | **ZXing & ZXing Android Embedded** (`com.google.zxing:core`, `com.journeyapps:zxing-android-embedded`) | Offline QR code generation & GMS-free scanning | **Apache License 2.0** | https://github.com/journeyapps/zxing-android-embedded |
 | **JUnit 4** (`junit:junit`) | Unit tests only (not bundled in APK) | **Eclipse Public License 1.0** | https://junit.org/junit4/ |
 

@@ -179,6 +179,7 @@ assert.equal(
   true,
 );
 
+// When Firebase secrets are not configured, stale push tokens must gracefully fall back to Direct Alert polling (never 500)
 const configuredTargetAlert = await call("/v1/alerts", {
   token: created.body.authToken,
   body: {
@@ -190,8 +191,8 @@ const configuredTargetAlert = await call("/v1/alerts", {
     eventId: "session-2",
   },
 });
-assert.equal(configuredTargetAlert.status, 500);
-assert.equal(configuredTargetAlert.body.code, "FIREBASE_NOT_CONFIGURED");
+assert.equal(configuredTargetAlert.status, 200);
+assert.equal(configuredTargetAlert.body.queuedForPoll, 2);
 
 const configuredStatusRefresh = await call("/v1/status-requests", {
   token: created.body.authToken,
@@ -201,8 +202,8 @@ const configuredStatusRefresh = await call("/v1/status-requests", {
     requestId: "refresh-2",
   },
 });
-assert.equal(configuredStatusRefresh.status, 500);
-assert.equal(configuredStatusRefresh.body.code, "FIREBASE_NOT_CONFIGURED");
+assert.equal(configuredStatusRefresh.status, 200);
+assert.equal(configuredStatusRefresh.body.requested, 0);
 
 // 9. Leaving keeps room locked so old room code stays private
 const left = await call("/v1/devices/leave", {
@@ -392,5 +393,115 @@ try {
   Date.now = realDateNow;
   globalThis.setTimeout = realSetTimeout;
 }
+
+// 18. Unpaired room exposes pairingExpiresAt & pairLocked and supports instant code refresh without unpairing
+resetRuntimeStateForTests();
+const soloRoom = await call("/v1/rooms", {
+  body: { deviceId: "solo-1", deviceName: "Solo Phone" },
+  ip: "198.51.100.88",
+});
+assert.equal(soloRoom.status, 201);
+const soloStatus = await call(`/v1/rooms/${soloRoom.body.roomCode}`, {
+  method: "GET",
+  token: soloRoom.body.authToken,
+  ip: "198.51.100.88",
+});
+assert.equal(soloStatus.status, 200);
+assert.equal(soloStatus.body.pairLocked, false);
+assert.ok(soloStatus.body.pairingExpiresAt > Date.now(), "getRoom must return pairingExpiresAt");
+
+// Even if initial code expires, Device 1 can instantly mint a fresh invite code without unpairing
+const freshInvite = await call("/v1/rooms/invite", {
+  token: soloRoom.body.authToken,
+  body: { roomCode: soloRoom.body.roomCode, deviceId: "solo-1" },
+  ip: "198.51.100.88",
+});
+assert.equal(freshInvite.status, 201);
+assert.notEqual(freshInvite.body.inviteCode, soloRoom.body.roomCode);
+const soloJoin = await call("/v1/rooms/join", {
+  body: { roomCode: freshInvite.body.inviteCode, deviceId: "solo-2", deviceName: "Phone Two" },
+  ip: "198.51.100.88",
+});
+assert.equal(soloJoin.status, 200);
+assert.equal(soloJoin.body.roomCode, soloRoom.body.roomCode);
+
+// 19. Direct Alert survives subsequent charging update (95% -> 96%) and clears cleanly on unplug
+resetRuntimeStateForTests();
+const daNow = Date.now();
+const daRoom = await call("/v1/rooms", {
+  body: { deviceId: "da-phone-a", deviceName: "Phone A" },
+  ip: "198.51.100.66",
+});
+const daJoin = await call("/v1/rooms/join", {
+  body: { roomCode: daRoom.body.roomCode, deviceId: "da-phone-b", deviceName: "Phone B" },
+  ip: "198.51.100.66",
+});
+// Phone A hits 95% and sends alert (no Firebase configured)
+const daAlert = await call("/v1/alerts", {
+  token: daRoom.body.authToken,
+  body: {
+    roomCode: daRoom.body.roomCode,
+    deviceId: "da-phone-a",
+    deviceName: "Phone A",
+    batteryLevel: 95,
+    threshold: 95,
+    charging: true,
+    sessionId: "da-sess-1",
+    observedAt: daNow,
+    eventId: "da-evt-1",
+  },
+  ip: "198.51.100.66",
+});
+assert.equal(daAlert.status, 200);
+assert.equal(daAlert.body.queuedForPoll, 1);
+
+// Phone A then reports 96% with a NEWER observedAt before Phone B polls
+const daUpdate96 = await call("/v1/devices/update", {
+  token: daRoom.body.authToken,
+  body: {
+    roomCode: daRoom.body.roomCode,
+    deviceId: "da-phone-a",
+    deviceName: "Phone A",
+    batteryLevel: 96,
+    threshold: 95,
+    charging: true,
+    sessionId: "da-sess-1",
+    observedAt: daNow + 5000,
+  },
+  ip: "198.51.100.66",
+});
+assert.equal(daUpdate96.status, 200);
+
+// Phone B polls and MUST still see the active alert!
+const daPoll = await call(`/v1/rooms/${daRoom.body.roomCode}`, {
+  method: "GET",
+  token: daJoin.body.authToken,
+  ip: "198.51.100.66",
+});
+assert.equal(daPoll.status, 200);
+assert.equal(daPoll.body.activeAlerts.length, 1, "activeAlert must survive subsequent charging % updates");
+assert.equal(daPoll.body.activeAlerts[0].batteryLevel, 96);
+
+// Phone A unplugs -> activeAlert clears immediately
+const daUnplug = await call("/v1/devices/update", {
+  token: daRoom.body.authToken,
+  body: {
+    roomCode: daRoom.body.roomCode,
+    deviceId: "da-phone-a",
+    deviceName: "Phone A",
+    batteryLevel: 96,
+    threshold: 95,
+    charging: false,
+    observedAt: daNow + 9000,
+  },
+  ip: "198.51.100.66",
+});
+assert.equal(daUnplug.status, 200);
+const daPollAfterUnplug = await call(`/v1/rooms/${daRoom.body.roomCode}`, {
+  method: "GET",
+  token: daJoin.body.authToken,
+  ip: "198.51.100.66",
+});
+assert.equal(daPollAfterUnplug.body.activeAlerts.length, 0, "activeAlert must clear on unplug");
 
 console.log("ChargeLink Worker smoke & security tests passed");

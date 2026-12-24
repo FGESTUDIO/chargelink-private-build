@@ -69,6 +69,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.journeyapps.barcodescanner.ScanContract
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -92,6 +93,7 @@ import my.fgestudio.chargelink.notifications.RemoteAlertTracker
 import my.fgestudio.chargelink.ui.components.LiquidGlassBackground
 import my.fgestudio.chargelink.ui.components.LiquidGlassDock
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
+import my.fgestudio.chargelink.ui.components.LocalContentHazeState
 import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.qr.QrCodeUtils
 import my.fgestudio.chargelink.ui.screens.DevicesScreen
@@ -130,6 +132,7 @@ fun ChargeLinkApp(
     var pendingRemoveDevice by remember { mutableStateOf<RemoteDevice?>(null) }
     var confirmLeave by remember { mutableStateOf(false) }
     var forceUnpairOffer by remember { mutableStateOf<String?>(null) }
+    var pendingQrPayload by remember { mutableStateOf<my.fgestudio.chargelink.data.SetupQrPayload?>(null) }
 
     var backendUrl by remember { mutableStateOf(preferences.backendUrl) }
     var serverAccessKey by remember { mutableStateOf(preferences.serverAccessKey) }
@@ -140,6 +143,8 @@ fun ChargeLinkApp(
     var monitoring by remember { mutableStateOf(preferences.monitorEnabled) }
     var paired by remember { mutableStateOf(preferences.isPaired) }
     var roomCode by remember { mutableStateOf(preferences.roomCode.orEmpty()) }
+    var pairingExpiresAt by remember { mutableLongStateOf(preferences.pairingExpiresAt) }
+    var pairLocked by remember { mutableStateOf(false) }
     var maxDevices by remember { mutableIntStateOf(5) }
     var activeInvite by remember { mutableStateOf<InviteCodeResult?>(null) }
     var joinCode by remember { mutableStateOf("") }
@@ -198,6 +203,8 @@ fun ChargeLinkApp(
         MonitorController.stop(context)
         paired = false
         roomCode = ""
+        pairingExpiresAt = 0L
+        pairLocked = false
         activeInvite = null
         remoteDevices = emptyList()
         showMessage(notice)
@@ -212,13 +219,98 @@ fun ChargeLinkApp(
                     is ApiResult.Success -> {
                         activeInvite = res.value
                         maxDevices = res.value.maxDevices
-                        showMessage(context.getString(R.string.msg_invite_created))
+                        showMessage(context.getString(R.string.msg_pairing_code_refreshed))
                     }
-                    is ApiResult.Error -> showMessage(localizeApiError(context, res), true)
+                    is ApiResult.Error -> {
+                        // Self-heal: if an unpaired solo room expired on an older Worker, silently
+                        // recreate a fresh room in the same tap so the user never has to unpair manually.
+                        val soloExpired = remoteDevices.isEmpty() &&
+                            (res.code == "UNAUTHORIZED" || res.code == "ROOM_NOT_FOUND")
+                        if (soloExpired) {
+                            val effectiveName = preferences.deviceName.trim()
+                                .ifEmpty { Build.MODEL.orEmpty().ifBlank { "Android" } }
+                            when (val recreated = backend().createRoom(preferences.deviceId, effectiveName, deviceIcon)) {
+                                is ApiResult.Success -> {
+                                    preferences.savePairing(recreated.value)
+                                    roomCode = recreated.value.roomCode
+                                    pairingExpiresAt = recreated.value.expiresAt
+                                    pairLocked = false
+                                    activeInvite = null
+                                    maxDevices = recreated.value.maxDevices
+                                    paired = true
+                                    showMessage(context.getString(R.string.msg_pairing_code_refreshed))
+                                }
+                                is ApiResult.Error -> showMessage(localizeApiError(context, recreated), true)
+                            }
+                        } else {
+                            showMessage(localizeApiError(context, res), true)
+                        }
+                    }
                 }
             } finally {
                 busy = false
             }
+        }
+    }
+
+    fun applyQrPayload(payload: my.fgestudio.chargelink.data.SetupQrPayload) {
+        var effectiveUrl = backendUrl
+        var effectiveKey = serverAccessKey
+        var urlChanged = false
+        if (payload.hasServer) {
+            val newUrl = payload.backendUrl!!
+            val newKey = payload.accessKey ?: if (newUrl != backendUrl) "" else serverAccessKey
+            urlChanged = newUrl != backendUrl
+            backendUrl = newUrl
+            serverAccessKey = newKey
+            preferences.backendUrl = newUrl
+            preferences.serverAccessKey = newKey
+            effectiveUrl = newUrl
+            effectiveKey = newKey
+            if (urlChanged) {
+                PushTokenRegistrar.invalidateCache(context)
+                if (paired) {
+                    clearLocalPairing(context.getString(R.string.msg_server_changed_unpaired))
+                }
+            }
+        }
+
+        val code = payload.pairingCode
+        if (code != null && AppPreferences.isValidBackendUrl(effectiveUrl) && (!paired || urlChanged)) {
+            val effectiveName = preferences.deviceName.trim().ifEmpty { Build.MODEL.orEmpty().ifBlank { "Android" } }
+            joinCode = code
+            selectedTab = 1
+            busy = true
+            scope.launch {
+                try {
+                    val client = BackendClient(effectiveUrl, effectiveKey)
+                    when (val res = client.joinRoom(code, preferences.deviceId, effectiveName, deviceIcon)) {
+                        is ApiResult.Success -> {
+                            preferences.savePairing(res.value)
+                            roomCode = res.value.roomCode
+                            pairingExpiresAt = 0L
+                            pairLocked = true
+                            activeInvite = null
+                            maxDevices = res.value.maxDevices
+                            joinCode = ""
+                            paired = true
+                            showMessage(
+                                context.getString(
+                                    if (payload.hasServer) R.string.msg_qr_server_and_joined else R.string.msg_room_joined,
+                                ),
+                            )
+                        }
+                        is ApiResult.Error -> showMessage(localizeApiError(context, res), true)
+                    }
+                } finally {
+                    busy = false
+                }
+            }
+        } else if (code != null && !AppPreferences.isValidBackendUrl(effectiveUrl)) {
+            joinCode = code
+            showMessage(context.getString(R.string.err_server_not_configured), true)
+        } else if (payload.hasServer) {
+            showMessage(context.getString(R.string.msg_qr_server_applied))
         }
     }
 
@@ -235,60 +327,13 @@ fun ChargeLinkApp(
             }
             is SetupQrDecodeResult.Valid -> {
                 val payload = decoded.payload
-                var effectiveUrl = backendUrl
-                var effectiveKey = serverAccessKey
-                var urlChanged = false
-                if (payload.hasServer) {
-                    val newUrl = payload.backendUrl!!
-                    val newKey = payload.accessKey ?: if (newUrl != backendUrl) "" else serverAccessKey
-                    urlChanged = newUrl != backendUrl
-                    backendUrl = newUrl
-                    serverAccessKey = newKey
-                    preferences.backendUrl = newUrl
-                    preferences.serverAccessKey = newKey
-                    effectiveUrl = newUrl
-                    effectiveKey = newKey
-                    if (urlChanged) {
-                        PushTokenRegistrar.invalidateCache(context)
-                        if (paired) {
-                            clearLocalPairing(context.getString(R.string.msg_server_changed_unpaired))
-                        }
-                    }
-                }
-
-                val code = payload.pairingCode
-                if (code != null && AppPreferences.isValidBackendUrl(effectiveUrl) && (!paired || urlChanged)) {
-                    val effectiveName = preferences.deviceName.trim().ifEmpty { Build.MODEL.orEmpty().ifBlank { "Android" } }
-                    joinCode = code
-                    selectedTab = 1
-                    busy = true
-                    scope.launch {
-                        try {
-                            val client = BackendClient(effectiveUrl, effectiveKey)
-                            when (val res = client.joinRoom(code, preferences.deviceId, effectiveName, deviceIcon)) {
-                                is ApiResult.Success -> {
-                                    preferences.savePairing(res.value)
-                                    roomCode = res.value.roomCode
-                                    maxDevices = res.value.maxDevices
-                                    joinCode = ""
-                                    paired = true
-                                    showMessage(
-                                        context.getString(
-                                            if (payload.hasServer) R.string.msg_qr_server_and_joined else R.string.msg_room_joined,
-                                        ),
-                                    )
-                                }
-                                is ApiResult.Error -> showMessage(localizeApiError(context, res), true)
-                            }
-                        } finally {
-                            busy = false
-                        }
-                    }
-                } else if (code != null && !AppPreferences.isValidBackendUrl(effectiveUrl)) {
-                    joinCode = code
-                    showMessage(context.getString(R.string.err_server_not_configured), true)
-                } else if (payload.hasServer) {
-                    showMessage(context.getString(R.string.msg_qr_server_applied))
+                val switchingConfiguredServer = payload.hasServer &&
+                    serverConfigured &&
+                    payload.backendUrl != backendUrl
+                if (switchingConfiguredServer) {
+                    pendingQrPayload = payload
+                } else {
+                    applyQrPayload(payload)
                 }
             }
         }
@@ -306,10 +351,22 @@ fun ChargeLinkApp(
                 is ApiResult.Success -> {
                     if (!preferences.isPaired || preferences.roomCode != currentRoom) return@launch
                     maxDevices = result.value.maxDevices
+                    if (result.value.pairingExpiresAt > 0L) {
+                        pairingExpiresAt = result.value.pairingExpiresAt
+                        preferences.pairingExpiresAt = result.value.pairingExpiresAt
+                    }
+                    pairLocked = result.value.pairLocked
                     val peers = result.value.devices.filter { it.id != preferences.deviceId }
                     applyRemoteDevices(peers)
+                    val localNow = System.currentTimeMillis()
+                    val serverNow = result.value.serverNow
                     result.value.activeAlerts.forEach { alert ->
                         if (alert.sourceDeviceId != preferences.deviceId) {
+                            val relativeAgeMs = if (alert.createdAt > 0L && serverNow > 0L) {
+                                (serverNow - alert.createdAt).coerceAtLeast(0L)
+                            } else {
+                                0L
+                            }
                             RemoteAlertTracker.show(
                                 context = context,
                                 sourceId = alert.sourceDeviceId,
@@ -319,8 +376,9 @@ fun ChargeLinkApp(
                                 sessionId = alert.sessionId,
                                 revision = alert.observedAt,
                                 eventId = alert.eventId,
-                                sentAt = alert.createdAt,
+                                sentAt = localNow - relativeAgeMs,
                                 test = alert.testAlert,
+                                maxAgeMs = if (alert.testAlert) 2 * 60_000L else 15 * 60_000L,
                             )
                         }
                     }
@@ -469,6 +527,11 @@ fun ChargeLinkApp(
                         is ApiResult.Success -> {
                             if (preferences.isPaired && preferences.roomCode == activeRoom) {
                                 maxDevices = result.value.maxDevices
+                                if (result.value.pairingExpiresAt > 0L) {
+                                    pairingExpiresAt = result.value.pairingExpiresAt
+                                    preferences.pairingExpiresAt = result.value.pairingExpiresAt
+                                }
+                                pairLocked = result.value.pairLocked
                                 applyRemoteDevices(result.value.devices.filter { it.id != preferences.deviceId })
                             }
                         }
@@ -486,7 +549,7 @@ fun ChargeLinkApp(
         }
     }
 
-    LaunchedEffect(monitoring, lifecycleOwner) {
+    LaunchedEffect(monitoring, selectedTab, paired, activeInvite, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 monitorRunning = MonitorRuntime.running
@@ -494,7 +557,8 @@ fun ChargeLinkApp(
                 chargeNotificationsReady = areChargeNotificationsReady(context)
                 silentMode = isSilentMode(context)
                 nowMs = System.currentTimeMillis()
-                delay(2_500L)
+                val liveCountdownActive = selectedTab == 1 && paired && (activeInvite != null || remoteDevices.isEmpty())
+                delay(if (liveCountdownActive) 1_000L else 2_500L)
             }
         }
     }
@@ -503,6 +567,7 @@ fun ChargeLinkApp(
         charging = battery.charging,
         reached = battery.charging && battery.level >= threshold,
     ) {
+        val contentHaze = LocalContentHazeState.current
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter,
@@ -511,6 +576,7 @@ fun ChargeLinkApp(
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxSize()
+                    .then(if (contentHaze != null) Modifier.hazeSource(state = contentHaze) else Modifier)
                     .statusBarsPadding()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
@@ -681,6 +747,8 @@ fun ChargeLinkApp(
                         firebaseConfigured = BuildConfig.FIREBASE_CONFIGURED,
                         paired = paired,
                         roomCode = roomCode,
+                        pairingExpiresAt = pairingExpiresAt,
+                        pairLocked = pairLocked,
                         activeInvite = activeInvite,
                         maxDevices = maxDevices,
                         joinCode = joinCode,
@@ -706,6 +774,9 @@ fun ChargeLinkApp(
                                             is ApiResult.Success -> {
                                                 preferences.savePairing(res.value)
                                                 roomCode = res.value.roomCode
+                                                pairingExpiresAt = res.value.expiresAt
+                                                pairLocked = false
+                                                activeInvite = null
                                                 maxDevices = res.value.maxDevices
                                                 paired = true
                                                 showMessage(context.getString(R.string.msg_room_created))
@@ -734,6 +805,9 @@ fun ChargeLinkApp(
                                             is ApiResult.Success -> {
                                                 preferences.savePairing(res.value)
                                                 roomCode = res.value.roomCode
+                                                pairingExpiresAt = 0L
+                                                pairLocked = true
+                                                activeInvite = null
                                                 maxDevices = res.value.maxDevices
                                                 joinCode = ""
                                                 paired = true
@@ -902,17 +976,27 @@ fun ChargeLinkApp(
     }
 
     if (showQrShareDialog && serverConfigured) {
-        val inviteValid = activeInvite != null && activeInvite!!.expiresAt > nowMs
+        val hasInvite = activeInvite != null
+        val inviteValid = hasInvite && activeInvite!!.expiresAt > nowMs
+        val initialEligible = paired && remoteDevices.isEmpty() && !pairLocked && roomCode.length == 8
+        val initialValid = initialEligible && (pairingExpiresAt <= 0L || pairingExpiresAt > nowMs)
         val sharePairingCode = when {
             inviteValid -> activeInvite!!.inviteCode
-            paired && remoteDevices.isEmpty() && roomCode.length == 8 -> roomCode
+            initialValid -> roomCode
             else -> null
+        }
+        val shareCodeExpired = when {
+            hasInvite -> !inviteValid
+            initialEligible -> !initialValid
+            else -> false
         }
         QrShareDialog(
             backendUrl = backendUrl,
             accessKey = serverAccessKey,
             pairingCode = sharePairingCode,
+            pairingCodeExpired = shareCodeExpired,
             paired = paired,
+            canAttachInvite = paired && (remoteDevices.size + 1) < maxDevices,
             busy = busy,
             onGenerateInvite = { requestInviteCode() },
             onDismiss = { showQrShareDialog = false },
@@ -1081,6 +1165,34 @@ fun ChargeLinkApp(
                     },
                 ) {
                     Text(stringResource(R.string.force_unpair_confirm), color = glass.danger)
+                }
+            },
+        )
+    }
+
+    pendingQrPayload?.let { pending ->
+        val hostLabel = remember(pending.backendUrl) {
+            runCatching { URI(pending.backendUrl.orEmpty()).host.orEmpty() }
+                .getOrDefault(pending.backendUrl.orEmpty())
+                .ifBlank { pending.backendUrl.orEmpty() }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingQrPayload = null },
+            title = { Text(stringResource(R.string.qr_confirm_server_title)) },
+            text = { Text(stringResource(R.string.qr_confirm_server_body, hostLabel)) },
+            dismissButton = {
+                TextButton(onClick = { pendingQrPayload = null }) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingQrPayload = null
+                        applyQrPayload(pending)
+                    },
+                ) {
+                    Text(stringResource(R.string.qr_confirm_server_apply), color = glass.accent)
                 }
             },
         )

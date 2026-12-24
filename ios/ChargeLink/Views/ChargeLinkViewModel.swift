@@ -14,6 +14,8 @@ final class ChargeLinkViewModel: ObservableObject {
     @Published var monitorEnabled: Bool
     @Published var paired: Bool
     @Published var roomCode: String
+    @Published var pairingExpiresAt: Int64 = 0
+    @Published var pairLocked: Bool = false
     @Published var maxDevices: Int = 5
     @Published var activeInvite: InviteCodeResult?
     @Published var remoteDevices: [RemoteDevice] = []
@@ -192,6 +194,12 @@ final class ChargeLinkViewModel: ObservableObject {
         do {
             let status = try await BackendClient.from(prefs).roomStatus(prefs: prefs)
             maxDevices = status.maxDevices ?? 5
+            if let exp = status.pairingExpiresAt, exp > 0 {
+                pairingExpiresAt = exp
+            }
+            if let locked = status.pairLocked {
+                pairLocked = locked
+            }
             remoteDevices = status.devices.filter { $0.id != prefs.deviceId }
             return true
         } catch {
@@ -232,6 +240,9 @@ final class ChargeLinkViewModel: ObservableObject {
             )
             prefs.savePairing(result)
             roomCode = result.roomCode
+            pairingExpiresAt = result.expiresAt ?? (Int64(Date().timeIntervalSince1970 * 1000) + 600_000)
+            pairLocked = false
+            activeInvite = nil
             maxDevices = result.maxDevices ?? 5
             paired = true
             NotificationManager.shared.registerCurrentPushTokenIfPossible()
@@ -256,6 +267,9 @@ final class ChargeLinkViewModel: ObservableObject {
             )
             prefs.savePairing(result)
             roomCode = result.roomCode
+            pairingExpiresAt = 0
+            pairLocked = true
+            activeInvite = nil
             maxDevices = result.maxDevices ?? 5
             paired = true
             NotificationManager.shared.registerCurrentPushTokenIfPossible()
@@ -276,6 +290,24 @@ final class ChargeLinkViewModel: ObservableObject {
             activeInvite = invite
             maxDevices = invite.maxDevices ?? 5
             showBanner(NSLocalizedString("msg_invite_created", comment: ""))
+        } catch let err as BackendError where remoteDevices.isEmpty && (err.httpStatus == 401 || err.httpStatus == 404) {
+            do {
+                let recreated = try await BackendClient.from(prefs).createRoom(
+                    deviceId: prefs.deviceId,
+                    deviceName: prefs.deviceName,
+                    deviceIcon: prefs.deviceIcon
+                )
+                prefs.savePairing(recreated)
+                roomCode = recreated.roomCode
+                pairingExpiresAt = recreated.expiresAt ?? (Int64(Date().timeIntervalSince1970 * 1000) + 600_000)
+                pairLocked = false
+                activeInvite = nil
+                maxDevices = recreated.maxDevices ?? 5
+                paired = true
+                showBanner(NSLocalizedString("msg_invite_created", comment: ""))
+            } catch {
+                showBanner(error.localizedDescription, error: true)
+            }
         } catch {
             showBanner(error.localizedDescription, error: true)
         }

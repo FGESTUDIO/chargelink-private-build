@@ -36,7 +36,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -59,6 +58,7 @@ import my.fgestudio.chargelink.ui.components.GlassSectionHeader
 import my.fgestudio.chargelink.ui.components.LiquidGlassCard
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.LiquidSegmentedBar
+import my.fgestudio.chargelink.ui.components.LiquidToggle
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 
 @Composable
@@ -490,7 +490,7 @@ fun SettingsScreen(
                         lineHeight = 16.sp,
                     )
                 }
-                Switch(
+                LiquidToggle(
                     checked = screenShieldEnabled,
                     onCheckedChange = onScreenShieldChange,
                 )

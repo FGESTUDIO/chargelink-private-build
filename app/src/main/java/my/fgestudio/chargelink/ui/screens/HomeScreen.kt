@@ -30,23 +30,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +49,8 @@ import my.fgestudio.chargelink.ui.components.GlassSectionHeader
 import my.fgestudio.chargelink.ui.components.LiquidGlassCard
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.LiquidSegmentedBar
+import my.fgestudio.chargelink.ui.components.LiquidThresholdSlider
+import my.fgestudio.chargelink.ui.components.LiquidToggle
 import my.fgestudio.chargelink.ui.components.PeerDeviceItem
 import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
@@ -85,8 +78,6 @@ fun HomeScreen(
     onOpenSettingsTab: () -> Unit,
 ) {
     val glass = LocalGlassPalette.current
-    val haptics = LocalHapticFeedback.current
-    var lastHapticBucket by remember { mutableIntStateOf(threshold / 5) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         EnergyRingHero(
@@ -176,9 +167,10 @@ fun HomeScreen(
                         Text(
                             text = "$value%",
                             color = glass.ink,
-                            fontSize = 34.sp,
+                            fontSize = 36.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-1.2).sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                     Spacer(Modifier.width(10.dp))
@@ -200,16 +192,9 @@ fun HomeScreen(
                         )
                     }
                 }
-                Switch(
+                LiquidToggle(
                     checked = monitoring,
-                    onCheckedChange = { next ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleMonitoring(next)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = glass.accent,
-                    ),
+                    onCheckedChange = onToggleMonitoring,
                 )
             }
 
@@ -220,7 +205,6 @@ fun HomeScreen(
                     options = presets.map { it to "$it%" },
                     selected = threshold,
                     onSelect = { preset ->
-                        lastHapticBucket = preset / 5
                         onThresholdPreview(preset)
                         onThresholdCommit(preset)
                     },
@@ -240,7 +224,6 @@ fun HomeScreen(
                                 .border(0.8.dp, glass.divider, shape)
                                 .liquidPressable(
                                     onClick = {
-                                        lastHapticBucket = preset / 5
                                         onThresholdPreview(preset)
                                         onThresholdCommit(preset)
                                     },
@@ -255,42 +238,18 @@ fun HomeScreen(
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 softWrap = false,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
                             )
                         }
                     }
                 }
             }
 
-            Column {
-                Slider(
-                    value = threshold.toFloat(),
-                    onValueChange = { raw ->
-                        val next = raw.toInt()
-                        val bucket = next / 5
-                        if (bucket != lastHapticBucket) {
-                            lastHapticBucket = bucket
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        onThresholdPreview(next)
-                    },
-                    onValueChangeFinished = { onThresholdCommit(threshold) },
-                    valueRange = 50f..100f,
-                    steps = 49,
-                    colors = SliderDefaults.colors(
-                        thumbColor = glass.accent,
-                        activeTrackColor = glass.accent,
-                        inactiveTrackColor = glass.divider,
-                    ),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("50%", color = glass.inkSecondary, fontSize = 11.sp)
-                    Text("75%", color = glass.inkSecondary, fontSize = 11.sp)
-                    Text("100%", color = glass.inkSecondary, fontSize = 11.sp)
-                }
-            }
+            LiquidThresholdSlider(
+                value = threshold,
+                onValuePreview = onThresholdPreview,
+                onValueCommit = onThresholdCommit,
+            )
 
             // Sliding Liquid Glass repeat-interval bar
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

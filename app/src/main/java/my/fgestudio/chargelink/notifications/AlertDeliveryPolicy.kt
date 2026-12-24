@@ -28,8 +28,9 @@ object AlertDeliveryPolicy {
         now: Long,
         test: Boolean = false,
         isFallback: Boolean = false,
+        maxAgeMs: Long = MAX_MESSAGE_AGE_MS,
     ): Boolean {
-        if (sentAt > 0L && now - sentAt > MAX_MESSAGE_AGE_MS) return false
+        if (sentAt > 0L && now - sentAt > maxAgeMs) return false
         if (eventId == state.lastEventId) return false
         if (!test) {
             if (sessionId != null && sessionId in state.closedSessions) return false

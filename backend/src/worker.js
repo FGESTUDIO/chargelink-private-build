@@ -1,6 +1,7 @@
 const ROOM_TTL_SECONDS = 365 * 24 * 60 * 60;
 const ROOM_REFRESH_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
 const PAIRING_TTL_SECONDS = 10 * 60;
+const UNPAIRED_ROOM_TTL_SECONDS = 24 * 60 * 60;
 const EVENT_TTL_SECONDS = 24 * 60 * 60;
 const MAX_DEVICES = 5;
 const MAX_BODY_BYTES = 16_384;
@@ -13,6 +14,7 @@ const RATE_LIMIT_MAX_PAIRING = 60;
 const RATE_LIMIT_MAX_PAIRING_FAIL = 20;
 const RATE_LIMIT_MAX_AUTH_FAIL = 30;
 const RATE_LIMIT_MAX_WRITES = 60;
+const RATE_LIMIT_MAX_READS = 120;
 const MAX_RATE_BUCKETS = 1000;
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -127,7 +129,7 @@ async function createRoom(request, env) {
       [deviceId]: newDevice(deviceId, deviceName, await sha256(authToken), now, deviceIcon, platform),
     },
   };
-  await saveRoom(env, room, PAIRING_TTL_SECONDS);
+  await saveRoom(env, room, UNPAIRED_ROOM_TTL_SECONDS);
   return json({
     roomCode,
     authToken,
@@ -162,7 +164,7 @@ async function createInvite(request, env) {
   const expiresAt = now + PAIRING_TTL_SECONDS * 1000;
   // Refresh room TTL so the invite cannot outlive an unpaired or aging room.
   room.refreshedAt = now;
-  const roomTtl = Object.keys(room.devices).length > 1 || room.pairLocked ? ROOM_TTL_SECONDS : PAIRING_TTL_SECONDS;
+  const roomTtl = Object.keys(room.devices).length > 1 || room.pairLocked ? ROOM_TTL_SECONDS : UNPAIRED_ROOM_TTL_SECONDS;
   await Promise.all([
     saveRoom(env, room, roomTtl),
     env.CHARGE_ROOMS.put(
@@ -260,6 +262,7 @@ async function getRoom(request, env, rawCode) {
   const bearerToken = requireBearerToken(request);
   const code = normalizeRoomCode(rawCode);
   const { room, device: caller } = await loadAuthenticatedRoom(request, env, code, bearerToken);
+  await enforceRateLimitKey(`read:${room.code}:${caller.id}`, RATE_LIMIT_MAX_READS);
   const now = Date.now();
 
   const entries = await Promise.all(
@@ -277,6 +280,7 @@ async function getRoom(request, env, rawCode) {
   );
 
   // Direct-poll alert feed for clients without Firebase FCM (e.g. open-source public APK).
+  // Do NOT drop activeAlert just because a later charging update bumped state.observedAt (e.g. 95% -> 96%)!
   const activeAlerts = [];
   for (const { device, state } of entries) {
     if (device.id === caller.id) continue;
@@ -286,16 +290,17 @@ async function getRoom(request, env, rawCode) {
     if (now - (alert.createdAt || 0) > maxAgeMs) continue;
     if (!alert.testAlert) {
       if (!state.charging) continue;
-      if ((alert.observedAt || 0) < (state.observedAt || 0)) continue;
+      if ((state.batteryLevel ?? 0) < (state.threshold ?? 95)) continue;
+      if (alert.sessionId && state.sessionId && alert.sessionId !== state.sessionId) continue;
     }
     activeAlerts.push({
       eventId: alert.eventId,
       sourceDeviceId: device.id,
       sourceDeviceName: alert.sourceDeviceName || state.name,
-      batteryLevel: alert.batteryLevel ?? state.batteryLevel ?? 0,
-      threshold: alert.threshold ?? state.threshold ?? 95,
-      sessionId: alert.sessionId || "",
-      observedAt: alert.observedAt || state.observedAt || 0,
+      batteryLevel: Math.max(alert.batteryLevel ?? 0, state.batteryLevel ?? 0),
+      threshold: state.threshold ?? alert.threshold ?? 95,
+      sessionId: alert.sessionId || state.sessionId || "",
+      observedAt: Math.max(alert.observedAt || 0, state.observedAt || 0),
       testAlert: Boolean(alert.testAlert),
       createdAt: alert.createdAt || 0,
     });
@@ -307,6 +312,8 @@ async function getRoom(request, env, rawCode) {
     activeAlerts,
     maxDevices: MAX_DEVICES,
     protocolVersion: PROTOCOL_VERSION,
+    pairingExpiresAt: room.pairingExpiresAt || 0,
+    pairLocked: Boolean(room.pairLocked),
     serverNow: now,
   });
 }
@@ -367,12 +374,21 @@ async function updateDevice(request, env) {
       nextState.charging = body.charging && body.monitorEnabled !== false;
     } else if (body.monitorEnabled === false) {
       nextState.charging = false;
-      nextState.sessionId = null;
-    }
-    if (ending || !nextState.charging) {
-      nextState.activeAlert = null;
     }
     if (sessionId !== undefined) nextState.sessionId = sessionId;
+    if (ending || !nextState.charging) {
+      nextState.sessionId = null;
+      if (!previous.activeAlert?.testAlert) {
+        nextState.activeAlert = null;
+      }
+    } else if (
+      nextState.activeAlert &&
+      !nextState.activeAlert.testAlert &&
+      (nextState.batteryLevel < nextState.threshold ||
+        (nextState.sessionId && nextState.activeAlert.sessionId && nextState.sessionId !== nextState.activeAlert.sessionId))
+    ) {
+      nextState.activeAlert = null;
+    }
     if (typeof body.protocolVersion === "number" && body.protocolVersion >= 2) {
       nextState.protocolVersion = Math.min(PROTOCOL_VERSION, Math.floor(body.protocolVersion));
     }
@@ -487,6 +503,9 @@ async function handleShortcutBattery(request, env) {
   };
 
   if (level < threshold) {
+    if (updatedState.activeAlert && !updatedState.activeAlert.testAlert) {
+      updatedState.activeAlert = null;
+    }
     await saveDeviceState(env, code, updatedState);
     return json({ ok: true, action: "updated", sent: 0 });
   }
@@ -535,6 +554,7 @@ async function leaveRoom(request, env) {
   const code = normalizeRoomCode(body.roomCode);
   const expectedDeviceId = requiredId(body.deviceId, "Device ID");
   const { room, device } = await loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId);
+  await enforceRateLimitKey(`write:${room.code}:${device.id}`, RATE_LIMIT_MAX_WRITES);
 
   const previous = await loadDeviceState(env, code, device);
   delete room.devices[device.id];
@@ -682,14 +702,17 @@ async function dispatchThresholdAlert({
   testAlert,
 }) {
   const candidates = Object.values(room.devices).filter((device) => device.id !== source.id);
-  const targets = (
-    await Promise.all(
-      candidates.map(async (device) => {
-        const reg = await loadPushRegistration(env, code, device);
-        return { device, token: reg?.token || null, platform: reg?.platform || device.platform || "android" };
-      }),
-    )
-  ).filter((target) => typeof target.token === "string" && target.token.length >= 20);
+  const firebaseReady = isFirebaseConfigured(env);
+  const targets = firebaseReady
+    ? (
+      await Promise.all(
+        candidates.map(async (device) => {
+          const reg = await loadPushRegistration(env, code, device);
+          return { device, token: reg?.token || null, platform: reg?.platform || device.platform || "android" };
+        }),
+      )
+    ).filter((target) => typeof target.token === "string" && target.token.length >= 20)
+    : [];
 
   const activeAlert = {
     eventId,
@@ -714,7 +737,7 @@ async function dispatchThresholdAlert({
       testAlert,
       activeAlert: candidates.length > 0 ? activeAlert : null,
     });
-    console.warn({ event: "charge_alert_no_targets", candidateCount: candidates.length });
+    console.warn({ event: "charge_alert_no_targets", candidateCount: candidates.length, firebaseReady });
     return { sent: 0, queuedForPoll: candidates.length, reason: "no_registered_targets" };
   }
 
@@ -754,16 +777,7 @@ async function dispatchThresholdAlert({
     console.warn({ event: "push_token_removed", count: invalidTargets.length });
   }
 
-  const sent = results.filter((result) => result.ok).length;
-  if (sent === 0) {
-    console.error({
-      event: "charge_alert_failed",
-      failures: results.map((result) => ({ status: result.status, code: result.errorCode })),
-    });
-    throw httpError(502, "Failed to deliver alert via Firebase", "FCM_DELIVERY_FAILED");
-  }
-
-  // Re-read latest state before persisting so an unplug that occurred while FCM was in flight is never clobbered.
+  // Always persist activeAlert so direct-polling peers receive alerts even if FCM fails transiently.
   await mergeChargingAlertState(env, code, source, {
     name: sourceName,
     batteryLevel: level,
@@ -772,8 +786,17 @@ async function dispatchThresholdAlert({
     sessionId,
     eventId,
     testAlert,
-    activeAlert,
+    activeAlert: candidates.length > 0 ? activeAlert : null,
   });
+
+  const sent = results.filter((result) => result.ok).length;
+  if (sent === 0) {
+    console.error({
+      event: "charge_alert_failed",
+      failures: results.map((result) => ({ status: result.status, code: result.errorCode })),
+    });
+    throw httpError(502, "Failed to deliver alert via Firebase", "FCM_DELIVERY_FAILED");
+  }
 
   console.log({ event: "charge_alert_sent", targetCount: targets.length, sent });
   return { sent, queuedForPoll: Math.max(0, candidates.length - sent) };
@@ -796,10 +819,21 @@ async function mergeChargingAlertState(env, code, source, patch) {
   }
 
   const cycleStopped = patch.sessionId && Boolean(await env.CHARGE_ROOMS.get(stopKey(code, source.id, patch.sessionId)));
-  const isNewer = patch.observedAt >= (latest.observedAt || 0);
+  const latestObserved = latest.observedAt || 0;
+  // Require strict '>' when latest state is already unplugged so equal-timestamp alerts cannot resurrect charging.
+  const isNewer = latest.charging ? patch.observedAt >= latestObserved : patch.observedAt > latestObserved;
   if (cycleStopped || !isNewer) {
-    // Only persist dedup eventId; never resurrect charging: true over a newer unplug.
-    await saveDeviceState(env, code, { ...latest, recentEventIds: nextEvents, activeAlert: null });
+    // Only persist dedup eventId; preserve a newer active session's alert if present.
+    const preserveNewerAlert = Boolean(
+      latest.charging &&
+      latest.activeAlert &&
+      (!patch.sessionId || latest.activeAlert.sessionId !== patch.sessionId),
+    );
+    await saveDeviceState(env, code, {
+      ...latest,
+      recentEventIds: nextEvents,
+      activeAlert: preserveNewerAlert ? latest.activeAlert : null,
+    });
     return;
   }
 
@@ -826,6 +860,9 @@ async function requestStatusRefresh(request, env) {
   const { room, device: source } = await loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId);
   await enforceRateLimitKey(`refresh:${room.code}:${source.id}`, RATE_LIMIT_MAX_PAIRING);
 
+  if (!isFirebaseConfigured(env)) {
+    return json({ ok: true, requested: 0, reason: "no_registered_targets" });
+  }
   const candidates = Object.values(room.devices).filter((device) => device.id !== source.id);
   const targets = (
     await Promise.all(
@@ -1076,12 +1113,32 @@ async function enforceAccessKey(request, env) {
 }
 
 function resetRateBucket(key, now) {
+  rateBuckets.delete(key);
   if (rateBuckets.size >= MAX_RATE_BUCKETS) {
     // O(1) eviction of oldest inserted key avoids O(N) scans under IP-flooding DoS.
     const oldestKey = rateBuckets.keys().next().value;
     if (oldestKey !== undefined) rateBuckets.delete(oldestKey);
   }
   rateBuckets.set(key, { windowStart: now, count: 1 });
+}
+
+async function assertNotRateLimited(request, bucketName, maxRequests) {
+  const clientIp = (request.headers.get("CF-Connecting-IP") || "unknown").trim();
+  const key = `${bucketName}:${clientIp}`;
+  const entry = rateBuckets.get(key);
+  if (!entry || entry.count < maxRequests) return;
+  let now = Date.now();
+  if (!entry.windowStart || now < entry.windowStart || now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
+    rateBuckets.delete(key);
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1));
+  now = Date.now();
+  if (!entry.windowStart || now < entry.windowStart || now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
+    rateBuckets.delete(key);
+    return;
+  }
+  throw httpError(429, "Too many requests, please wait a minute", "RATE_LIMITED");
 }
 
 async function enforceRateLimit(request, bucketName, maxRequests) {
@@ -1125,6 +1182,8 @@ function requireBearerToken(request) {
 }
 
 async function loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId = null) {
+  // Block already-throttled brute-force IPs BEFORE incurring a KV read.
+  await assertNotRateLimited(request, "auth_fail", RATE_LIMIT_MAX_AUTH_FAIL);
   const raw = await env.CHARGE_ROOMS.get(roomKey(code));
   if (!raw) {
     await enforceRateLimit(request, "auth_fail", RATE_LIMIT_MAX_AUTH_FAIL);
@@ -1217,6 +1276,7 @@ async function saveDeviceState(env, code, device) {
 }
 
 async function notifyPeers(env, room, sourceId, data) {
+  if (!isFirebaseConfigured(env)) return 0;
   const targets = (await Promise.all(Object.values(room.devices)
     .filter((device) => device.id !== sourceId)
     .map(async (device) => {

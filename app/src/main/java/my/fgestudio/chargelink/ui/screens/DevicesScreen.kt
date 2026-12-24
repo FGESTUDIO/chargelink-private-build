@@ -1,10 +1,18 @@
 package my.fgestudio.chargelink.ui.screens
 
 import android.content.ClipboardManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,10 +22,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -40,9 +50,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -65,6 +75,8 @@ fun DevicesScreen(
     firebaseConfigured: Boolean,
     paired: Boolean,
     roomCode: String,
+    pairingExpiresAt: Long,
+    pairLocked: Boolean,
     activeInvite: InviteCodeResult?,
     maxDevices: Int,
     joinCode: String,
@@ -89,7 +101,7 @@ fun DevicesScreen(
     val glass = LocalGlassPalette.current
     val context = LocalContext.current
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (!serverConfigured) {
             LiquidGlassCard(strong = true) {
                 GlassSectionHeader(
@@ -150,12 +162,12 @@ fun DevicesScreen(
         }
 
         if (!firebaseConfigured) {
-            LiquidGlassCard {
+            LiquidGlassCard(contentPadding = 14.dp) {
                 Text(
                     text = stringResource(R.string.devices_direct_mode_banner),
-                    color = glass.accent,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.5.sp,
+                    color = glass.inkSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
                 )
             }
         }
@@ -265,12 +277,20 @@ fun DevicesScreen(
             }
         } else {
             val totalDevices = remoteDevices.size + 1
-            val inviteValid = activeInvite != null && activeInvite.expiresAt > nowMs
+            val canAddDevice = totalDevices < maxDevices
+            val hasInvite = activeInvite != null
+            val initialCodeEligible = remoteDevices.isEmpty() && !pairLocked && roomCode.length == 8
             val displayCode = when {
-                inviteValid -> activeInvite!!.inviteCode
-                remoteDevices.isEmpty() -> roomCode
+                hasInvite -> activeInvite!!.inviteCode
+                initialCodeEligible -> roomCode
                 else -> null
             }
+            val codeExpiryMs = when {
+                hasInvite -> activeInvite!!.expiresAt
+                initialCodeEligible -> pairingExpiresAt
+                else -> 0L
+            }
+            val isCodeExpired = codeExpiryMs > 0L && nowMs >= codeExpiryMs
 
             LiquidGlassCard(strong = true) {
                 GlassSectionHeader(
@@ -287,47 +307,149 @@ fun DevicesScreen(
                 )
 
                 if (displayCode != null) {
-                    val codeBoxShape = RoundedCornerShape(18.dp)
-                    Row(
+                    val codeBoxShape = RoundedCornerShape(20.dp)
+                    val boxTint = if (isCodeExpired) glass.warningSurface else glass.accentContainer
+                    val boxBorder = if (isCodeExpired) glass.warning.copy(alpha = 0.5f) else glass.accent.copy(alpha = 0.36f)
+                    val formattedCode = if (displayCode.length == 8) {
+                        "${displayCode.substring(0, 4)} ${displayCode.substring(4)}"
+                    } else {
+                        displayCode
+                    }
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(codeBoxShape)
-                            .background(glass.accentContainer)
-                            .border(1.dp, glass.accent.copy(alpha = 0.4f), codeBoxShape)
-                            .liquidPressable(onClick = { onCopyCode(displayCode) })
+                            .background(boxTint)
+                            .border(0.9.dp, boxBorder, codeBoxShape)
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (inviteValid) {
-                                    val minsLeft = (((activeInvite!!.expiresAt - nowMs) / 60_000L) + 1L).coerceAtLeast(1L)
-                                    stringResource(R.string.invite_code_hint, minsLeft)
-                                } else {
-                                    stringResource(R.string.initial_code_hint)
-                                },
-                                color = glass.inkSecondary,
-                                fontSize = 11.5.sp,
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = displayCode,
-                                color = glass.ink,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                letterSpacing = 3.sp,
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .liquidPressable(
+                                        onClick = { onCopyCode(displayCode) },
+                                        enabled = !isCodeExpired,
+                                        pressedScale = 0.985f,
+                                    ),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isCodeExpired -> stringResource(R.string.pair_code_expired_hint)
+                                            codeExpiryMs > 0L -> stringResource(
+                                                R.string.pair_code_countdown_hint,
+                                                formatCountdownMmSs((codeExpiryMs - nowMs).coerceAtLeast(0L)),
+                                            )
+                                            else -> stringResource(R.string.initial_code_hint)
+                                        },
+                                        color = if (isCodeExpired) glass.warning else glass.inkSecondary,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                AnimatedContent(
+                                    targetState = formattedCode,
+                                    transitionSpec = {
+                                        (fadeIn(tween(180)) + slideInVertically { it / 3 })
+                                            .togetherWith(fadeOut(tween(120)) + slideOutVertically { -it / 3 })
+                                    },
+                                    label = "pairing_code_roll",
+                                ) { code ->
+                                    Text(
+                                        text = code,
+                                        color = if (isCodeExpired) glass.inkSecondary else glass.ink,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        letterSpacing = 2.sp,
+                                    )
+                                }
+                            }
+
+                            if (!isCodeExpired) {
+                                IconButton(onClick = { onCopyCode(displayCode) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = stringResource(R.string.common_copy),
+                                        tint = glass.accent,
+                                    )
+                                }
+                            }
                         }
-                        IconButton(onClick = { onCopyCode(displayCode) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = stringResource(R.string.common_copy),
-                                tint = glass.accent,
-                            )
+
+                        // Instant 1-tap refresh code strip (never wait 10 minutes or manually unpair!)
+                        if (canAddDevice) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (isCodeExpired) {
+                                    LiquidGlassPill(
+                                        label = stringResource(R.string.pair_code_expired_badge),
+                                        accent = glass.warning,
+                                        container = glass.warning.copy(alpha = 0.16f),
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isCodeExpired) glass.warning.copy(alpha = 0.22f) else glass.dockLensTop,
+                                        )
+                                        .border(
+                                            width = 0.8.dp,
+                                            color = if (isCodeExpired) glass.warning.copy(alpha = 0.6f) else glass.accent.copy(alpha = 0.45f),
+                                            shape = CircleShape,
+                                        )
+                                        .liquidPressable(
+                                            onClick = onGenerateInvite,
+                                            enabled = !busy,
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        if (busy) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(13.dp),
+                                                strokeWidth = 1.8.dp,
+                                                color = if (isCodeExpired) glass.warning else glass.accent,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Autorenew,
+                                                contentDescription = null,
+                                                tint = if (isCodeExpired) glass.warning else glass.accent,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = stringResource(R.string.pair_btn_refresh_code),
+                                            color = if (isCodeExpired) glass.warning else glass.accent,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                } else if (totalDevices < maxDevices) {
+                } else if (canAddDevice) {
                     OutlinedButton(
                         onClick = onGenerateInvite,
                         enabled = !busy,
@@ -376,7 +498,8 @@ fun DevicesScreen(
                     Text(
                         text = stringResource(R.string.connected_no_peers),
                         color = glass.inkSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 18.5.sp,
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -459,6 +582,13 @@ fun DevicesScreen(
             }
         }
     }
+}
+
+private fun formatCountdownMmSs(remainingMs: Long): String {
+    val totalSec = (remainingMs / 1_000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%02d:%02d", mins, secs)
 }
 
 private fun sanitizeCode(raw: String): String = raw

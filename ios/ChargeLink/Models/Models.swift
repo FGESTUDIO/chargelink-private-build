@@ -4,6 +4,7 @@ struct PairingResult: Codable, Sendable {
     let roomCode: String
     let authToken: String
     let maxDevices: Int?
+    let expiresAt: Int64?
 }
 
 struct InviteCodeResult: Codable, Sendable {
@@ -43,6 +44,8 @@ struct RoomStatus: Codable, Sendable {
     let devices: [RemoteDevice]
     let maxDevices: Int?
     let protocolVersion: Int?
+    let pairingExpiresAt: Int64?
+    let pairLocked: Bool?
     let serverNow: Int64?
 }
 

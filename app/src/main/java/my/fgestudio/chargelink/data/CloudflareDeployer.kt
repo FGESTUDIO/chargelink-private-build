@@ -56,6 +56,7 @@ object CloudflareDeployer {
     private const val READ_TIMEOUT_MS = 30_000
     private const val KV_TITLE = "CHARGE_ROOMS"
     private val WORKER_NAME_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+    private val SUBDOMAIN_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
     fun sanitizeWorkerName(raw: String): String {
         val cleaned = raw.trim().lowercase(Locale.US)
@@ -169,19 +170,27 @@ object CloudflareDeployer {
             val subdomainResp = runCatching {
                 cfRequest("GET", "/accounts/$encAccount/workers/subdomain", token)
             }.getOrNull()
-            val subdomain = subdomainResp?.optJSONObject("result")?.optString("subdomain", "")?.trim().orEmpty()
-            if (subdomain.isEmpty()) {
+            val subdomain = subdomainResp?.optJSONObject("result")?.optString("subdomain", "")?.trim()?.lowercase(Locale.US).orEmpty()
+            if (subdomain.isEmpty() || !SUBDOMAIN_REGEX.matches(subdomain)) {
                 return@withContext CloudflareDeployResult.Error(
                     "尚未启用免费的 workers.dev 子域名。请先打开 Cloudflare 控制台进入 Workers & Pages 启用一次默认子域名后再重试。",
                 )
             }
 
-            // 3. Check if Worker already exists (safe upgrade vs fresh deploy)
+            // 3. Check if Worker already exists (safe upgrade vs fresh deploy).
+            // Only treat explicit HTTP 404 / CF 10007 (script_not_found) as a fresh deploy;
+            // abort on any other error so an existing Worker's secrets & KV are NEVER wiped.
             onProgress("3/5 正在检查现有 Worker 与 CHARGE_ROOMS 数据库…")
-            val existingSettings = runCatching {
+            val existingSettings: JSONObject? = try {
                 cfRequest("GET", "/accounts/$encAccount/workers/scripts/$encWorker/settings", token)
                     .optJSONObject("result")
-            }.getOrNull()
+            } catch (e: CfApiException) {
+                if (e.httpStatus == 404 || e.cfCode == 10007) {
+                    null
+                } else {
+                    throw e
+                }
+            }
             val existingBindings = existingSettings?.optJSONArray("bindings")
             val upgraded = existingSettings != null
 
@@ -323,6 +332,7 @@ object CloudflareDeployer {
     ): JSONObject {
         val conn = (URL("$CF_API$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
+            instanceFollowRedirects = false
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             setRequestProperty("Authorization", "Bearer $token")
@@ -342,8 +352,11 @@ object CloudflareDeployer {
             val parsed = runCatching { JSONObject(text) }.getOrNull()
             if (code !in 200..299 || parsed?.optBoolean("success", false) != true) {
                 val cfErr = extractCfError(parsed)
-                throw IllegalStateException(
-                    if (cfErr.isNotBlank()) "Cloudflare API 错误 (HTTP $code): $cfErr" else "Cloudflare API 请求失败 (HTTP $code)",
+                val cfCode = parsed?.optJSONArray("errors")?.optJSONObject(0)?.optInt("code", -1)?.takeIf { it > 0 }
+                throw CfApiException(
+                    httpStatus = code,
+                    cfCode = cfCode,
+                    message = if (cfErr.isNotBlank()) "Cloudflare API 错误 (HTTP $code): $cfErr" else "Cloudflare API 请求失败 (HTTP $code)",
                 )
             }
             return parsed
@@ -379,6 +392,7 @@ object CloudflareDeployer {
 
         val conn = (URL("$CF_API$path").openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
+            instanceFollowRedirects = false
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             doOutput = true
@@ -395,8 +409,11 @@ object CloudflareDeployer {
             val parsed = runCatching { JSONObject(text) }.getOrNull()
             if (code !in 200..299 || parsed?.optBoolean("success", false) != true) {
                 val cfErr = extractCfError(parsed)
-                throw IllegalStateException(
-                    if (cfErr.isNotBlank()) "Worker 上传失败 (HTTP $code): $cfErr" else "Worker 上传失败 (HTTP $code)",
+                val cfCode = parsed?.optJSONArray("errors")?.optJSONObject(0)?.optInt("code", -1)?.takeIf { it > 0 }
+                throw CfApiException(
+                    httpStatus = code,
+                    cfCode = cfCode,
+                    message = if (cfErr.isNotBlank()) "Worker 上传失败 (HTTP $code): $cfErr" else "Worker 上传失败 (HTTP $code)",
                 )
             }
             return parsed
@@ -404,6 +421,12 @@ object CloudflareDeployer {
             conn.disconnect()
         }
     }
+
+    private class CfApiException(
+        val httpStatus: Int,
+        val cfCode: Int?,
+        override val message: String,
+    ) : IllegalStateException(message)
 
     private fun OutputStream.writeMultipartPart(
         boundary: String,
