@@ -163,4 +163,51 @@ class AlertDeliveryPolicyTest {
             ),
         )
     }
+
+    @Test fun zeroRevisionIdleStopDoesNotPoisonFutureAlerts() {
+        val state = AlertDeliveryState()
+        assertFalse(AlertDeliveryPolicy.stopped(state, sessionId = null, revision = 0L, now = 500_000L))
+        assertEquals(0L, state.stoppedRevision)
+        assertTrue(alert(state, session = "cycle-1", revision = 100L, event = "first-alert", now = 501_000L))
+    }
+
+    @Test fun customMinReminderGapRespectsMultiMinuteInterval() {
+        val state = AlertDeliveryState()
+        val fiveMinGap = 5 * 60_000L - 5_000L
+        assertTrue(
+            AlertDeliveryPolicy.threshold(
+                state = state,
+                sessionId = "cycle-5m",
+                revision = 10L,
+                eventId = "ev-1",
+                sentAt = 100_000L,
+                now = 100_000L,
+                minReminderGapMs = fiveMinGap,
+            ),
+        )
+        // 2 minutes later -> suppressed because peer configured 5-minute reminder interval
+        assertFalse(
+            AlertDeliveryPolicy.threshold(
+                state = state,
+                sessionId = "cycle-5m",
+                revision = 11L,
+                eventId = "ev-2",
+                sentAt = 220_000L,
+                now = 220_000L,
+                minReminderGapMs = fiveMinGap,
+            ),
+        )
+        // 5 minutes later -> delivered cleanly
+        assertTrue(
+            AlertDeliveryPolicy.threshold(
+                state = state,
+                sessionId = "cycle-5m",
+                revision = 12L,
+                eventId = "ev-3",
+                sentAt = 400_000L,
+                now = 400_000L,
+                minReminderGapMs = fiveMinGap,
+            ),
+        )
+    }
 }

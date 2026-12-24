@@ -39,12 +39,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -85,14 +88,21 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
@@ -177,17 +187,6 @@ fun LiquidGlassBackground(
     val ambientHaze = rememberHazeState()
     val contentHaze = rememberHazeState()
 
-    val drift = rememberInfiniteTransition(label = "skylight_drift")
-    val phase by drift.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 24_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "skylight_phase",
-    )
-
     val stateLightColor by animateColorAsState(
         targetValue = when {
             reached -> Color(0xFFFF9F0A)
@@ -207,7 +206,7 @@ fun LiquidGlassBackground(
                 .fillMaxSize()
                 .background(glass.backdrop),
         ) {
-            // Layer 0: Atmospheric light field recorded by ambientHaze for card refraction/frost
+            // Layer 0: Calm architectural light field recorded by ambientHaze (no idle 60-120fps blur drain)
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -217,19 +216,17 @@ fun LiquidGlassBackground(
                 val h = size.height
                 if (w <= 0f || h <= 0f) return@Canvas
 
-                // Subtle vertical architectural tonal wash
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(glass.backdropSecondary, glass.backdrop),
                     ),
                 )
 
-                // Top directional skylight reacting calmly to charging / threshold state
-                val x1 = w * (0.28f + 0.05f * cos(phase.toDouble()).toFloat())
-                val y1 = h * (0.08f + 0.025f * sin(phase.toDouble()).toFloat())
+                val x1 = w * 0.28f
+                val y1 = h * 0.08f
                 val topAlpha = when {
-                    reached -> if (glass.isDark) 0.16f else 0.12f
-                    charging -> if (glass.isDark) 0.14f else 0.10f
+                    reached -> if (glass.isDark) 0.16f else 0.13f
+                    charging -> if (glass.isDark) 0.14f else 0.11f
                     else -> if (glass.isDark) 0.18f else 0.20f
                 }
                 drawCircle(
@@ -242,13 +239,12 @@ fun LiquidGlassBackground(
                     radius = w * 0.92f,
                 )
 
-                // Low-contrast lower horizon mist for glass depth when scrolling
-                val x2 = w * (0.78f + 0.04f * sin(phase.toDouble() * 0.7).toFloat())
-                val y2 = h * (0.86f + 0.03f * cos(phase.toDouble() * 0.7).toFloat())
+                val x2 = w * 0.78f
+                val y2 = h * 0.86f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            glass.orbAccent.copy(alpha = if (glass.isDark) 0.24f else 0.38f),
+                            glass.orbAccent.copy(alpha = if (glass.isDark) 0.24f else 0.36f),
                             Color.Transparent,
                         ),
                         center = Offset(x2, y2),
@@ -282,32 +278,36 @@ fun LiquidGlassCard(
     val hazeStyle = remember(glass.isDark, strong) {
         HazeStyle(
             backgroundColor = glass.backdrop,
-            tints = listOf(
-                HazeTint(
-                    color = if (strong) glass.glassStrongTop else glass.glassFillTop,
-                ),
-            ),
+            // Leave Haze tints empty so our translucent gradient overlay controls frosted glass clarity without double-tinting.
+            tints = emptyList(),
             blurRadius = if (strong) 22.dp else 16.dp,
-            noiseFactor = if (glass.isDark) 0.05f else 0.025f,
+            noiseFactor = if (glass.isDark) 0.045f else 0.02f,
         )
     }
 
-    val fillBrush = Brush.verticalGradient(
-        colors = if (strong) {
-            listOf(glass.glassStrongTop, glass.glassStrongBottom)
-        } else {
-            listOf(glass.glassFillTop, glass.glassFillBottom)
-        },
-    )
-    val rimBrush = Brush.linearGradient(
-        colors = listOf(
-            glass.glassBorderStart,
-            glass.glassBorderMid,
-            glass.glassBorderEnd,
-        ),
-        start = Offset(0f, 0f),
-        end = Offset(800f, 600f),
-    )
+    val useLighterOverlay = ambientHaze != null
+    val fillBrush = remember(glass, strong, useLighterOverlay) {
+        val top = if (strong) glass.glassStrongTop else glass.glassFillTop
+        val bottom = if (strong) glass.glassStrongBottom else glass.glassFillBottom
+        val scale = if (useLighterOverlay) (if (glass.isDark) 0.76f else 0.68f) else 1f
+        Brush.verticalGradient(
+            colors = listOf(
+                top.copy(alpha = (top.alpha * scale).coerceIn(0.35f, 0.95f)),
+                bottom.copy(alpha = (bottom.alpha * scale).coerceIn(0.35f, 0.95f)),
+            ),
+        )
+    }
+    val rimBrush = remember(glass) {
+        Brush.linearGradient(
+            colors = listOf(
+                glass.glassBorderStart,
+                glass.glassBorderMid,
+                glass.glassBorderEnd,
+            ),
+            start = Offset.Zero,
+            end = Offset.Infinite,
+        )
+    }
 
     Box(
         modifier = modifier
@@ -436,6 +436,7 @@ fun LiquidGlassPill(
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -481,17 +482,16 @@ fun LiquidToggle(
     Box(
         modifier = modifier
             .height(44.dp)
-            .semantics {
-                stateDescription = if (checked) "On" else "Off"
-            }
-            .clickable(
+            .alpha(if (enabled) 1f else 0.45f)
+            .toggleable(
+                value = checked,
                 enabled = enabled,
                 role = Role.Switch,
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = {
+                onValueChange = { next ->
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCheckedChange(!checked)
+                    onCheckedChange(next)
                 },
             ),
         contentAlignment = Alignment.Center,
@@ -549,11 +549,13 @@ fun LiquidThresholdSlider(
     val glass = LocalGlassPalette.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val currentOnPreview by androidx.compose.runtime.rememberUpdatedState(onValuePreview)
     val currentOnCommit by androidx.compose.runtime.rememberUpdatedState(onValueCommit)
 
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     var dragging by remember { mutableStateOf(false) }
+    var dragStartValue by remember { mutableIntStateOf(value) }
     var dragFraction by remember { mutableFloatStateOf((value - minValue).toFloat() / (maxValue - minValue)) }
     var lastHapticValue by remember { mutableIntStateOf(value) }
 
@@ -581,6 +583,12 @@ fun LiquidThresholdSlider(
         (minValue + (frac.coerceIn(0f, 1f) * (maxValue - minValue)).roundToInt())
             .coerceIn(minValue, maxValue)
 
+    fun rawXToFraction(rawX: Float, thumbHalfPx: Float): Float {
+        val logicalX = if (isRtl) trackWidthPx - rawX else rawX
+        val usable = (trackWidthPx - thumbHalfPx * 2f).coerceAtLeast(1f)
+        return ((logicalX - thumbHalfPx) / usable).coerceIn(0f, 1f)
+    }
+
     fun emitPreview(frac: Float) {
         val clamped = frac.coerceIn(0f, 1f)
         dragFraction = clamped
@@ -606,24 +614,35 @@ fun LiquidThresholdSlider(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(36.dp)
+                .semantics {
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = value.toFloat(),
+                        range = minValue.toFloat()..maxValue.toFloat(),
+                        steps = (maxValue - minValue - 1).coerceAtLeast(0),
+                    )
+                    setProgress { target ->
+                        val next = target.roundToInt().coerceIn(minValue, maxValue)
+                        currentOnPreview(next)
+                        currentOnCommit(next)
+                        true
+                    }
+                }
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .pointerInput(minValue, maxValue) {
+                .pointerInput(minValue, maxValue, isRtl) {
                     detectTapGestures { offset ->
-                        val usable = (trackWidthPx - thumbHalfPx * 2f).coerceAtLeast(1f)
-                        val frac = ((offset.x - thumbHalfPx) / usable).coerceIn(0f, 1f)
-                        val next = fractionToInt(frac)
+                        val next = fractionToInt(rawXToFraction(offset.x, thumbHalfPx))
                         lastHapticValue = next
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         currentOnPreview(next)
                         currentOnCommit(next)
                     }
                 }
-                .pointerInput(minValue, maxValue) {
+                .pointerInput(minValue, maxValue, isRtl) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
+                            dragStartValue = value
                             dragging = true
-                            val usable = (trackWidthPx - thumbHalfPx * 2f).coerceAtLeast(1f)
-                            emitPreview((offset.x - thumbHalfPx) / usable)
+                            emitPreview(rawXToFraction(offset.x, thumbHalfPx))
                         },
                         onDragEnd = {
                             dragging = false
@@ -631,18 +650,17 @@ fun LiquidThresholdSlider(
                         },
                         onDragCancel = {
                             dragging = false
-                            currentOnCommit(fractionToInt(dragFraction))
+                            currentOnPreview(dragStartValue)
                         },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
-                            val usable = (trackWidthPx - thumbHalfPx * 2f).coerceAtLeast(1f)
-                            emitPreview((change.position.x - thumbHalfPx) / usable)
+                            emitPreview(rawXToFraction(change.position.x, thumbHalfPx))
                         },
                     )
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
-            // Recessed glass capsule track + glowing energy fill + milestone notches
+            // Recessed glass capsule track + glowing energy fill + aligned milestone notches
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -656,27 +674,35 @@ fun LiquidThresholdSlider(
                     cornerRadius = radius,
                 )
 
-                val fillW = (size.width * smoothFraction).coerceIn(size.height, size.width)
+                val usable = (size.width - thumbHalfPx * 2f).coerceAtLeast(1f)
+                val centerLogicalX = thumbHalfPx + usable * smoothFraction
+                val fillW = centerLogicalX.coerceIn(size.height, size.width)
+                val fillLeft = if (isRtl) size.width - fillW else 0f
+                val gradColors = if (isRtl) {
+                    listOf(glass.energyStart, glass.energyMid, glass.energyEnd)
+                } else {
+                    listOf(glass.energyEnd, glass.energyMid, glass.energyStart)
+                }
                 drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(glass.energyEnd, glass.energyMid, glass.energyStart),
-                    ),
+                    brush = Brush.horizontalGradient(gradColors),
+                    topLeft = Offset(fillLeft, 0f),
                     size = Size(fillW, size.height),
                     cornerRadius = radius,
                 )
 
-                // Subtle 80/85/90/95% milestone detents
+                // Subtle 80/85/90/95% milestone detents aligned exactly with thumb centers
                 listOf(80, 85, 90, 95).forEach { mark ->
                     val frac = (mark - minValue).toFloat() / (maxValue - minValue)
-                    val x = size.width * frac
+                    val markLogicalX = thumbHalfPx + usable * frac
+                    val drawX = if (isRtl) size.width - markLogicalX else markLogicalX
                     drawCircle(
-                        color = if (x <= fillW) {
+                        color = if (markLogicalX <= fillW) {
                             Color.White.copy(alpha = 0.55f)
                         } else {
                             glass.inkTertiary.copy(alpha = 0.45f)
                         },
                         radius = 1.8.dp.toPx(),
-                        center = Offset(x, size.height / 2f),
+                        center = Offset(drawX, size.height / 2f),
                     )
                 }
             }
@@ -761,7 +787,15 @@ fun LiquidGlassDock(
         Triple(2, stringResource(R.string.nav_settings), Icons.Rounded.Tune),
     )
 
-    val dockHazeStyle = HazeMaterials.thin(containerColor = glass.hazeTint)
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val dockHazeStyle = remember(glass.isDark) {
+        HazeStyle(
+            backgroundColor = glass.backdrop,
+            tints = emptyList(),
+            blurRadius = 22.dp,
+            noiseFactor = if (glass.isDark) 0.045f else 0.02f,
+        )
+    }
     val clampedSelected = selectedTab.coerceIn(0, items.lastIndex)
     val currentSelectedTab by androidx.compose.runtime.rememberUpdatedState(selectedTab)
     val currentOnSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
@@ -814,7 +848,7 @@ fun LiquidGlassDock(
             modifier = Modifier
                 .widthIn(max = 372.dp)
                 .fillMaxWidth()
-                .height(60.dp)
+                .heightIn(min = 60.dp)
                 .shadow(
                     elevation = if (glass.isDark) 22.dp else 16.dp,
                     shape = dockShape,
@@ -823,13 +857,14 @@ fun LiquidGlassDock(
                 )
                 .clip(dockShape)
                 .onSizeChanged { dockWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .pointerInput(items.size) {
+                .pointerInput(items.size, isRtl) {
                     detectHorizontalDragGestures(
                         onDragStart = { start ->
                             dragging = true
                             touchOffset = start
+                            val logicalX = if (isRtl) dockWidthPx - start.x else start.x
                             val tabSpan = dockWidthPx / items.size
-                            val idxFloat = ((start.x / tabSpan) - 0.5f).coerceIn(0f, items.lastIndex.toFloat())
+                            val idxFloat = ((logicalX / tabSpan) - 0.5f).coerceIn(0f, items.lastIndex.toFloat())
                             dragIndexFloat = idxFloat
                             lastDetentTab = idxFloat.roundToInt().coerceIn(0, items.lastIndex)
                         },
@@ -847,8 +882,9 @@ fun LiquidGlassDock(
                         onHorizontalDrag = { change, _ ->
                             change.consume()
                             touchOffset = change.position
+                            val logicalX = if (isRtl) dockWidthPx - change.position.x else change.position.x
                             val tabSpan = dockWidthPx / items.size
-                            val idxFloat = ((change.position.x / tabSpan) - 0.5f).coerceIn(0f, items.lastIndex.toFloat())
+                            val idxFloat = ((logicalX / tabSpan) - 0.5f).coerceIn(0f, items.lastIndex.toFloat())
                             dragIndexFloat = idxFloat
                             val nearest = idxFloat.roundToInt().coerceIn(0, items.lastIndex)
                             if (nearest != lastDetentTab) {
@@ -860,11 +896,20 @@ fun LiquidGlassDock(
                     )
                 },
         ) {
-            // Dedicated optical glass substrate layer (Haze blur + AGSL SDF refraction) so
-            // foreground icons and text remain razor-sharp with zero chromatic fringing.
+            // Dedicated optical glass substrate: AGSL RenderEffect wraps Haze backdrop blur so real scrolling content
+            // refracts smoothly, while border and foreground text/icons sit outside to remain razor-sharp.
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .liquidOpticalRefraction(
+                        cornerRadius = 32.dp,
+                        bezelWidth = 14.dp,
+                        refractionStrength = 3.6f,
+                        dispersion = 0.85f,
+                        specularStrength = if (glass.isDark) 0.24f else 0.16f,
+                        touchPosition = { touchOffset },
+                        touchStrength = { touchGlowStrength },
+                    )
                     .then(
                         if (contentHaze != null) {
                             Modifier.hazeEffect(state = contentHaze, style = dockHazeStyle)
@@ -872,16 +917,20 @@ fun LiquidGlassDock(
                             Modifier
                         },
                     )
-                    .liquidOpticalRefraction(
-                        cornerRadius = 32.dp,
-                        bezelWidth = 14.dp,
-                        refractionStrength = 3.6f,
-                        dispersion = 0.9f,
-                        specularStrength = if (glass.isDark) 0.24f else 0.16f,
-                        touchPosition = touchOffset,
-                        touchStrength = touchGlowStrength,
-                    )
-                    .background(Brush.verticalGradient(listOf(glass.dockFillTop, glass.dockFillBottom)))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                glass.dockFillTop.copy(alpha = if (contentHaze != null) 0.66f else glass.dockFillTop.alpha),
+                                glass.dockFillBottom.copy(alpha = if (contentHaze != null) 0.74f else glass.dockFillBottom.alpha),
+                            ),
+                        ),
+                    ),
+            )
+
+            // Unrefracted crisp hairline rim outside AGSL RenderEffect
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
                     .border(
                         width = 0.9.dp,
                         brush = Brush.linearGradient(
@@ -906,7 +955,8 @@ fun LiquidGlassDock(
 
             BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .height(60.dp)
                     .padding(5.dp),
             ) {
                 val tabWidth = maxWidth / items.size
@@ -940,14 +990,14 @@ fun LiquidGlassDock(
                 ) {
                     val visualActive = smoothLensFloat.roundToInt().coerceIn(0, items.lastIndex)
                     items.forEach { (index, label, icon) ->
-                        val selected = visualActive == index
+                        val isSelected = visualActive == index
                         val contentColor by animateColorAsState(
-                            targetValue = if (selected) glass.accent else glass.inkSecondary,
+                            targetValue = if (isSelected) glass.accent else glass.inkSecondary,
                             animationSpec = tween(160),
                             label = "dock_item_color",
                         )
                         val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.09f else 0.95f,
+                            targetValue = if (isSelected) 1.09f else 0.95f,
                             animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
                             label = "dock_icon_scale",
                         )
@@ -957,6 +1007,10 @@ fun LiquidGlassDock(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(CircleShape)
+                                .semantics {
+                                    role = Role.Tab
+                                    selected = isSelected
+                                }
                                 .clickable(
                                     interactionSource = interactionSource,
                                     indication = null,
@@ -966,13 +1020,14 @@ fun LiquidGlassDock(
                                             onSelect(index)
                                         }
                                     },
-                                ),
+                                )
+                                .padding(horizontal = 4.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 imageVector = icon,
-                                contentDescription = label,
+                                contentDescription = null,
                                 tint = contentColor,
                                 modifier = Modifier
                                     .size(19.dp)
@@ -986,8 +1041,9 @@ fun LiquidGlassDock(
                                 text = label,
                                 color = contentColor,
                                 fontSize = 12.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -1015,13 +1071,17 @@ fun <T> LiquidSegmentedBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .heightIn(min = 38.dp)
             .clip(shape)
             .background(glass.chipFill)
             .border(0.75.dp, glass.divider, shape)
             .padding(3.dp),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp),
+        ) {
             val itemWidth = maxWidth / options.size.coerceAtLeast(1)
             val offset by animateDpAsState(
                 targetValue = itemWidth * selectedIndex,
@@ -1072,7 +1132,8 @@ fun <T> LiquidSegmentedBar(
                                         onSelect(value)
                                     }
                                 },
-                            ),
+                            )
+                            .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -1082,6 +1143,7 @@ fun <T> LiquidSegmentedBar(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
@@ -1122,34 +1184,43 @@ fun EnergyRingHero(
         label = "target_progress",
     )
 
-    val motion = rememberInfiniteTransition(label = "instrument_motion")
-    val wavePhase by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(3200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "fluid_wave_phase",
-    )
-    val orbitAngle by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(3800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "charging_orbit",
-    )
-    val pulseAlpha by motion.animateFloat(
-        initialValue = 0.12f,
-        targetValue = 0.24f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse_alpha",
-    )
+    val wavePhase: Float
+    val orbitAngle: Float
+    val pulseAlpha: Float
+    if (battery.charging) {
+        val motion = rememberInfiniteTransition(label = "instrument_motion")
+        wavePhase = motion.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(3200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "fluid_wave_phase",
+        ).value
+        orbitAngle = motion.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(3800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "charging_orbit",
+        ).value
+        pulseAlpha = motion.animateFloat(
+            initialValue = 0.12f,
+            targetValue = 0.24f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pulse_alpha",
+        ).value
+    } else {
+        wavePhase = 0f
+        orbitAngle = 0f
+        pulseAlpha = 0.10f
+    }
 
     val sourceLabel = when (battery.chargeSource) {
         ChargeSource.AC -> stringResource(R.string.charge_source_ac)
@@ -1161,9 +1232,9 @@ fun EnergyRingHero(
     val heroHazeStyle = remember(glass.isDark) {
         HazeStyle(
             backgroundColor = glass.backdrop,
-            tints = listOf(HazeTint(glass.heroFillTop)),
+            tints = emptyList(),
             blurRadius = 24.dp,
-            noiseFactor = if (glass.isDark) 0.05f else 0.02f,
+            noiseFactor = if (glass.isDark) 0.045f else 0.02f,
         )
     }
 
@@ -1179,17 +1250,10 @@ fun EnergyRingHero(
         .then(if (onTapRing != null) Modifier.liquidPressable(onClick = onTapRing, pressedScale = 0.985f) else Modifier)
 
     Box(modifier = containerMod) {
-        // Dedicated optical glass substrate layer so gauge and typography stay razor-sharp
+        // Dedicated optical glass substrate layer: AGSL wraps Haze blur so real backdrop refracts while typography & border stay sharp
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .then(
-                    if (ambientHaze != null) {
-                        Modifier.hazeEffect(state = ambientHaze, style = heroHazeStyle)
-                    } else {
-                        Modifier
-                    },
-                )
                 .liquidOpticalRefraction(
                     cornerRadius = 28.dp,
                     bezelWidth = 12.dp,
@@ -1197,7 +1261,26 @@ fun EnergyRingHero(
                     dispersion = 0.55f,
                     specularStrength = if (glass.isDark) 0.18f else 0.12f,
                 )
-                .background(Brush.verticalGradient(colors = listOf(glass.heroFillTop, glass.heroFillBottom)))
+                .then(
+                    if (ambientHaze != null) {
+                        Modifier.hazeEffect(state = ambientHaze, style = heroHazeStyle)
+                    } else {
+                        Modifier
+                    },
+                )
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            glass.heroFillTop.copy(alpha = if (ambientHaze != null) 0.72f else glass.heroFillTop.alpha),
+                            glass.heroFillBottom.copy(alpha = if (ambientHaze != null) 0.78f else glass.heroFillBottom.alpha),
+                        ),
+                    ),
+                ),
+        )
+        // Unrefracted crisp silver hairline border
+        Box(
+            modifier = Modifier
+                .matchParentSize()
                 .border(
                     width = 0.9.dp,
                     brush = Brush.linearGradient(

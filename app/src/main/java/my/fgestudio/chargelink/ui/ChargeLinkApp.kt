@@ -90,6 +90,7 @@ import my.fgestudio.chargelink.monitor.MonitorController
 import my.fgestudio.chargelink.monitor.MonitorRuntime
 import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
 import my.fgestudio.chargelink.notifications.RemoteAlertTracker
+import my.fgestudio.chargelink.notifications.RoomAlertReconciler
 import my.fgestudio.chargelink.ui.components.LiquidGlassBackground
 import my.fgestudio.chargelink.ui.components.LiquidGlassDock
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
@@ -185,8 +186,8 @@ fun ChargeLinkApp(
     }
 
     fun applyRemoteDevices(nextList: List<RemoteDevice>) {
-        // Clear consumed one-time invite automatically once a new peer joins.
-        if (nextList.size > remoteDevices.size) {
+        // Clear consumed one-time invite automatically once any new peer ID appears.
+        if (nextList.any { next -> remoteDevices.none { it.id == next.id } }) {
             activeInvite = null
         }
         remoteDevices = nextList
@@ -231,6 +232,8 @@ fun ChargeLinkApp(
                                 .ifEmpty { Build.MODEL.orEmpty().ifBlank { "Android" } }
                             when (val recreated = backend().createRoom(preferences.deviceId, effectiveName, deviceIcon)) {
                                 is ApiResult.Success -> {
+                                    PushTokenRegistrar.invalidateCache(context)
+                                    RemoteAlertTracker.clear(context)
                                     preferences.savePairing(recreated.value)
                                     roomCode = recreated.value.roomCode
                                     pairingExpiresAt = recreated.value.expiresAt
@@ -254,6 +257,7 @@ fun ChargeLinkApp(
     }
 
     fun applyQrPayload(payload: my.fgestudio.chargelink.data.SetupQrPayload) {
+        if (busy) return
         var effectiveUrl = backendUrl
         var effectiveKey = serverAccessKey
         var urlChanged = false
@@ -309,6 +313,8 @@ fun ChargeLinkApp(
         } else if (code != null && !AppPreferences.isValidBackendUrl(effectiveUrl)) {
             joinCode = code
             showMessage(context.getString(R.string.err_server_not_configured), true)
+        } else if (code != null && paired && !urlChanged) {
+            showMessage(context.getString(R.string.err_already_paired), true)
         } else if (payload.hasServer) {
             showMessage(context.getString(R.string.msg_qr_server_applied))
         }
@@ -358,37 +364,18 @@ fun ChargeLinkApp(
                     pairLocked = result.value.pairLocked
                     val peers = result.value.devices.filter { it.id != preferences.deviceId }
                     applyRemoteDevices(peers)
-                    val localNow = System.currentTimeMillis()
-                    val serverNow = result.value.serverNow
-                    result.value.activeAlerts.forEach { alert ->
-                        if (alert.sourceDeviceId != preferences.deviceId) {
-                            val relativeAgeMs = if (alert.createdAt > 0L && serverNow > 0L) {
-                                (serverNow - alert.createdAt).coerceAtLeast(0L)
-                            } else {
-                                0L
-                            }
-                            RemoteAlertTracker.show(
-                                context = context,
-                                sourceId = alert.sourceDeviceId,
-                                sourceName = alert.sourceDeviceName,
-                                level = alert.batteryLevel,
-                                threshold = alert.threshold,
-                                sessionId = alert.sessionId,
-                                revision = alert.observedAt,
-                                eventId = alert.eventId,
-                                sentAt = localNow - relativeAgeMs,
-                                test = alert.testAlert,
-                                maxAgeMs = if (alert.testAlert) 2 * 60_000L else 15 * 60_000L,
-                            )
-                        }
-                    }
+                    RoomAlertReconciler.reconcile(context, preferences, result.value)
                     if (BuildConfig.FIREBASE_CONFIGURED && peers.isNotEmpty() && peers.none { it.pushReady }) {
                         showMessage(context.getString(R.string.msg_peer_push_not_ready), true)
                     }
                 }
                 is ApiResult.Error -> {
                     if (preferences.isPaired && preferences.roomCode == currentRoom) {
-                        showMessage(localizeApiError(context, result), true)
+                        if (result.httpStatus == 401 && result.code == "UNAUTHORIZED") {
+                            clearLocalPairing(localizeApiError(context, result))
+                        } else {
+                            showMessage(localizeApiError(context, result), true)
+                        }
                     }
                 }
             }
@@ -408,7 +395,11 @@ fun ChargeLinkApp(
                 when (val localUpdate = backend().updateDevice(preferences, battery = liveSafeBattery())) {
                     is ApiResult.Error -> {
                         if (preferences.isPaired && preferences.roomCode == startRoom) {
-                            showMessage(localizeApiError(context, localUpdate), true)
+                            if (localUpdate.httpStatus == 401 && localUpdate.code == "UNAUTHORIZED") {
+                                clearLocalPairing(localizeApiError(context, localUpdate))
+                            } else {
+                                showMessage(localizeApiError(context, localUpdate), true)
+                            }
                         }
                         return@launch
                     }
@@ -443,24 +434,14 @@ fun ChargeLinkApp(
                         is ApiResult.Success -> {
                             if (!preferences.isPaired || preferences.roomCode != startRoom) return@launch
                             maxDevices = status.value.maxDevices
+                            if (status.value.pairingExpiresAt > 0L) {
+                                pairingExpiresAt = status.value.pairingExpiresAt
+                                preferences.pairingExpiresAt = status.value.pairingExpiresAt
+                            }
+                            pairLocked = status.value.pairLocked
                             latestDevices = status.value.devices.filter { it.id != preferences.deviceId }
                             applyRemoteDevices(latestDevices)
-                            status.value.activeAlerts.forEach { alert ->
-                                if (alert.sourceDeviceId != preferences.deviceId) {
-                                    RemoteAlertTracker.show(
-                                        context = context,
-                                        sourceId = alert.sourceDeviceId,
-                                        sourceName = alert.sourceDeviceName,
-                                        level = alert.batteryLevel,
-                                        threshold = alert.threshold,
-                                        sessionId = alert.sessionId,
-                                        revision = alert.observedAt,
-                                        eventId = alert.eventId,
-                                        sentAt = alert.createdAt,
-                                        test = alert.testAlert,
-                                    )
-                                }
-                            }
+                            RoomAlertReconciler.reconcile(context, preferences, status.value)
                             nowMs = System.currentTimeMillis()
                             remoteResponded = latestDevices.any { device ->
                                 device.id !in previousIds || device.lastSeen > (previousLastSeen[device.id] ?: 0L)
@@ -469,7 +450,11 @@ fun ChargeLinkApp(
                         }
                         is ApiResult.Error -> {
                             if (preferences.isPaired && preferences.roomCode == startRoom) {
-                                showMessage(localizeApiError(context, status), true)
+                                if (status.httpStatus == 401 && status.code == "UNAUTHORIZED") {
+                                    clearLocalPairing(localizeApiError(context, status))
+                                } else {
+                                    showMessage(localizeApiError(context, status), true)
+                                }
                             }
                             return@launch
                         }
@@ -491,7 +476,7 @@ fun ChargeLinkApp(
         }
     }
 
-    LaunchedEffect(paired, serverConfigured, lifecycleOwner) {
+    LaunchedEffect(paired, roomCode, serverConfigured, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (paired && serverConfigured) {
                 val activeRoom = preferences.roomCode
@@ -515,7 +500,7 @@ fun ChargeLinkApp(
                 }
                 // Always read fresh live hardware battery on resume instead of a stale composition snapshot.
                 if (monitoring) {
-                    runCatching { MonitorController.start(context) }
+                    runCatching { MonitorController.start(context, refreshConfig = true) }
                 } else {
                     backend().updateDevice(preferences, battery = liveSafeBattery())
                 }
@@ -533,9 +518,17 @@ fun ChargeLinkApp(
                                 }
                                 pairLocked = result.value.pairLocked
                                 applyRemoteDevices(result.value.devices.filter { it.id != preferences.deviceId })
+                                RoomAlertReconciler.reconcile(context, preferences, result.value)
                             }
                         }
-                        is ApiResult.Error -> Unit
+                        is ApiResult.Error -> {
+                            if (preferences.isPaired && preferences.roomCode == activeRoom &&
+                                result.httpStatus == 401 && result.code == "UNAUTHORIZED"
+                            ) {
+                                clearLocalPairing(localizeApiError(context, result))
+                                break
+                            }
+                        }
                     }
                 }
             }
@@ -708,13 +701,17 @@ fun ChargeLinkApp(
                                     }
                                 } else {
                                     preferences.endChargingSession()
-                                    MonitorController.stop(context)
-                                    if (paired && serverConfigured) {
-                                        scope.launch {
-                                            backend().updateDevice(
-                                                preferences = preferences,
-                                                battery = liveSafeBattery().copy(charging = false),
-                                            )
+                                    if (paired && serverConfigured && MonitorRuntime.running) {
+                                        MonitorController.stopGracefully(context)
+                                    } else {
+                                        MonitorController.stop(context)
+                                        if (paired && serverConfigured) {
+                                            scope.launch {
+                                                backend().updateDevice(
+                                                    preferences = preferences,
+                                                    battery = liveSafeBattery().copy(charging = false),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1029,13 +1026,17 @@ fun ChargeLinkApp(
                         showMessage(context.getString(R.string.msg_deploy_created, deployedUrl))
                     }
                 } else {
+                    PushTokenRegistrar.invalidateCache(context)
                     showMessage(
                         context.getString(
                             if (upgraded) R.string.msg_deploy_upgraded else R.string.msg_deploy_created,
                             deployedUrl,
                         ),
                     )
-                    if (paired) refreshRoom()
+                    if (paired) {
+                        PushTokenRegistrar.refresh(context)
+                        refreshRoom()
+                    }
                 }
             },
         )

@@ -73,6 +73,7 @@ final class ChargeLinkLogicTests: XCTestCase {
             pairingCode: "a7k9-m2p4"
         )
         XCTAssertNotNil(encoded)
+        XCTAssertTrue(encoded?.contains("%2B") == true)
         let decoded = SetupQrCodec.decode(encoded ?? "")
         XCTAssertEqual(
             decoded,
@@ -94,8 +95,12 @@ final class ChargeLinkLogicTests: XCTestCase {
             .invalid(.unsafeServerUrl)
         )
         XCTAssertEqual(
+            SetupQrCodec.decode("ABCD 2345"),
+            .valid(SetupQrPayload(backendUrl: nil, accessKey: nil, pairingCode: "ABCD2345"))
+        )
+        XCTAssertEqual(
             SetupQrCodec.decode("ABCD 1234"),
-            .valid(SetupQrPayload(backendUrl: nil, accessKey: nil, pairingCode: "ABCD1234"))
+            .invalid(.unrecognizedFormat)
         )
         XCTAssertEqual(
             SetupQrCodec.decode("random non qr text"),

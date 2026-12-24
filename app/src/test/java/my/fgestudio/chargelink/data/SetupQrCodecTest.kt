@@ -58,4 +58,12 @@ class SetupQrCodecTest {
         val res = SetupQrCodec.decode("hello world not a qr payload")
         assertEquals(SetupQrDecodeResult.Invalid(SetupQrDecodeResult.Reason.UNRECOGNIZED_FORMAT), res)
     }
+
+    @Test
+    fun `preserves literal plus from iOS URLComponents and strips control characters`() {
+        val iosQr = "chargelink://setup?u=https%3A%2F%2Fcharge-link-api.example.workers.dev&k=CL-secret+123%0d%0a%3D&c=A7K9M2P4"
+        val res = SetupQrCodec.decode(iosQr) as SetupQrDecodeResult.Valid
+        assertEquals("CL-secret+123=", res.payload.accessKey)
+        assertEquals("A7K9M2P4", res.payload.pairingCode)
+    }
 }

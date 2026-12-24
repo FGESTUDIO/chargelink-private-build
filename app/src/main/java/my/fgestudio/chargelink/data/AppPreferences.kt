@@ -38,8 +38,8 @@ class AppPreferences(context: Context) {
         get() {
             val stored = values.getString(KEY_SERVER_ACCESS_KEY, "").orEmpty()
             if (stored.isBlank()) return ""
-            val plain = SecureSecretStore.decrypt(stored).orEmpty().trim()
-            if (plain.isNotEmpty() && !SecureSecretStore.isEncryptedValue(stored) && SecureSecretStore.isEncryptionActive) {
+            val plain = sanitizeHeaderValue(SecureSecretStore.decrypt(stored).orEmpty())
+            if (plain.isNotEmpty() && !SecureSecretStore.isEncryptedValue(stored) && SecureSecretStore.ensureProbed()) {
                 val enc = SecureSecretStore.encrypt(plain)
                 if (SecureSecretStore.isEncryptedValue(enc)) {
                     values.edit().putString(KEY_SERVER_ACCESS_KEY, enc).apply()
@@ -48,7 +48,7 @@ class AppPreferences(context: Context) {
             return plain
         }
         set(value) {
-            val trimmed = value.trim()
+            val trimmed = sanitizeHeaderValue(value)
             val encoded = if (trimmed.isEmpty()) "" else SecureSecretStore.encrypt(trimmed)
             values.edit().putString(KEY_SERVER_ACCESS_KEY, encoded).apply()
         }
@@ -83,8 +83,9 @@ class AppPreferences(context: Context) {
     var authToken: String?
         get() {
             val stored = values.getString(KEY_AUTH_TOKEN, null) ?: return null
-            val plain = SecureSecretStore.decrypt(stored)?.takeIf { it.isNotBlank() } ?: return null
-            if (!SecureSecretStore.isEncryptedValue(stored) && SecureSecretStore.isEncryptionActive) {
+            val plain = SecureSecretStore.decrypt(stored)?.let(::sanitizeHeaderValue)?.takeIf { it.isNotBlank() }
+                ?: return null
+            if (!SecureSecretStore.isEncryptedValue(stored) && SecureSecretStore.ensureProbed()) {
                 val enc = SecureSecretStore.encrypt(plain)
                 if (SecureSecretStore.isEncryptedValue(enc)) {
                     values.edit().putString(KEY_AUTH_TOKEN, enc).apply()
@@ -93,7 +94,7 @@ class AppPreferences(context: Context) {
             return plain
         }
         private set(value) {
-            val encoded = value?.takeIf { it.isNotBlank() }?.let { SecureSecretStore.encrypt(it) }
+            val encoded = value?.let(::sanitizeHeaderValue)?.takeIf { it.isNotBlank() }?.let { SecureSecretStore.encrypt(it) }
             values.edit().putString(KEY_AUTH_TOKEN, encoded).apply()
         }
 
@@ -286,5 +287,8 @@ class AppPreferences(context: Context) {
             }
             return false
         }
+
+        fun sanitizeHeaderValue(raw: String): String =
+            raw.trim().filter { ch -> ch.code in 0x20..0x7E }
     }
 }

@@ -14,9 +14,9 @@ object RemoteAlertTracker {
         lastThresholdPushAtBySource[sourceId] = SystemClock.elapsedRealtime()
     }
 
-    fun hasRecentThresholdPush(sourceId: String): Boolean {
+    fun hasRecentThresholdPush(sourceId: String, windowMs: Long = 90_000L): Boolean {
         val last = lastThresholdPushAtBySource[sourceId] ?: return false
-        return SystemClock.elapsedRealtime() - last < 90_000L
+        return SystemClock.elapsedRealtime() - last < windowMs
     }
 
     @Synchronized
@@ -33,6 +33,7 @@ object RemoteAlertTracker {
         test: Boolean = false,
         isFallback: Boolean = false,
         maxAgeMs: Long = AlertDeliveryPolicy.MAX_MESSAGE_AGE_MS,
+        minReminderGapMs: Long = AlertDeliveryPolicy.MIN_REMINDER_GAP_MS,
     ): Boolean {
         val state = read(context, sourceId)
         if (
@@ -46,6 +47,7 @@ object RemoteAlertTracker {
                 test = test,
                 isFallback = isFallback,
                 maxAgeMs = maxAgeMs,
+                minReminderGapMs = minReminderGapMs,
             )
         ) return false
         write(context, sourceId, state)

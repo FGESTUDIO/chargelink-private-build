@@ -1,7 +1,7 @@
 package my.fgestudio.chargelink.data
 
+import java.io.ByteArrayOutputStream
 import java.net.URI
-import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -52,12 +52,12 @@ object SetupQrCodec {
         }
         val params = buildList {
             add("u=${urlEncode(normalizedUrl)}")
-            val cleanKey = accessKey.trim()
+            val cleanKey = sanitizeAccessKey(accessKey)
             if (cleanKey.isNotEmpty()) {
                 add("k=${urlEncode(cleanKey.take(MAX_ACCESS_KEY_LENGTH))}")
             }
             val cleanCode = sanitizeCode(pairingCode.orEmpty())
-            if (cleanCode.length == 8) {
+            if (CODE_REGEX.matches(cleanCode)) {
                 add("c=$cleanCode")
             }
         }
@@ -84,8 +84,8 @@ object SetupQrCodec {
             if (rawUrl.isNotEmpty() && !AppPreferences.isValidBackendUrl(normalizedUrl)) {
                 return SetupQrDecodeResult.Invalid(SetupQrDecodeResult.Reason.UNSAFE_SERVER_URL)
             }
-            val key = queryParams["k"]?.trim()?.take(MAX_ACCESS_KEY_LENGTH)?.takeIf { it.isNotEmpty() }
-            val code = queryParams["c"]?.let { sanitizeCode(it) }?.takeIf { it.length == 8 }
+            val key = queryParams["k"]?.let(::sanitizeAccessKey)?.take(MAX_ACCESS_KEY_LENGTH)?.takeIf { it.isNotEmpty() }
+            val code = queryParams["c"]?.let { sanitizeCode(it) }?.takeIf { CODE_REGEX.matches(it) }
 
             if (normalizedUrl.isEmpty() && code == null) {
                 return SetupQrDecodeResult.Invalid(SetupQrDecodeResult.Reason.UNRECOGNIZED_FORMAT)
@@ -121,8 +121,33 @@ object SetupQrCodec {
     private fun sanitizeCode(raw: String): String =
         raw.uppercase(Locale.US).filter { it in 'A'..'Z' || it in '0'..'9' }
 
+    private fun sanitizeAccessKey(raw: String): String =
+        raw.trim().filter { ch -> ch.code in 0x20..0x7E }
+
+    // RFC 3986 percent-encoding: encode spaces as %20 (never '+') so iOS & Android decode identically.
     private fun urlEncode(value: String): String =
-        URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
+    // RFC 3986 percent-decoding: preserves literal '+' emitted by Swift URLComponents.queryItems.
+    private fun percentDecode(value: String): String {
+        val out = ByteArrayOutputStream(value.length)
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            if (ch == '%' && i + 2 < value.length) {
+                val hi = value[i + 1].digitToIntOrNull(16)
+                val lo = value[i + 2].digitToIntOrNull(16)
+                if (hi != null && lo != null) {
+                    out.write((hi shl 4) or lo)
+                    i += 3
+                    continue
+                }
+            }
+            out.write(ch.toString().toByteArray(StandardCharsets.UTF_8))
+            i += 1
+        }
+        return out.toString(StandardCharsets.UTF_8.name())
+    }
 
     private fun parseQuery(rawQuery: String): Map<String, String> {
         if (rawQuery.isBlank()) return emptyMap()
@@ -132,8 +157,8 @@ object SetupQrCodec {
             val idx = pair.indexOf('=')
             val rawKey = if (idx >= 0) pair.substring(0, idx) else pair
             val rawVal = if (idx >= 0) pair.substring(idx + 1) else ""
-            val k = runCatching { URLDecoder.decode(rawKey, StandardCharsets.UTF_8.name()) }.getOrDefault(rawKey)
-            val v = runCatching { URLDecoder.decode(rawVal, StandardCharsets.UTF_8.name()) }.getOrDefault(rawVal)
+            val k = runCatching { percentDecode(rawKey) }.getOrDefault(rawKey)
+            val v = runCatching { percentDecode(rawVal) }.getOrDefault(rawVal)
             if (k.isNotEmpty()) result[k] = v
         }
         return result

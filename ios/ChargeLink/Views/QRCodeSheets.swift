@@ -83,11 +83,16 @@ struct QRShareSheet: View {
                     .padding(14)
                     .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                    if paired && (pairingCode == nil || pairingCode?.isEmpty == true) {
+                    if paired {
                         Button {
                             onGenerateInvite()
                         } label: {
-                            Label(NSLocalizedString("qr_btn_attach_invite", comment: ""), systemImage: "person.badge.plus")
+                            Label(
+                                NSLocalizedString("qr_btn_attach_invite", comment: ""),
+                                systemImage: (pairingCode == nil || pairingCode?.isEmpty == true)
+                                    ? "person.badge.plus"
+                                    : "arrow.triangle.2.circlepath"
+                            )
                                 .font(.system(size: 14, weight: .semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -110,6 +115,11 @@ struct QRShareSheet: View {
                 }
                 .padding(20)
             }
+            .onAppear {
+                if paired && !busy && (pairingCode == nil || pairingCode?.isEmpty == true) {
+                    onGenerateInvite()
+                }
+            }
             .navigationTitle(NSLocalizedString("qr_share_title", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -127,6 +137,7 @@ struct QRScannerSheet: View {
     @Environment(\.dismiss) private var dismiss
     let onScanned: (String) -> Void
 
+    @State private var cameraAuthorized = false
     @State private var permissionDenied = false
     @State private var cameraUnavailable = false
 
@@ -155,6 +166,9 @@ struct QRScannerSheet: View {
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 28)
                     }
+                } else if !cameraAuthorized {
+                    ProgressView()
+                        .controlSize(.large)
                 } else {
                     CameraQRScannerRepresentable(
                         onCodeScanned: { code in
@@ -207,11 +221,16 @@ struct QRScannerSheet: View {
         #else
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            break
+            cameraAuthorized = true
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { granted in
                 DispatchQueue.main.async {
-                    if !granted { permissionDenied = true }
+                    if granted {
+                        cameraUnavailable = false
+                        cameraAuthorized = true
+                    } else {
+                        permissionDenied = true
+                    }
                 }
             }
         default:
@@ -240,6 +259,7 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
     var onUnavailable: (() -> Void)?
 
     private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "my.fgestudio.chargelink.qr.session")
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var didDeliverResult = false
 
@@ -279,18 +299,20 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if !session.isRunning {
-            DispatchQueue.global(qos: .userInitiated).async {
-                self.session.startRunning()
+        let captureSession = session
+        sessionQueue.async {
+            if !captureSession.isRunning {
+                captureSession.startRunning()
             }
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if session.isRunning {
-            DispatchQueue.global(qos: .userInitiated).async {
-                self.session.stopRunning()
+        let captureSession = session
+        sessionQueue.async {
+            if captureSession.isRunning {
+                captureSession.stopRunning()
             }
         }
     }
@@ -306,7 +328,12 @@ private final class QRScannerViewController: UIViewController, AVCaptureMetadata
               !value.isEmpty
         else { return }
         didDeliverResult = true
-        session.stopRunning()
+        let captureSession = session
+        sessionQueue.async {
+            if captureSession.isRunning {
+                captureSession.stopRunning()
+            }
+        }
         onCodeScanned?(value)
     }
 }

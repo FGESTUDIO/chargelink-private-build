@@ -166,7 +166,7 @@ final class ChargeLinkViewModel: ObservableObject {
     }
 
     func saveProfile() {
-        let cleaned = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = String(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
         guard !cleaned.isEmpty else {
             showBanner(NSLocalizedString("msg_enter_device_name", comment: ""), error: true)
             return
@@ -200,7 +200,12 @@ final class ChargeLinkViewModel: ObservableObject {
             if let locked = status.pairLocked {
                 pairLocked = locked
             }
-            remoteDevices = status.devices.filter { $0.id != prefs.deviceId }
+            let nextPeers = status.devices.filter { $0.id != prefs.deviceId }
+            let prevIds = Set(remoteDevices.map { $0.id })
+            if nextPeers.contains(where: { !prevIds.contains($0.id) }) {
+                activeInvite = nil
+            }
+            remoteDevices = nextPeers
             return true
         } catch {
             showBanner(error.localizedDescription, error: true)
@@ -376,6 +381,8 @@ final class ChargeLinkViewModel: ObservableObject {
         monitor.stop()
         paired = false
         roomCode = ""
+        pairingExpiresAt = 0
+        pairLocked = false
         activeInvite = nil
         remoteDevices = []
         showBanner(notice)
