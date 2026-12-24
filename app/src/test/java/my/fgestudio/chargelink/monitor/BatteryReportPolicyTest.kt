@@ -59,8 +59,8 @@ class BatteryReportPolicyTest {
         )
     }
 
-    @Test fun chargingNearThresholdReportsEveryOnePercent() {
-        assertFalse(
+    @Test fun chargingReportsEveryOnePercentAndTwoMinuteHeartbeat() {
+        assertTrue(
             BatteryReportPolicy.shouldReport(
                 currentLevel = 61,
                 currentCharging = true,
@@ -69,6 +69,30 @@ class BatteryReportPolicyTest {
                 lastReportedCharging = true,
                 lastReportAtMs = 10_000L,
                 nowMs = 30_000L,
+                hasPendingStops = false,
+            ),
+        )
+        assertFalse(
+            BatteryReportPolicy.shouldReport(
+                currentLevel = 60,
+                currentCharging = true,
+                threshold = 90,
+                lastReportedLevel = 60,
+                lastReportedCharging = true,
+                lastReportAtMs = 10_000L,
+                nowMs = 70_000L,
+                hasPendingStops = false,
+            ),
+        )
+        assertTrue(
+            BatteryReportPolicy.shouldReport(
+                currentLevel = 60,
+                currentCharging = true,
+                threshold = 90,
+                lastReportedLevel = 60,
+                lastReportedCharging = true,
+                lastReportAtMs = 10_000L,
+                nowMs = 10_000L + BatteryReportPolicy.CHARGING_MAX_SILENCE_MS,
                 hasPendingStops = false,
             ),
         )

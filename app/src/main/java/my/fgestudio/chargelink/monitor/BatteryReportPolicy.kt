@@ -8,10 +8,10 @@ import kotlin.math.abs
  * writes by ~80% to comfortably stay within Cloudflare Workers Free Tier daily limits.
  */
 object BatteryReportPolicy {
-    const val CHARGING_STEP_PERCENT = 2
+    const val CHARGING_STEP_PERCENT = 1
     const val NEAR_THRESHOLD_WINDOW = 5
     const val IDLE_STEP_PERCENT = 5
-    const val CHARGING_MAX_SILENCE_MS = 5 * 60_000L
+    const val CHARGING_MAX_SILENCE_MS = 2 * 60_000L
     const val IDLE_MAX_SILENCE_MS = 30 * 60_000L
 
     fun shouldReport(

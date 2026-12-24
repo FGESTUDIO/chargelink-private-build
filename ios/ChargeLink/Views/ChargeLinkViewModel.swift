@@ -185,7 +185,7 @@ final class ChargeLinkViewModel: ObservableObject {
     }
 
     @discardableResult
-    func refreshRoom() async -> Bool {
+    func refreshRoom(silent: Bool = false) async -> Bool {
         guard paired, isServerConfigured else { return false }
         do {
             let status = try await BackendClient.from(prefs).roomStatus(prefs: prefs)
@@ -204,7 +204,9 @@ final class ChargeLinkViewModel: ObservableObject {
             remoteDevices = nextPeers
             return true
         } catch {
-            showBanner(error.localizedDescription, error: true)
+            if !silent {
+                showBanner(error.localizedDescription, error: true)
+            }
             return false
         }
     }

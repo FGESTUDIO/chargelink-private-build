@@ -167,8 +167,17 @@ struct ContentView: View {
                 notifications.refreshPermissionStatus()
                 if vm.paired && vm.isServerConfigured {
                     vm.monitor.evaluateCurrentBattery(forceSync: false)
-                    Task { await vm.refreshRoom() }
+                    Task { await vm.refreshRoom(silent: true) }
                 }
+            }
+        }
+        .task(id: "\(vm.paired):\(vm.isServerConfigured):\(scenePhase == .active)") {
+            guard vm.paired, vm.isServerConfigured, scenePhase == .active else { return }
+            while !Task.isCancelled {
+                let isAnyCharging = vm.monitor.battery.charging || vm.remoteDevices.contains { $0.charging }
+                try? await Task.sleep(for: .seconds(isAnyCharging ? 10 : 15))
+                guard !Task.isCancelled else { break }
+                _ = await vm.refreshRoom(silent: true)
             }
         }
     }

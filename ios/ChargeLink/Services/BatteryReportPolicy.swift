@@ -1,10 +1,10 @@
 import Foundation
 
 enum BatteryReportPolicy {
-    static let chargingStepPercent = 2
+    static let chargingStepPercent = 1
     static let nearThresholdWindow = 5
     static let idleStepPercent = 5
-    static let chargingMaxSilenceMs: Int64 = 5 * 60_000
+    static let chargingMaxSilenceMs: Int64 = 2 * 60_000
     static let idleMaxSilenceMs: Int64 = 30 * 60_000
 
     static func shouldReport(

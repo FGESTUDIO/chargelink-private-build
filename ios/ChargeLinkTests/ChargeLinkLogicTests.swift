@@ -39,6 +39,33 @@ final class ChargeLinkLogicTests: XCTestCase {
         )
     }
 
+    func testChargingReportsEveryOnePercent() {
+        XCTAssertTrue(
+            BatteryReportPolicy.shouldReport(
+                currentLevel: 61,
+                currentCharging: true,
+                threshold: 90,
+                lastReportedLevel: 60,
+                lastReportedCharging: true,
+                lastReportAtMs: 10_000,
+                nowMs: 25_000,
+                hasPendingStops: false
+            )
+        )
+        XCTAssertFalse(
+            BatteryReportPolicy.shouldReport(
+                currentLevel: 60,
+                currentCharging: true,
+                threshold: 90,
+                lastReportedLevel: 60,
+                lastReportedCharging: true,
+                lastReportAtMs: 10_000,
+                nowMs: 60_000,
+                hasPendingStops: false
+            )
+        )
+    }
+
     func testUnplugAndPendingStopsAlwaysSync() {
         XCTAssertTrue(
             BatteryReportPolicy.shouldReport(

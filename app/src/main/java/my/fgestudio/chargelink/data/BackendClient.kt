@@ -302,8 +302,10 @@ class BackendClient(
                     val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = method
                         instanceFollowRedirects = false
+                        useCaches = false
                         connectTimeout = requestTimeoutMs
                         readTimeout = requestTimeoutMs
+                        setRequestProperty("Cache-Control", "no-cache")
                         safeToken?.let { setRequestProperty("Authorization", "Bearer $it") }
                         if (includeAccessKey && safeAccessKey.isNotEmpty()) {
                             setRequestProperty("X-Access-Key", safeAccessKey)
