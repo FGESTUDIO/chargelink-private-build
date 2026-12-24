@@ -56,16 +56,20 @@ class ChargeMessagingService : FirebaseMessagingService() {
                     sentAt = 0L,
                     test = isTest,
                 )
+                MonitorRuntime.requestUiRefresh()
             }
-            "charge_stopped" -> RemoteAlertTracker.stopped(
-                context = this,
-                sourceId = sourceId,
-                sessionId = data["sessionId"]?.takeIf { it.isNotBlank() },
-                revision = data["observedAt"]?.toLongOrNull() ?: 0L,
-            )
+            "charge_stopped" -> {
+                RemoteAlertTracker.stopped(
+                    context = this,
+                    sourceId = sourceId,
+                    sessionId = data["sessionId"]?.takeIf { it.isNotBlank() },
+                    revision = data["observedAt"]?.toLongOrNull() ?: 0L,
+                )
+                MonitorRuntime.requestUiRefresh()
+            }
             "status_request" -> reportCurrentStatus(preferences)
         }
-        // Receiving a push must not restart the foreground service or add another network poll.
+        // Receiving a push must not restart the foreground service or add another network poll when backgrounded.
     }
 
     private fun reportCurrentStatus(preferences: AppPreferences) {

@@ -80,6 +80,7 @@ import my.fgestudio.chargelink.data.BatterySnapshot
 import my.fgestudio.chargelink.data.InviteCodeResult
 import my.fgestudio.chargelink.data.PushTokenRegistrar
 import my.fgestudio.chargelink.data.RemoteDevice
+import my.fgestudio.chargelink.data.RoomStatus
 import my.fgestudio.chargelink.data.SecureSecretStore
 import my.fgestudio.chargelink.data.SetupQrCodec
 import my.fgestudio.chargelink.data.SetupQrDecodeResult
@@ -194,12 +195,26 @@ fun ChargeLinkApp(
         remoteDevices = nextList
     }
 
+    fun applyRoomStatus(status: RoomStatus): List<RemoteDevice> {
+        maxDevices = status.maxDevices
+        if (status.pairingExpiresAt > 0L) {
+            pairingExpiresAt = status.pairingExpiresAt
+            preferences.pairingExpiresAt = status.pairingExpiresAt
+        }
+        pairLocked = status.pairLocked
+        val peers = status.devices.filter { it.id != preferences.deviceId }
+        applyRemoteDevices(peers)
+        nowMs = System.currentTimeMillis()
+        return peers
+    }
+
     fun clearLocalPairing(notice: String) {
         refreshJob?.cancel()
         refreshJob = null
         refreshing = false
         preferences.endChargingSession()
         preferences.leaveRoom()
+        MonitorRuntime.clearRoomStatus()
         PushTokenRegistrar.invalidateCache(context)
         RemoteAlertTracker.clear(context)
         MonitorController.stop(context)
@@ -350,23 +365,16 @@ fun ChargeLinkApp(
         qrScanLauncher.launch(QrCodeUtils.buildScanOptions(context.getString(R.string.qr_scan_prompt)))
     }
 
-    fun refreshRoom() {
+    fun refreshRoom(silent: Boolean = false) {
         val currentRoom = preferences.roomCode
         if (!preferences.isPaired || currentRoom.isNullOrBlank() || !serverConfigured) return
         scope.launch {
             when (val result = backend().roomStatus(preferences)) {
                 is ApiResult.Success -> {
                     if (!preferences.isPaired || preferences.roomCode != currentRoom) return@launch
-                    maxDevices = result.value.maxDevices
-                    if (result.value.pairingExpiresAt > 0L) {
-                        pairingExpiresAt = result.value.pairingExpiresAt
-                        preferences.pairingExpiresAt = result.value.pairingExpiresAt
-                    }
-                    pairLocked = result.value.pairLocked
-                    val peers = result.value.devices.filter { it.id != preferences.deviceId }
-                    applyRemoteDevices(peers)
+                    val peers = applyRoomStatus(result.value)
                     RoomAlertReconciler.reconcile(context, preferences, result.value)
-                    if (BuildConfig.FIREBASE_CONFIGURED && peers.isNotEmpty() && peers.none { it.pushReady }) {
+                    if (!silent && BuildConfig.FIREBASE_CONFIGURED && peers.isNotEmpty() && peers.none { it.pushReady }) {
                         showMessage(context.getString(R.string.msg_peer_push_not_ready), true)
                     }
                 }
@@ -374,7 +382,7 @@ fun ChargeLinkApp(
                     if (preferences.isPaired && preferences.roomCode == currentRoom) {
                         if (result.httpStatus == 401 && result.code == "UNAUTHORIZED") {
                             clearLocalPairing(localizeApiError(context, result))
-                        } else {
+                        } else if (!silent) {
                             showMessage(localizeApiError(context, result), true)
                         }
                     }
@@ -434,16 +442,8 @@ fun ChargeLinkApp(
                     when (val status = backend().roomStatus(preferences)) {
                         is ApiResult.Success -> {
                             if (!preferences.isPaired || preferences.roomCode != startRoom) return@launch
-                            maxDevices = status.value.maxDevices
-                            if (status.value.pairingExpiresAt > 0L) {
-                                pairingExpiresAt = status.value.pairingExpiresAt
-                                preferences.pairingExpiresAt = status.value.pairingExpiresAt
-                            }
-                            pairLocked = status.value.pairLocked
-                            latestDevices = status.value.devices.filter { it.id != preferences.deviceId }
-                            applyRemoteDevices(latestDevices)
+                            latestDevices = applyRoomStatus(status.value)
                             RoomAlertReconciler.reconcile(context, preferences, status.value)
-                            nowMs = System.currentTimeMillis()
                             remoteResponded = latestDevices.any { device ->
                                 device.id !in previousIds || device.lastSeen > (previousLastSeen[device.id] ?: 0L)
                             }
@@ -507,30 +507,57 @@ fun ChargeLinkApp(
                 }
                 refreshRoom()
 
-                while (preferences.isPaired && preferences.roomCode == activeRoom) {
-                    delay(60_000L)
-                    when (val result = backend().roomStatus(preferences)) {
-                        is ApiResult.Success -> {
-                            if (preferences.isPaired && preferences.roomCode == activeRoom) {
-                                maxDevices = result.value.maxDevices
-                                if (result.value.pairingExpiresAt > 0L) {
-                                    pairingExpiresAt = result.value.pairingExpiresAt
-                                    preferences.pairingExpiresAt = result.value.pairingExpiresAt
-                                }
-                                pairLocked = result.value.pairLocked
-                                applyRemoteDevices(result.value.devices.filter { it.id != preferences.deviceId })
-                                RoomAlertReconciler.reconcile(context, preferences, result.value)
-                            }
+                val startedAtMs = System.currentTimeMillis()
+                // Mirror every background service poll immediately into the foreground UI.
+                val serviceStatusJob = launch {
+                    MonitorRuntime.latestRoomStatus.collect { published ->
+                        if (published != null &&
+                            published.receivedAtMs >= startedAtMs &&
+                            preferences.isPaired &&
+                            preferences.roomCode == activeRoom &&
+                            published.roomCode == activeRoom
+                        ) {
+                            applyRoomStatus(published.status)
                         }
-                        is ApiResult.Error -> {
-                            if (preferences.isPaired && preferences.roomCode == activeRoom &&
-                                result.httpStatus == 401 && result.code == "UNAUTHORIZED"
-                            ) {
-                                clearLocalPairing(localizeApiError(context, result))
-                                break
+                    }
+                }
+                // Refresh immediately whenever an incoming threshold or stop FCM push arrives.
+                val pushRefreshJob = launch {
+                    MonitorRuntime.uiRefreshRequests.collect {
+                        if (preferences.isPaired && preferences.roomCode == activeRoom) {
+                            refreshRoom(silent = true)
+                        }
+                    }
+                }
+
+                try {
+                    while (preferences.isPaired && preferences.roomCode == activeRoom) {
+                        val pollIntervalMs = if (remoteDevices.any { it.charging } || battery.charging) {
+                            10_000L
+                        } else {
+                            15_000L
+                        }
+                        delay(pollIntervalMs)
+                        when (val result = backend().roomStatus(preferences)) {
+                            is ApiResult.Success -> {
+                                if (preferences.isPaired && preferences.roomCode == activeRoom) {
+                                    applyRoomStatus(result.value)
+                                    RoomAlertReconciler.reconcile(context, preferences, result.value)
+                                }
+                            }
+                            is ApiResult.Error -> {
+                                if (preferences.isPaired && preferences.roomCode == activeRoom &&
+                                    result.httpStatus == 401 && result.code == "UNAUTHORIZED"
+                                ) {
+                                    clearLocalPairing(localizeApiError(context, result))
+                                    break
+                                }
                             }
                         }
                     }
+                } finally {
+                    serviceStatusJob.cancel()
+                    pushRefreshJob.cancel()
                 }
             }
         }

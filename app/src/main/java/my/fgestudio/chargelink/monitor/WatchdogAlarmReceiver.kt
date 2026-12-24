@@ -39,6 +39,13 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
         }
 
         if (MonitorRuntime.running) {
+            val pm = appContext.getSystemService(PowerManager::class.java)
+            runCatching {
+                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ChargeLink:WatchdogHandoff")?.apply {
+                    setReferenceCounted(false)
+                    acquire(4_000L)
+                }
+            }
             val wakeIntent = Intent(appContext, BatteryMonitorService::class.java).apply {
                 action = BatteryMonitorService.ACTION_WAKE_POLL
             }
@@ -77,12 +84,14 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                 var fastFallback = false
                 when (val status = client.roomStatus(preferences)) {
                     is ApiResult.Success -> {
+                        preferences.roomCode?.let { MonitorRuntime.publishRoomStatus(it, status.value) }
                         val reconciled = RoomAlertReconciler.reconcile(appContext, preferences, status.value)
                         fastFallback = reconciled.hasActiveThresholdPeer
                     }
                     is ApiResult.Error -> {
                         if (status.httpStatus == 401 && status.code == "UNAUTHORIZED") {
                             preferences.leaveRoom()
+                            MonitorRuntime.clearRoomStatus()
                             RemoteAlertTracker.clear(appContext)
                             cancel(appContext)
                             return@launch
