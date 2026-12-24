@@ -20,17 +20,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,18 +59,31 @@ fun QrShareDialog(
     backendUrl: String,
     accessKey: String,
     pairingCode: String?,
+    pairingCodeExpired: Boolean,
     paired: Boolean,
+    canAttachInvite: Boolean,
     busy: Boolean,
     onGenerateInvite: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val glass = LocalGlassPalette.current
-    val qrPayload = remember(backendUrl, accessKey, pairingCode) {
+    var autoRequested by remember { mutableStateOf(false) }
+
+    // Automatically mint a fresh one-time pairing code when opening QR Share with an expired/missing code
+    LaunchedEffect(paired, canAttachInvite, pairingCode, pairingCodeExpired) {
+        if (!autoRequested && paired && canAttachInvite && (pairingCode.isNullOrBlank() || pairingCodeExpired)) {
+            autoRequested = true
+            onGenerateInvite()
+        }
+    }
+
+    val effectiveCode = pairingCode?.takeIf { !pairingCodeExpired }
+    val qrPayload = remember(backendUrl, accessKey, effectiveCode) {
         runCatching {
             SetupQrCodec.encode(
                 backendUrl = backendUrl,
                 accessKey = accessKey,
-                pairingCode = pairingCode,
+                pairingCode = effectiveCode,
             )
         }.getOrNull()
     }
@@ -94,7 +112,7 @@ fun QrShareDialog(
                     ),
                 )
                 .border(
-                    width = 1.dp,
+                    width = 0.9.dp,
                     brush = Brush.linearGradient(
                         listOf(glass.glassBorderStart, glass.glassBorderMid, glass.glassBorderEnd),
                     ),
@@ -141,7 +159,25 @@ fun QrShareDialog(
                     .padding(14.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (qrBitmap != null) {
+                if (busy && effectiveCode == null && paired && canAttachInvite) {
+                    Column(
+                        modifier = Modifier.size(216.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.6.dp,
+                            color = glass.accent,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.qr_auto_refreshing),
+                            color = Color(0xFF475569),
+                            fontSize = 12.sp,
+                        )
+                    }
+                } else if (qrBitmap != null) {
                     Image(
                         bitmap = qrBitmap.asImageBitmap(),
                         contentDescription = stringResource(R.string.qr_share_title),
@@ -165,11 +201,11 @@ fun QrShareDialog(
                 if (accessKey.isNotBlank()) {
                     QrIncludedRow(text = stringResource(R.string.qr_includes_key))
                 }
-                if (!pairingCode.isNullOrBlank()) {
-                    val formatted = if (pairingCode.length == 8) {
-                        "${pairingCode.substring(0, 4)} ${pairingCode.substring(4)}"
+                if (!effectiveCode.isNullOrBlank()) {
+                    val formatted = if (effectiveCode.length == 8) {
+                        "${effectiveCode.substring(0, 4)} ${effectiveCode.substring(4)}"
                     } else {
-                        pairingCode
+                        effectiveCode
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -197,8 +233,8 @@ fun QrShareDialog(
                 }
             }
 
-            // If already paired with peers and no active invite code yet, let user attach one in 1 tap
-            if (paired && pairingCode.isNullOrBlank()) {
+            // Always let paired user refresh to a brand-new code in 1 tap when room has capacity
+            if (paired && canAttachInvite) {
                 OutlinedButton(
                     onClick = onGenerateInvite,
                     enabled = !busy,
@@ -207,14 +243,16 @@ fun QrShareDialog(
                     border = BorderStroke(1.dp, glass.accent.copy(alpha = 0.5f)),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PersonAdd,
+                        imageVector = Icons.Rounded.Autorenew,
                         contentDescription = null,
                         tint = glass.accent,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.qr_btn_attach_invite),
+                        text = stringResource(
+                            if (effectiveCode == null) R.string.qr_btn_attach_invite else R.string.qr_btn_refresh_code,
+                        ),
                         color = glass.accent,
                         fontWeight = FontWeight.SemiBold,
                     )

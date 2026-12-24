@@ -32,7 +32,8 @@ object RemoteAlertTracker {
         sentAt: Long,
         test: Boolean = false,
         isFallback: Boolean = false,
-    ) {
+        maxAgeMs: Long = AlertDeliveryPolicy.MAX_MESSAGE_AGE_MS,
+    ): Boolean {
         val state = read(context, sourceId)
         if (
             !AlertDeliveryPolicy.threshold(
@@ -44,8 +45,9 @@ object RemoteAlertTracker {
                 now = System.currentTimeMillis(),
                 test = test,
                 isFallback = isFallback,
+                maxAgeMs = maxAgeMs,
             )
-        ) return
+        ) return false
         write(context, sourceId, state)
         ChargeAlertNotifier.show(
             context = context,
@@ -64,6 +66,7 @@ object RemoteAlertTracker {
             sessionId = sessionId,
             includeSilenceActions = !test,
         )
+        return true
     }
 
     @Synchronized

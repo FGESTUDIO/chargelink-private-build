@@ -39,8 +39,11 @@ class AppPreferences(context: Context) {
             val stored = values.getString(KEY_SERVER_ACCESS_KEY, "").orEmpty()
             if (stored.isBlank()) return ""
             val plain = SecureSecretStore.decrypt(stored).orEmpty().trim()
-            if (plain.isNotEmpty() && !SecureSecretStore.isEncryptedValue(stored)) {
-                values.edit().putString(KEY_SERVER_ACCESS_KEY, SecureSecretStore.encrypt(plain)).apply()
+            if (plain.isNotEmpty() && !SecureSecretStore.isEncryptedValue(stored) && SecureSecretStore.isEncryptionActive) {
+                val enc = SecureSecretStore.encrypt(plain)
+                if (SecureSecretStore.isEncryptedValue(enc)) {
+                    values.edit().putString(KEY_SERVER_ACCESS_KEY, enc).apply()
+                }
             }
             return plain
         }
@@ -81,8 +84,11 @@ class AppPreferences(context: Context) {
         get() {
             val stored = values.getString(KEY_AUTH_TOKEN, null) ?: return null
             val plain = SecureSecretStore.decrypt(stored)?.takeIf { it.isNotBlank() } ?: return null
-            if (!SecureSecretStore.isEncryptedValue(stored)) {
-                values.edit().putString(KEY_AUTH_TOKEN, SecureSecretStore.encrypt(plain)).apply()
+            if (!SecureSecretStore.isEncryptedValue(stored) && SecureSecretStore.isEncryptionActive) {
+                val enc = SecureSecretStore.encrypt(plain)
+                if (SecureSecretStore.isEncryptedValue(enc)) {
+                    values.edit().putString(KEY_AUTH_TOKEN, enc).apply()
+                }
             }
             return plain
         }
@@ -149,10 +155,15 @@ class AppPreferences(context: Context) {
     val isPaired: Boolean
         get() = !roomCode.isNullOrBlank() && !authToken.isNullOrBlank()
 
+    var pairingExpiresAt: Long
+        get() = values.getLong(KEY_PAIRING_EXPIRES_AT, 0L)
+        set(value) = values.edit().putLong(KEY_PAIRING_EXPIRES_AT, value).apply()
+
     fun savePairing(result: PairingResult) {
         values.edit()
             .putString(KEY_ROOM_CODE, result.roomCode)
             .putString(KEY_AUTH_TOKEN, SecureSecretStore.encrypt(result.authToken))
+            .putLong(KEY_PAIRING_EXPIRES_AT, result.expiresAt)
             .apply()
     }
 
@@ -160,6 +171,7 @@ class AppPreferences(context: Context) {
         values.edit()
             .remove(KEY_ROOM_CODE)
             .remove(KEY_AUTH_TOKEN)
+            .remove(KEY_PAIRING_EXPIRES_AT)
             .remove(KEY_CHARGE_SESSION)
             .remove(KEY_PENDING_STOPPED_LEGACY)
             .remove(KEY_PENDING_STOPPED_LIST)
@@ -206,6 +218,7 @@ class AppPreferences(context: Context) {
         private const val KEY_MONITOR_HEARTBEAT = "monitor_heartbeat"
         private const val KEY_ROOM_CODE = "room_code"
         private const val KEY_AUTH_TOKEN = "auth_token"
+        private const val KEY_PAIRING_EXPIRES_AT = "pairing_expires_at"
         private const val KEY_CHARGE_SESSION = "charge_session"
         private const val KEY_ALERT_SENT = "alert_sent"
         private const val KEY_PENDING_STOPPED_LEGACY = "pending_stopped_sessions"
@@ -233,8 +246,13 @@ class AppPreferences(context: Context) {
             val uri = runCatching { URI(normalized) }.getOrNull() ?: return false
             if (!uri.scheme.equals("https", ignoreCase = true)) return false
             if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return false
-            val host = uri.host?.lowercase() ?: return false
-            if (host.isBlank() || host.startsWith('.') || host.endsWith('.') || !host.contains('.')) return false
+            val rawPath = uri.rawPath.orEmpty()
+            if (rawPath.contains("..") || rawPath.contains('\\')) return false
+            val host = uri.host?.lowercase(java.util.Locale.US) ?: return false
+            if (host.isBlank() || host.startsWith('.') || host.endsWith('.') || host.contains("..")) return false
+            // Reject bracketed/colon IPv6 literals (blocks [::ffff:127.0.0.1], fe80::/10, etc.)
+            if (host.startsWith('[') || host.endsWith(']') || host.contains(':')) return false
+            if (!host.contains('.')) return false
             if (isPrivateOrLoopbackHost(host)) return false
             if (uri.port != -1 && uri.port !in 1..65535) return false
             return true
@@ -245,14 +263,22 @@ class AppPreferences(context: Context) {
             if (bare == "localhost" || bare.endsWith(".localhost") || bare.endsWith(".local") || bare.endsWith(".internal")) {
                 return true
             }
-            if (bare == "::1" || bare.startsWith("fe80:") || bare.startsWith("fc") || bare.startsWith("fd")) {
-                return true
+            val labels = bare.split('.')
+            // Reject non-standard octal (0177.0.0.1), hex (0x7f.0.0.1), or shorthand numeric IPv4 (127.1)
+            val allNumericLike = labels.all { label ->
+                label.isNotEmpty() && (
+                    label.all { it.isDigit() } ||
+                        (label.startsWith("0x") && label.length > 2 && label.substring(2).all { it in "0123456789abcdef" })
+                    )
             }
-            val ipv4 = bare.split('.')
-            if (ipv4.size == 4 && ipv4.all { it.toIntOrNull() in 0..255 }) {
-                val a = ipv4[0].toInt()
-                val b = ipv4[1].toInt()
-                if (a == 0 || a == 10 || a == 127) return true
+            if (allNumericLike) {
+                if (labels.size != 4) return true
+                if (labels.any { it.startsWith("0x") || (it.length > 1 && it.startsWith('0')) }) return true
+                val octets = labels.map { it.toIntOrNull() }
+                if (octets.any { it == null || it !in 0..255 }) return true
+                val a = octets[0]!!
+                val b = octets[1]!!
+                if (a == 0 || a == 10 || a == 127 || a >= 224) return true
                 if (a == 169 && b == 254) return true
                 if (a == 192 && b == 168) return true
                 if (a == 172 && b in 16..31) return true

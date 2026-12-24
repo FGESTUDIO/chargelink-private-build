@@ -41,6 +41,7 @@ object SecureSecretStore {
             isEncryptionActive = true
             PREFIX + encode(iv) + ":" + encode(cipherBytes)
         }.getOrElse {
+            isEncryptionActive = false
             plaintext
         }
     }
@@ -68,12 +69,19 @@ object SecureSecretStore {
             getOrCreateKey()
             isEncryptionActive = true
             true
-        }.getOrDefault(false)
+        }.getOrElse {
+            isEncryptionActive = false
+            false
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+        val existing = runCatching { keyStore.getKey(KEY_ALIAS, null) as? SecretKey }.getOrElse {
+            // Corrupted / permanently invalidated Keystore alias — recreate cleanly.
+            runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+            null
+        }
         if (existing != null) return existing
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)

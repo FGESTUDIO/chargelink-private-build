@@ -52,6 +52,7 @@ class BackendClient(
             roomCode = json.getString("roomCode"),
             authToken = json.getString("authToken"),
             maxDevices = json.optInt("maxDevices", 5),
+            expiresAt = json.optLong("expiresAt", System.currentTimeMillis() + 10 * 60_000L),
         )
     }
 
@@ -248,6 +249,8 @@ class BackendClient(
                 activeAlerts = activeAlerts,
                 maxDevices = json.optInt("maxDevices", 5),
                 protocolVersion = json.optInt("protocolVersion", 1),
+                pairingExpiresAt = json.optLong("pairingExpiresAt", 0L),
+                pairLocked = json.optBoolean("pairLocked", false),
                 serverNow = json.optLong("serverNow", System.currentTimeMillis()),
             )
         }

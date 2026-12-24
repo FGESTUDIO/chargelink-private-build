@@ -135,4 +135,32 @@ class AlertDeliveryPolicyTest {
         assertNull(state.sessionId)
         assertFalse(alert(state, session = "cycle-a", revision = 12L, event = "late-after-null-stop", now = 200_000L))
     }
+
+    @Test fun customMaxAgeMsAllowsDozeDelayedDirectPollAlert() {
+        val state = AlertDeliveryState()
+        val fiveMinutesMs = 5 * 60_000L
+        val fifteenMinutesMs = 15 * 60_000L
+        assertTrue(
+            AlertDeliveryPolicy.threshold(
+                state = state,
+                sessionId = "cycle-doze",
+                revision = 50L,
+                eventId = "direct-doze-1",
+                sentAt = 100_000L,
+                now = 100_000L + fiveMinutesMs,
+                maxAgeMs = fifteenMinutesMs,
+            ),
+        )
+        assertFalse(
+            AlertDeliveryPolicy.threshold(
+                state = AlertDeliveryState(),
+                sessionId = "cycle-doze",
+                revision = 51L,
+                eventId = "direct-doze-expired",
+                sentAt = 100_000L,
+                now = 100_000L + fifteenMinutesMs + 1L,
+                maxAgeMs = fifteenMinutesMs,
+            ),
+        )
+    }
 }

@@ -488,7 +488,7 @@ struct ContentView: View {
                 }
 
                 if let code = visibleCode {
-                    HStack {
+                    HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(validInvite != nil ? NSLocalizedString("invite_code_short_hint", comment: "") : NSLocalizedString("initial_code_hint", comment: ""))
                                 .font(.system(size: 11.5))
@@ -499,6 +499,16 @@ struct ContentView: View {
                                 .foregroundStyle(p.ink)
                         }
                         Spacer()
+                        if total < vm.maxDevices {
+                            Button {
+                                Task { await vm.generateInvite() }
+                            } label: {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(p.accent)
+                            }
+                            .disabled(vm.busy)
+                        }
                         Button {
                             UIPasteboard.general.string = code
                             vm.showBanner(NSLocalizedString("msg_code_copied", comment: ""))

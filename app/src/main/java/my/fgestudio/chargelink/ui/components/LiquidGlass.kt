@@ -23,6 +23,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -49,32 +51,58 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
+import dev.chrisbanes.haze.materials.HazeMaterials
+import dev.chrisbanes.haze.rememberHazeState
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.BatterySnapshot
 import my.fgestudio.chargelink.data.ChargeSource
@@ -82,16 +110,27 @@ import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Tactile spring-scale interaction modifier that gives glass controls crisp physical weight.
+ * Ambient light-field HazeState sampled by scrollable glass cards (never self-sampling).
+ */
+val LocalAmbientHazeState = compositionLocalOf<HazeState?> { null }
+
+/**
+ * Foreground scrolling content HazeState sampled by floating chrome (top bar, toast, bottom dock).
+ */
+val LocalContentHazeState = compositionLocalOf<HazeState?> { null }
+
+/**
+ * Tactile spring-scale interaction modifier giving controls physical weight and crisp haptic detent.
  */
 @Composable
 fun Modifier.liquidPressable(
     onClick: () -> Unit,
     enabled: Boolean = true,
-    pressedScale: Float = 0.965f,
+    pressedScale: Float = 0.968f,
     haptic: Boolean = true,
 ): Modifier {
     val haptics = LocalHapticFeedback.current
@@ -100,7 +139,7 @@ fun Modifier.liquidPressable(
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
         animationSpec = spring(
-            dampingRatio = 0.58f,
+            dampingRatio = 0.62f,
             stiffness = Spring.StiffnessMedium,
         ),
         label = "liquid_press_scale",
@@ -122,8 +161,10 @@ fun Modifier.liquidPressable(
 }
 
 /**
- * Slowly drifting organic liquid light caustics backdrop that gives frosted glass panels
- * genuine depth and subtle motion without distracting from content.
+ * Architectural atmospheric backdrop with real Haze source registration.
+ * Completely eliminates purple/cyan AI-template neon blobs in favor of restrained,
+ * state-responsive hardware skylight (neutral titanium mist when idle, soft emerald
+ * when charging, warm solar amber when threshold reached).
  */
 @Composable
 fun LiquidGlassBackground(
@@ -133,89 +174,98 @@ fun LiquidGlassBackground(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val glass = LocalGlassPalette.current
-    val drift = rememberInfiniteTransition(label = "caustic_drift")
+    val ambientHaze = rememberHazeState()
+    val contentHaze = rememberHazeState()
+
+    val drift = rememberInfiniteTransition(label = "skylight_drift")
     val phase by drift.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 18_000, easing = LinearEasing),
+            animation = tween(durationMillis = 24_000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "caustic_phase",
+        label = "skylight_phase",
     )
 
-    val primaryColor by animateColorAsState(
+    val stateLightColor by animateColorAsState(
         targetValue = when {
-            reached -> Color(0xFFF59E0B)
+            reached -> Color(0xFFFF9F0A)
             charging -> glass.orbPrimary
-            else -> glass.orbPrimary.copy(alpha = 0.75f)
+            else -> glass.orbSecondary
         },
-        animationSpec = tween(700),
-        label = "orb_primary_color",
+        animationSpec = tween(900),
+        label = "skylight_state_color",
     )
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(glass.backdrop),
+    CompositionLocalProvider(
+        LocalAmbientHazeState provides ambientHaze,
+        LocalContentHazeState provides contentHaze,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            if (w <= 0f || h <= 0f) return@Canvas
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(glass.backdrop),
+        ) {
+            // Layer 0: Atmospheric light field recorded by ambientHaze for card refraction/frost
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = ambientHaze),
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
 
-            val x1 = w * (0.18f + 0.08f * cos(phase.toDouble()).toFloat())
-            val y1 = h * (0.12f + 0.05f * sin(phase.toDouble()).toFloat())
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        primaryColor.copy(alpha = if (glass.isDark) 0.22f else 0.16f),
-                        Color.Transparent,
+                // Subtle vertical architectural tonal wash
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(glass.backdropSecondary, glass.backdrop),
+                    ),
+                )
+
+                // Top directional skylight reacting calmly to charging / threshold state
+                val x1 = w * (0.28f + 0.05f * cos(phase.toDouble()).toFloat())
+                val y1 = h * (0.08f + 0.025f * sin(phase.toDouble()).toFloat())
+                val topAlpha = when {
+                    reached -> if (glass.isDark) 0.16f else 0.12f
+                    charging -> if (glass.isDark) 0.14f else 0.10f
+                    else -> if (glass.isDark) 0.18f else 0.20f
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(stateLightColor.copy(alpha = topAlpha), Color.Transparent),
+                        center = Offset(x1, y1),
+                        radius = w * 0.92f,
                     ),
                     center = Offset(x1, y1),
-                    radius = w * 0.88f,
-                ),
-                center = Offset(x1, y1),
-                radius = w * 0.88f,
-            )
+                    radius = w * 0.92f,
+                )
 
-            val x2 = w * (0.86f + 0.06f * sin(phase.toDouble() * 0.8).toFloat())
-            val y2 = h * (0.30f + 0.06f * cos(phase.toDouble() * 0.8).toFloat())
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        glass.orbSecondary.copy(alpha = if (glass.isDark) 0.17f else 0.11f),
-                        Color.Transparent,
+                // Low-contrast lower horizon mist for glass depth when scrolling
+                val x2 = w * (0.78f + 0.04f * sin(phase.toDouble() * 0.7).toFloat())
+                val y2 = h * (0.86f + 0.03f * cos(phase.toDouble() * 0.7).toFloat())
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glass.orbAccent.copy(alpha = if (glass.isDark) 0.24f else 0.38f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(x2, y2),
+                        radius = w * 0.85f,
                     ),
                     center = Offset(x2, y2),
-                    radius = w * 0.78f,
-                ),
-                center = Offset(x2, y2),
-                radius = w * 0.78f,
-            )
-
-            val x3 = w * (0.36f + 0.09f * cos(phase.toDouble() * 0.6 + 1.4).toFloat())
-            val y3 = h * (0.86f + 0.04f * sin(phase.toDouble() * 0.6 + 1.4).toFloat())
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        glass.orbAccent.copy(alpha = if (glass.isDark) 0.15f else 0.13f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(x3, y3),
-                    radius = w * 0.84f,
-                ),
-                center = Offset(x3, y3),
-                radius = w * 0.84f,
-            )
+                    radius = w * 0.85f,
+                )
+            }
+            content()
         }
-        content()
     }
 }
 
 /**
- * Multi-layer Liquid Glass container with diagonal refractive bevel rim, soft inner catchlight,
- * and specular top-edge sheen.
+ * Optical Liquid Glass container powered by Chris Banes's Haze real-time GPU backdrop blur,
+ * micro-grain frost, and crisp 0.75dp silver specular bevel.
  */
 @Composable
 fun LiquidGlassCard(
@@ -226,7 +276,22 @@ fun LiquidGlassCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val glass = LocalGlassPalette.current
+    val ambientHaze = LocalAmbientHazeState.current
     val shape = RoundedCornerShape(cornerRadius)
+
+    val hazeStyle = remember(glass.isDark, strong) {
+        HazeStyle(
+            backgroundColor = glass.backdrop,
+            tints = listOf(
+                HazeTint(
+                    color = if (strong) glass.glassStrongTop else glass.glassFillTop,
+                ),
+            ),
+            blurRadius = if (strong) 22.dp else 16.dp,
+            noiseFactor = if (glass.isDark) 0.05f else 0.025f,
+        )
+    }
+
     val fillBrush = Brush.verticalGradient(
         colors = if (strong) {
             listOf(glass.glassStrongTop, glass.glassStrongBottom)
@@ -241,47 +306,40 @@ fun LiquidGlassCard(
             glass.glassBorderEnd,
         ),
         start = Offset(0f, 0f),
-        end = Offset(900f, 700f),
+        end = Offset(800f, 600f),
     )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .shadow(
-                elevation = if (glass.isDark) 12.dp else 14.dp,
+                elevation = if (glass.isDark) 6.dp else 8.dp,
                 shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.36f else 0.06f),
-                spotColor = glass.orbPrimary.copy(alpha = if (glass.isDark) 0.10f else 0.08f),
+                ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.28f else 0.05f),
+                spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.22f else 0.04f),
             )
             .clip(shape)
-            .background(fillBrush)
-            .border(width = 1.dp, brush = rimBrush, shape = shape),
-    ) {
-        // Subtle refractive inner lens gloss across upper-left corner
-        Canvas(modifier = Modifier.matchParentSize()) {
-            if (size.width <= 0f || size.height <= 0f) return@Canvas
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        glass.glassSheen.copy(alpha = if (glass.isDark) 0.12f else 0.35f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.18f, 0f),
-                    radius = size.width * 0.65f,
-                ),
+            .then(
+                if (ambientHaze != null) {
+                    Modifier.hazeEffect(state = ambientHaze, style = hazeStyle)
+                } else {
+                    Modifier
+                },
             )
-        }
-        // Crisp top specular catchlight
+            .background(fillBrush)
+            .border(width = 0.8.dp, brush = rimBrush, shape = shape),
+    ) {
+        // Subtle top specular hairline catchlight
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(1.dp)
+                .height(0.9.dp)
                 .background(
                     Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
                             glass.glassSheen,
-                            glass.glassSheen.copy(alpha = 0.2f),
+                            glass.glassSheen.copy(alpha = 0.25f),
                             Color.Transparent,
                         ),
                     ),
@@ -312,7 +370,7 @@ fun GlassSectionHeader(
             Text(
                 text = title,
                 color = glass.ink,
-                fontSize = 16.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.25).sp,
             )
@@ -322,7 +380,7 @@ fun GlassSectionHeader(
                     text = subtitle,
                     color = glass.inkSecondary,
                     fontSize = 12.sp,
-                    lineHeight = 16.sp,
+                    lineHeight = 16.5.sp,
                 )
             }
         }
@@ -349,7 +407,7 @@ fun LiquidGlassPill(
         shape = CircleShape,
         border = BorderStroke(
             width = 0.75.dp,
-            color = accent.copy(alpha = if (glass.isDark) 0.36f else 0.24f),
+            color = accent.copy(alpha = if (glass.isDark) 0.34f else 0.22f),
         ),
     ) {
         Row(
@@ -384,9 +442,310 @@ fun LiquidGlassPill(
 }
 
 /**
- * Floating Liquid Glass bottom navigation dock with a spring-gliding refractive glass lens
- * that physically slides between tabs with subtle haptic feedback.
+ * Tactile iOS 26-inspired Liquid Glass Toggle Switch with spring thumb gel-elongation
+ * and crisp haptic detent — replaces generic stock Material Switch.
  */
+@Composable
+fun LiquidToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val glass = LocalGlassPalette.current
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) glass.accent else glass.toggleOffTrack,
+        animationSpec = tween(220),
+        label = "liquid_toggle_track",
+    )
+    val thumbProgress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+        label = "liquid_toggle_progress",
+    )
+    val thumbStretch by animateDpAsState(
+        targetValue = if (pressed && enabled) 30.dp else 24.dp,
+        animationSpec = spring(dampingRatio = 0.60f, stiffness = 500f),
+        label = "liquid_toggle_stretch",
+    )
+
+    val trackWidth = 52.dp
+    val trackHeight = 30.dp
+    val padding = 3.dp
+    val maxTravel = trackWidth - padding * 2 - thumbStretch
+
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .semantics {
+                stateDescription = if (checked) "On" else "Off"
+            }
+            .clickable(
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(!checked)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = trackWidth, height = trackHeight)
+                .clip(CircleShape)
+                .background(trackColor)
+                .border(
+                    width = 0.75.dp,
+                    color = if (checked) {
+                        Color.White.copy(alpha = 0.25f)
+                    } else {
+                        glass.divider
+                    },
+                    shape = CircleShape,
+                )
+                .padding(padding),
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = maxTravel * thumbProgress)
+                    .size(width = thumbStretch, height = 24.dp)
+                    .shadow(
+                        elevation = 4.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = 0.26f),
+                    )
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.White, Color(0xFFF1F5F9)),
+                        ),
+                    )
+                    .border(0.6.dp, Color.White, CircleShape),
+            )
+        }
+    }
+}
+
+/**
+ * Custom tactile Liquid Glass threshold slider (50%–100%) with glowing liquid fill,
+ * milestone ticks, and an interactive magnifying glass lens thumb that pops up while dragging.
+ */
+@Composable
+fun LiquidThresholdSlider(
+    value: Int,
+    onValuePreview: (Int) -> Unit,
+    onValueCommit: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    minValue: Int = 50,
+    maxValue: Int = 100,
+) {
+    val glass = LocalGlassPalette.current
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val currentOnPreview by androidx.compose.runtime.rememberUpdatedState(onValuePreview)
+    val currentOnCommit by androidx.compose.runtime.rememberUpdatedState(onValueCommit)
+
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf((value - minValue).toFloat() / (maxValue - minValue)) }
+    var lastHapticValue by remember { mutableIntStateOf(value) }
+
+    val activeFraction = if (dragging) {
+        dragFraction.coerceIn(0f, 1f)
+    } else {
+        ((value - minValue).toFloat() / (maxValue - minValue)).coerceIn(0f, 1f)
+    }
+    val smoothFraction by animateFloatAsState(
+        targetValue = activeFraction,
+        animationSpec = if (dragging) {
+            spring(dampingRatio = 0.9f, stiffness = 1200f)
+        } else {
+            spring(dampingRatio = 0.76f, stiffness = 420f)
+        },
+        label = "slider_fraction",
+    )
+    val thumbScale by animateFloatAsState(
+        targetValue = if (dragging) 1.20f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f),
+        label = "slider_thumb_scale",
+    )
+
+    fun fractionToInt(frac: Float): Int =
+        (minValue + (frac.coerceIn(0f, 1f) * (maxValue - minValue)).roundToInt())
+            .coerceIn(minValue, maxValue)
+
+    fun emitPreview(frac: Float) {
+        val clamped = frac.coerceIn(0f, 1f)
+        dragFraction = clamped
+        val next = fractionToInt(clamped)
+        if (next != lastHapticValue) {
+            if (next % 5 == 0) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            lastHapticValue = next
+            currentOnPreview(next)
+        }
+    }
+
+    val thumbWidthDp = 34.dp
+    val thumbHeightDp = 24.dp
+    val thumbHalfPx = with(density) { (thumbWidthDp / 2).toPx() }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(minValue, maxValue) {
+                    detectTapGestures { offset ->
+                        val usable = (trackWidthPx - thumbHalfPx * 2f).coerceAtLeast(1f)
+                        val frac = ((offset.x - thumbHalfPx) / usable).coerceIn(0f, 1f)
+                        val next = fractionToInt(frac)
+                        lastHapticValue = next
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        currentOnPreview(next)
+                        currentOnCommit(next)
+                    }
+                }
+                .pointerInput(minValue, maxValue) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            val usable = (trackWidthPx - thumbHalfPx * 2f).coerceAtLeast(1f)
+                            emitPreview((offset.x - thumbHalfPx) / usable)
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            currentOnCommit(fractionToInt(dragFraction))
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            currentOnCommit(fractionToInt(dragFraction))
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val usable = (trackWidthPx - thumbHalfPx * 2f).coerceAtLeast(1f)
+                            emitPreview((change.position.x - thumbHalfPx) / usable)
+                        },
+                    )
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            // Recessed glass capsule track + glowing energy fill + milestone notches
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(12.dp),
+            ) {
+                if (size.width < 12f || size.height <= 0f) return@Canvas
+                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(
+                    color = glass.sliderTrack,
+                    size = size,
+                    cornerRadius = radius,
+                )
+
+                val fillW = (size.width * smoothFraction).coerceIn(size.height, size.width)
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(glass.energyEnd, glass.energyMid, glass.energyStart),
+                    ),
+                    size = Size(fillW, size.height),
+                    cornerRadius = radius,
+                )
+
+                // Subtle 80/85/90/95% milestone detents
+                listOf(80, 85, 90, 95).forEach { mark ->
+                    val frac = (mark - minValue).toFloat() / (maxValue - minValue)
+                    val x = size.width * frac
+                    drawCircle(
+                        color = if (x <= fillW) {
+                            Color.White.copy(alpha = 0.55f)
+                        } else {
+                            glass.inkTertiary.copy(alpha = 0.45f)
+                        },
+                        radius = 1.8.dp.toPx(),
+                        center = Offset(x, size.height / 2f),
+                    )
+                }
+            }
+
+            // Magnifying Liquid Glass capsule thumb
+            val usablePx = (trackWidthPx - thumbHalfPx * 2f).coerceAtLeast(0f)
+            val thumbOffsetX = (usablePx * smoothFraction).roundToInt()
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(thumbOffsetX, 0) }
+                    .size(width = thumbWidthDp, height = thumbHeightDp)
+                    .graphicsLayer {
+                        scaleX = thumbScale
+                        scaleY = thumbScale
+                    }
+                    .shadow(
+                        elevation = if (dragging) 10.dp else 5.dp,
+                        shape = CircleShape,
+                        ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.45f else 0.14f),
+                    )
+                    .clip(CircleShape)
+                    .background(
+                        if (dragging) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (glass.isDark) 0.88f else 0.96f),
+                                    Color.White.copy(alpha = if (glass.isDark) 0.52f else 0.78f),
+                                ),
+                            )
+                        } else {
+                            Brush.verticalGradient(listOf(Color.White, Color(0xFFEDF2F7)))
+                        },
+                    )
+                    .border(
+                        width = if (dragging) 1.2.dp else 0.8.dp,
+                        color = if (dragging) glass.accent.copy(alpha = 0.85f) else Color.White,
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 12.dp, height = 3.dp)
+                        .background(
+                            color = glass.accent.copy(alpha = if (dragging) 0.9f else 0.45f),
+                            shape = CircleShape,
+                        ),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("50%", color = glass.inkTertiary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text("75%", color = glass.inkTertiary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text("100%", color = glass.inkTertiary, fontSize = 11.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+        }
+    }
+}
+
+/**
+ * Floating Liquid Glass bottom navigation dock powered by:
+ * 1) Real-time Chris Banes Haze GPU backdrop blur sampling live scrolling content underneath,
+ * 2) Android 13+ AGSL SDF optical refraction & interactive touch glow shader,
+ * 3) Both tap AND smooth horizontal finger-drag scrubbing with elastic gel lens stretch + haptics.
+ */
+@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun LiquidGlassDock(
     selectedTab: Int,
@@ -394,11 +753,53 @@ fun LiquidGlassDock(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalGlassPalette.current
+    val contentHaze = LocalContentHazeState.current
     val haptics = LocalHapticFeedback.current
     val items = listOf(
         Triple(0, stringResource(R.string.nav_home), Icons.Rounded.Home),
         Triple(1, stringResource(R.string.nav_devices), Icons.Rounded.Devices),
         Triple(2, stringResource(R.string.nav_settings), Icons.Rounded.Tune),
+    )
+
+    val dockHazeStyle = HazeMaterials.thin(containerColor = glass.hazeTint)
+    val clampedSelected = selectedTab.coerceIn(0, items.lastIndex)
+    val currentSelectedTab by androidx.compose.runtime.rememberUpdatedState(selectedTab)
+    val currentOnSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
+
+    var dockWidthPx by remember { mutableFloatStateOf(1f) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragIndexFloat by remember { mutableFloatStateOf(clampedSelected.toFloat()) }
+    var lastDetentTab by remember { mutableIntStateOf(clampedSelected) }
+    var touchOffset by remember { mutableStateOf(Offset.Unspecified) }
+
+    val activeLensFloat = if (dragging) {
+        dragIndexFloat.coerceIn(0f, items.lastIndex.toFloat())
+    } else {
+        clampedSelected.toFloat()
+    }
+    val smoothLensFloat by animateFloatAsState(
+        targetValue = activeLensFloat,
+        animationSpec = if (dragging) {
+            spring(dampingRatio = 0.85f, stiffness = 900f)
+        } else {
+            spring(dampingRatio = 0.68f, stiffness = 360f)
+        },
+        label = "dock_lens_float",
+    )
+    val lensScaleX by animateFloatAsState(
+        targetValue = if (dragging) 1.07f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
+        label = "dock_lens_stretch_x",
+    )
+    val lensScaleY by animateFloatAsState(
+        targetValue = if (dragging) 0.94f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
+        label = "dock_lens_stretch_y",
+    )
+    val touchGlowStrength by animateFloatAsState(
+        targetValue = if (dragging) 0.85f else 0f,
+        animationSpec = tween(180),
+        label = "dock_touch_glow",
     )
 
     Box(
@@ -411,31 +812,90 @@ fun LiquidGlassDock(
         val dockShape = RoundedCornerShape(32.dp)
         Box(
             modifier = Modifier
-                .widthIn(max = 380.dp)
+                .widthIn(max = 372.dp)
                 .fillMaxWidth()
                 .height(60.dp)
                 .shadow(
-                    elevation = if (glass.isDark) 24.dp else 18.dp,
+                    elevation = if (glass.isDark) 22.dp else 16.dp,
                     shape = dockShape,
                     ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.55f else 0.12f),
-                    spotColor = glass.orbPrimary.copy(alpha = 0.14f),
+                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.35f else 0.08f),
                 )
                 .clip(dockShape)
-                .background(Brush.verticalGradient(listOf(glass.dockFillTop, glass.dockFillBottom)))
-                .border(
-                    width = 1.dp,
-                    brush = Brush.linearGradient(
-                        listOf(glass.glassBorderStart, glass.dockBorder, glass.glassBorderEnd),
-                    ),
-                    shape = dockShape,
-                )
-                .padding(5.dp),
+                .onSizeChanged { dockWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(items.size) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { start ->
+                            dragging = true
+                            touchOffset = start
+                            val tabSpan = dockWidthPx / items.size
+                            val idxFloat = ((start.x / tabSpan) - 0.5f).coerceIn(0f, items.lastIndex.toFloat())
+                            dragIndexFloat = idxFloat
+                            lastDetentTab = idxFloat.roundToInt().coerceIn(0, items.lastIndex)
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            val target = dragIndexFloat.roundToInt().coerceIn(0, items.lastIndex)
+                            if (target != currentSelectedTab) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnSelect(target)
+                            }
+                        },
+                        onDragCancel = {
+                            dragging = false
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            touchOffset = change.position
+                            val tabSpan = dockWidthPx / items.size
+                            val idxFloat = ((change.position.x / tabSpan) - 0.5f).coerceIn(0f, items.lastIndex.toFloat())
+                            dragIndexFloat = idxFloat
+                            val nearest = idxFloat.roundToInt().coerceIn(0, items.lastIndex)
+                            if (nearest != lastDetentTab) {
+                                lastDetentTab = nearest
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnSelect(nearest)
+                            }
+                        },
+                    )
+                },
         ) {
-            // Top rim catchlight inside the dock
+            // Dedicated optical glass substrate layer (Haze blur + AGSL SDF refraction) so
+            // foreground icons and text remain razor-sharp with zero chromatic fringing.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(
+                        if (contentHaze != null) {
+                            Modifier.hazeEffect(state = contentHaze, style = dockHazeStyle)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .liquidOpticalRefraction(
+                        cornerRadius = 32.dp,
+                        bezelWidth = 14.dp,
+                        refractionStrength = 3.6f,
+                        dispersion = 0.9f,
+                        specularStrength = if (glass.isDark) 0.24f else 0.16f,
+                        touchPosition = touchOffset,
+                        touchStrength = touchGlowStrength,
+                    )
+                    .background(Brush.verticalGradient(listOf(glass.dockFillTop, glass.dockFillBottom)))
+                    .border(
+                        width = 0.9.dp,
+                        brush = Brush.linearGradient(
+                            listOf(glass.glassBorderStart, glass.dockBorder, glass.glassBorderEnd),
+                        ),
+                        shape = dockShape,
+                    ),
+            )
+
+            // Crisp specular top catchlight
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(1.dp)
+                    .height(0.9.dp)
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.horizontalGradient(
@@ -444,32 +904,31 @@ fun LiquidGlassDock(
                     ),
             )
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(5.dp),
+            ) {
                 val tabWidth = maxWidth / items.size
-                val clampedIndex = selectedTab.coerceIn(0, items.lastIndex)
-                val lensOffset by animateDpAsState(
-                    targetValue = tabWidth * clampedIndex,
-                    animationSpec = spring(
-                        dampingRatio = 0.72f,
-                        stiffness = 380f,
-                    ),
-                    label = "dock_lens_offset",
-                )
 
-                // Gliding Liquid Glass lens pill
+                // Elastic gliding Liquid Glass lens pill
                 Box(
                     modifier = Modifier
-                        .offset(x = lensOffset)
+                        .offset(x = tabWidth * smoothLensFloat)
                         .width(tabWidth)
                         .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleX = lensScaleX
+                            scaleY = lensScaleY
+                        }
                         .clip(CircleShape)
                         .background(
                             Brush.verticalGradient(listOf(glass.dockLensTop, glass.dockLensBottom)),
                         )
                         .border(
-                            width = 0.9.dp,
+                            width = 0.85.dp,
                             brush = Brush.verticalGradient(
-                                listOf(glass.dockLensBorder, glass.dockLensBorder.copy(alpha = 0.35f)),
+                                listOf(glass.dockLensBorder, glass.dockLensBorder.copy(alpha = 0.30f)),
                             ),
                             shape = CircleShape,
                         ),
@@ -479,16 +938,17 @@ fun LiquidGlassDock(
                     modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val visualActive = smoothLensFloat.roundToInt().coerceIn(0, items.lastIndex)
                     items.forEach { (index, label, icon) ->
-                        val selected = clampedIndex == index
+                        val selected = visualActive == index
                         val contentColor by animateColorAsState(
                             targetValue = if (selected) glass.accent else glass.inkSecondary,
-                            animationSpec = tween(200),
+                            animationSpec = tween(160),
                             label = "dock_item_color",
                         )
                         val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.08f else 0.96f,
-                            animationSpec = spring(dampingRatio = 0.6f, stiffness = 420f),
+                            targetValue = if (selected) 1.09f else 0.95f,
+                            animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
                             label = "dock_icon_scale",
                         )
                         val interactionSource = remember { MutableInteractionSource() }
@@ -550,37 +1010,42 @@ fun <T> LiquidSegmentedBar(
     val glass = LocalGlassPalette.current
     val haptics = LocalHapticFeedback.current
     val selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(14.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(38.dp)
             .clip(shape)
             .background(glass.chipFill)
-            .border(0.8.dp, glass.divider, shape)
+            .border(0.75.dp, glass.divider, shape)
             .padding(3.dp),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val itemWidth = maxWidth / options.size.coerceAtLeast(1)
             val offset by animateDpAsState(
                 targetValue = itemWidth * selectedIndex,
-                animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 440f),
                 label = "segment_offset",
             )
-            val activeShape = RoundedCornerShape(12.dp)
+            val activeShape = RoundedCornerShape(11.dp)
             Box(
                 modifier = Modifier
                     .offset(x = offset)
                     .width(itemWidth)
                     .fillMaxHeight()
+                    .shadow(
+                        elevation = if (glass.isDark) 2.dp else 3.dp,
+                        shape = activeShape,
+                        ambientColor = Color.Black.copy(alpha = 0.14f),
+                    )
                     .clip(activeShape)
                     .background(
                         Brush.verticalGradient(listOf(glass.dockLensTop, glass.dockLensBottom)),
                     )
                     .border(
-                        width = 0.8.dp,
-                        color = glass.accent.copy(alpha = if (glass.isDark) 0.45f else 0.30f),
+                        width = 0.75.dp,
+                        color = glass.accent.copy(alpha = if (glass.isDark) 0.40f else 0.28f),
                         shape = activeShape,
                     ),
             )
@@ -589,7 +1054,7 @@ fun <T> LiquidSegmentedBar(
                     val isSelected = value == selected
                     val textColor by animateColorAsState(
                         targetValue = if (isSelected) glass.accent else glass.inkSecondary,
-                        animationSpec = tween(180),
+                        animationSpec = tween(160),
                         label = "segment_text",
                     )
                     val interaction = remember { MutableInteractionSource() }
@@ -617,6 +1082,7 @@ fun <T> LiquidSegmentedBar(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
                             softWrap = false,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                 }
@@ -626,8 +1092,11 @@ fun <T> LiquidSegmentedBar(
 }
 
 /**
- * Adaptive Frosted Crystal Energy Hero card (harmonizes in BOTH Dark & Light Liquid Glass themes)
- * with animated orbital charging gleam, smooth rolling percentage digits, and target jewel marker.
+ * v2.0.0 Precision Hardware Instrument Hero:
+ * - Circular precision arc gauge + live animated fluid wave inside the crystal battery core
+ * - Tabular-numeral (tnum) rolling percentage display (zero horizontal jitter)
+ * - Real Haze frost + Android 13+ AGSL bezel refraction
+ * - Tap anywhere to toggle monitoring with tactile spring recoil
  */
 @Composable
 fun EnergyRingHero(
@@ -638,38 +1107,48 @@ fun EnergyRingHero(
     onTapRing: (() -> Unit)? = null,
 ) {
     val glass = LocalGlassPalette.current
+    val ambientHaze = LocalAmbientHazeState.current
     val reached = battery.charging && battery.level >= threshold
     val shape = RoundedCornerShape(28.dp)
 
     val animatedProgress by animateFloatAsState(
         targetValue = (battery.level / 100f).coerceIn(0f, 1f),
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 120f),
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 130f),
         label = "battery_progress",
     )
     val animatedTarget by animateFloatAsState(
         targetValue = (threshold / 100f).coerceIn(0.5f, 1f),
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 280f),
         label = "target_progress",
     )
 
-    val pulseTransition = rememberInfiniteTransition(label = "energy_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.16f,
-        targetValue = 0.34f,
+    val motion = rememberInfiniteTransition(label = "instrument_motion")
+    val wavePhase by motion.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
+            animation = tween(3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
         ),
-        label = "pulse_alpha",
+        label = "fluid_wave_phase",
     )
-    val orbitAngle by pulseTransition.animateFloat(
+    val orbitAngle by motion.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(3600, easing = LinearEasing),
+            animation = tween(3800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "charging_orbit",
+    )
+    val pulseAlpha by motion.animateFloat(
+        initialValue = 0.12f,
+        targetValue = 0.24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pulse_alpha",
     )
 
     val sourceLabel = when (battery.chargeSource) {
@@ -679,53 +1158,81 @@ fun EnergyRingHero(
         ChargeSource.NONE -> stringResource(R.string.charge_source_none)
     }
 
+    val heroHazeStyle = remember(glass.isDark) {
+        HazeStyle(
+            backgroundColor = glass.backdrop,
+            tints = listOf(HazeTint(glass.heroFillTop)),
+            blurRadius = 24.dp,
+            noiseFactor = if (glass.isDark) 0.05f else 0.02f,
+        )
+    }
+
     val containerMod = Modifier
         .fillMaxWidth()
         .shadow(
-            elevation = if (glass.isDark) 20.dp else 18.dp,
+            elevation = if (glass.isDark) 14.dp else 12.dp,
             shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.42f else 0.08f),
-            spotColor = (if (reached) Color(0xFFF59E0B) else glass.energyMid).copy(alpha = 0.22f),
+            ambientColor = Color.Black.copy(alpha = if (glass.isDark) 0.40f else 0.07f),
+            spotColor = (if (reached) glass.warning else glass.energyMid).copy(alpha = 0.14f),
         )
         .clip(shape)
-        .background(Brush.linearGradient(colors = listOf(glass.heroFillTop, glass.heroFillBottom)))
-        .border(
-            width = 1.1.dp,
-            brush = Brush.linearGradient(
-                colors = listOf(glass.heroBorderStart, glass.glassBorderMid, glass.heroBorderEnd),
-            ),
-            shape = shape,
-        )
         .then(if (onTapRing != null) Modifier.liquidPressable(onClick = onTapRing, pressedScale = 0.985f) else Modifier)
 
     Box(modifier = containerMod) {
-        // Organic ambient glow behind the energy ring
+        // Dedicated optical glass substrate layer so gauge and typography stay razor-sharp
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .then(
+                    if (ambientHaze != null) {
+                        Modifier.hazeEffect(state = ambientHaze, style = heroHazeStyle)
+                    } else {
+                        Modifier
+                    },
+                )
+                .liquidOpticalRefraction(
+                    cornerRadius = 28.dp,
+                    bezelWidth = 12.dp,
+                    refractionStrength = 2.4f,
+                    dispersion = 0.55f,
+                    specularStrength = if (glass.isDark) 0.18f else 0.12f,
+                )
+                .background(Brush.verticalGradient(colors = listOf(glass.heroFillTop, glass.heroFillBottom)))
+                .border(
+                    width = 0.9.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(glass.heroBorderStart, glass.glassBorderMid, glass.heroBorderEnd),
+                    ),
+                    shape = shape,
+                ),
+        )
+        // Restrained directional glow behind the gauge dial
         Canvas(modifier = Modifier.matchParentSize()) {
             if (size.width <= 0f || size.height <= 0f) return@Canvas
             val glowColor = when {
-                reached -> Color(0xFFF59E0B)
+                reached -> glass.warning
                 battery.charging -> glass.energyMid
                 else -> glass.orbSecondary
             }
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        glowColor.copy(alpha = if (battery.charging) pulseAlpha else if (glass.isDark) 0.12f else 0.09f),
+                        glowColor.copy(alpha = if (battery.charging) pulseAlpha else if (glass.isDark) 0.10f else 0.08f),
                         Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.24f, size.height * 0.50f),
-                    radius = size.width * 0.52f,
+                    center = Offset(size.width * 0.25f, size.height * 0.50f),
+                    radius = size.width * 0.46f,
                 ),
-                center = Offset(size.width * 0.24f, size.height * 0.50f),
-                radius = size.width * 0.52f,
+                center = Offset(size.width * 0.25f, size.height * 0.50f),
+                radius = size.width * 0.46f,
             )
         }
 
-        // Top refractive highlight
+        // Specular upper bezel edge
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(1.2.dp)
+                .height(1.dp)
                 .background(
                     Brush.horizontalGradient(
                         listOf(Color.Transparent, glass.glassSheen, Color.Transparent),
@@ -739,18 +1246,64 @@ fun EnergyRingHero(
                 .padding(horizontal = 20.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Precision Liquid-Core Battery Gauge
             Box(
-                modifier = Modifier.size(126.dp),
+                modifier = Modifier.size(134.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (size.width <= 0f || size.height <= 0f) return@Canvas
-                    val strokePx = 10.5.dp.toPx()
+                    val strokePx = 9.dp.toPx()
                     val inset = strokePx / 2f + 4.dp.toPx()
                     val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
                     val topLeft = Offset(inset, inset)
+                    val innerRadius = (arcSize.width / 2f) - strokePx * 0.85f
 
-                    // Base ring track
+                    // Translucent liquid-mercury fluid core clipped to inner dial circle
+                    if (innerRadius > 8f) {
+                        val circlePath = Path().apply {
+                            addOval(
+                                androidx.compose.ui.geometry.Rect(
+                                    center = center,
+                                    radius = innerRadius,
+                                ),
+                            )
+                        }
+                        clipPath(circlePath) {
+                            val topY = center.y + innerRadius - (innerRadius * 2f * animatedProgress)
+                            val waveAmp = if (battery.charging) 3.8.dp.toPx() else 1.4.dp.toPx()
+                            val fluidColor = when {
+                                reached -> glass.warning
+                                battery.charging -> glass.energyMid
+                                else -> glass.inkSecondary
+                            }
+                            val fluidPath = Path().apply {
+                                moveTo(center.x - innerRadius, center.y + innerRadius)
+                                val steps = 28
+                                for (i in 0..steps) {
+                                    val frac = i.toFloat() / steps
+                                    val x = center.x - innerRadius + frac * innerRadius * 2f
+                                    val y = topY + sin((frac * 2.0 * PI) + wavePhase.toDouble()).toFloat() * waveAmp
+                                    lineTo(x, y)
+                                }
+                                lineTo(center.x + innerRadius, center.y + innerRadius)
+                                close()
+                            }
+                            drawPath(
+                                path = fluidPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        fluidColor.copy(alpha = if (glass.isDark) 0.24f else 0.16f),
+                                        fluidColor.copy(alpha = if (glass.isDark) 0.08f else 0.05f),
+                                    ),
+                                    startY = topY,
+                                    endY = center.y + innerRadius,
+                                ),
+                            )
+                        }
+                    }
+
+                    // Recessed outer ring track
                     drawArc(
                         color = glass.ringTrack,
                         startAngle = -90f,
@@ -761,10 +1314,10 @@ fun EnergyRingHero(
                         style = Stroke(width = strokePx, cap = StrokeCap.Round),
                     )
 
-                    // Active battery arc
+                    // Active energy sweep arc
                     val sweep = (360f * animatedProgress).coerceAtLeast(if (battery.level > 0) 6f else 0f)
                     val arcBrush = if (reached) {
-                        Brush.sweepGradient(listOf(Color(0xFFFDE68A), Color(0xFFF59E0B), glass.energyMid))
+                        Brush.sweepGradient(listOf(Color(0xFFFFD580), glass.warning, glass.energyMid))
                     } else {
                         Brush.sweepGradient(listOf(glass.energyStart, glass.energyMid, glass.energyEnd))
                     }
@@ -778,7 +1331,7 @@ fun EnergyRingHero(
                         style = Stroke(width = strokePx, cap = StrokeCap.Round),
                     )
 
-                    // Subtle orbital light bead gliding along the charged arc while charging
+                    // Subtle charge photon orbiting along active arc while plugged in
                     if (battery.charging && sweep > 12f) {
                         val beadFrac = (orbitAngle % 360f) / 360f
                         val beadAngleRad = ((-90.0 + sweep * beadFrac) * PI / 180.0)
@@ -791,14 +1344,14 @@ fun EnergyRingHero(
                             brush = Brush.radialGradient(
                                 colors = listOf(Color.White.copy(alpha = 0.85f), Color.Transparent),
                                 center = beadCenter,
-                                radius = 9.dp.toPx(),
+                                radius = 8.dp.toPx(),
                             ),
-                            radius = 9.dp.toPx(),
+                            radius = 8.dp.toPx(),
                             center = beadCenter,
                         )
                     }
 
-                    // Target threshold marker jewel on ring perimeter (smoothly springs as user drags!)
+                    // Precision target threshold jewel marker on perimeter
                     val targetAngleRad = ((-90.0 + 360.0 * animatedTarget) * PI / 180.0)
                     val radius = arcSize.width / 2f
                     val markerCenter = Offset(
@@ -806,24 +1359,31 @@ fun EnergyRingHero(
                         y = center.y + (radius * sin(targetAngleRad)).toFloat(),
                     )
                     drawCircle(
-                        color = if (glass.isDark) Color(0xFF0A0D12) else Color.White,
-                        radius = 7.2.dp.toPx(),
+                        color = if (glass.isDark) Color(0xFF0E1015) else Color.White,
+                        radius = 6.8.dp.toPx(),
                         center = markerCenter,
                     )
                     drawCircle(
-                        color = if (reached) Color(0xFFF59E0B) else glass.accent,
-                        radius = 4.6.dp.toPx(),
+                        color = if (reached) glass.warning else glass.accent,
+                        radius = 4.2.dp.toPx(),
                         center = markerCenter,
                     )
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (battery.charging) {
+                    if (!monitoring) {
+                        Icon(
+                            imageVector = Icons.Rounded.PauseCircleOutline,
+                            contentDescription = null,
+                            tint = glass.heroInkSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else if (battery.charging) {
                         Icon(
                             imageVector = Icons.Rounded.Bolt,
                             contentDescription = null,
-                            tint = if (reached) Color(0xFFF59E0B) else glass.accent,
-                            modifier = Modifier.size(18.dp),
+                            tint = if (reached) glass.warning else glass.accent,
+                            modifier = Modifier.size(17.dp),
                         )
                     }
                     AnimatedContent(
@@ -837,10 +1397,11 @@ fun EnergyRingHero(
                         Text(
                             text = "$level%",
                             color = glass.heroInk,
-                            fontSize = 30.sp,
+                            fontSize = 31.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-1.1).sp,
                             maxLines = 1,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                     Text(
@@ -848,6 +1409,7 @@ fun EnergyRingHero(
                         color = glass.heroInkSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
             }
@@ -859,11 +1421,13 @@ fun EnergyRingHero(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val badgeColor = when {
+                    !monitoring -> glass.heroInkSecondary
                     reached -> glass.warning
                     battery.charging -> glass.accent
                     else -> glass.heroInkSecondary
                 }
                 val badgeLabel = when {
+                    !monitoring -> stringResource(R.string.home_monitor_off)
                     reached -> stringResource(R.string.hero_state_reached)
                     battery.charging -> sourceLabel
                     else -> stringResource(R.string.hero_state_unplugged)
@@ -871,8 +1435,8 @@ fun EnergyRingHero(
                 LiquidGlassPill(
                     label = badgeLabel,
                     accent = badgeColor,
-                    container = badgeColor.copy(alpha = if (glass.isDark) 0.18f else 0.12f),
-                    showDot = true,
+                    container = badgeColor.copy(alpha = if (glass.isDark) 0.16f else 0.11f),
+                    showDot = monitoring,
                 )
 
                 Text(
@@ -899,6 +1463,7 @@ fun EnergyRingHero(
                         text = stringResource(R.string.hero_battery_temp, tempText),
                         color = glass.heroInkSecondary,
                         fontSize = 11.5.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
             }

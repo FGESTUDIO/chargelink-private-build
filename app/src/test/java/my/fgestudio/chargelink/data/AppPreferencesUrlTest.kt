@@ -35,5 +35,12 @@ class AppPreferencesUrlTest {
         assertFalse(AppPreferences.isValidBackendUrl("https://169.254.169.254"))
         assertFalse(AppPreferences.isValidBackendUrl("https://router.local"))
         assertFalse(AppPreferences.isValidBackendUrl("https://api.internal"))
+        assertFalse(AppPreferences.isValidBackendUrl("https://[::1]"))
+        assertFalse(AppPreferences.isValidBackendUrl("https://[::ffff:127.0.0.1]"))
+        assertFalse(AppPreferences.isValidBackendUrl("https://[fe80::1]"))
+        assertFalse(AppPreferences.isValidBackendUrl("https://0177.0.0.1"))
+        assertFalse(AppPreferences.isValidBackendUrl("https://0x7f.0.0.1"))
+        assertFalse(AppPreferences.isValidBackendUrl("https://127.1"))
+        assertFalse(AppPreferences.isValidBackendUrl("https://example.com/../secret"))
     }
 }

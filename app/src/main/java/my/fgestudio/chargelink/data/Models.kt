@@ -4,6 +4,7 @@ data class PairingResult(
     val roomCode: String,
     val authToken: String,
     val maxDevices: Int = 5,
+    val expiresAt: Long = 0L,
 )
 
 data class InviteCodeResult(
@@ -52,6 +53,8 @@ data class RoomStatus(
     val activeAlerts: List<DirectAlert> = emptyList(),
     val maxDevices: Int = 5,
     val protocolVersion: Int = 1,
+    val pairingExpiresAt: Long = 0L,
+    val pairLocked: Boolean = false,
     val serverNow: Long = System.currentTimeMillis(),
 )
 

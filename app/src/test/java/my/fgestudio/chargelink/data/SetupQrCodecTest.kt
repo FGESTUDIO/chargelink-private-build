@@ -45,9 +45,12 @@ class SetupQrCodecTest {
         val urlRes = SetupQrCodec.decode("https://charge-link-api.demo.workers.dev/") as SetupQrDecodeResult.Valid
         assertEquals("https://charge-link-api.demo.workers.dev", urlRes.payload.backendUrl)
 
-        val codeRes = SetupQrCodec.decode("ABCD 1234") as SetupQrDecodeResult.Valid
-        assertEquals("ABCD1234", codeRes.payload.pairingCode)
+        val codeRes = SetupQrCodec.decode("ABCD 2345") as SetupQrDecodeResult.Valid
+        assertEquals("ABCD2345", codeRes.payload.pairingCode)
         assertNull(codeRes.payload.backendUrl)
+
+        val ambiguousRes = SetupQrCodec.decode("ABCD 1234")
+        assertEquals(SetupQrDecodeResult.Invalid(SetupQrDecodeResult.Reason.UNRECOGNIZED_FORMAT), ambiguousRes)
     }
 
     @Test

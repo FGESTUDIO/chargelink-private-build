@@ -1,5 +1,6 @@
 package my.fgestudio.chargelink.monitor
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -44,6 +45,7 @@ class BatteryMonitorService : Service() {
     private val updates = Channel<Boolean>(Channel.CONFLATED)
     private val statusLock = Mutex()
     private val alertLock = Mutex()
+    private val pollLock = Mutex()
     private lateinit var preferences: AppPreferences
     @Volatile private var lastSnapshot: BatterySnapshot? = null
     private var lastReportedLevel: Int? = null
@@ -63,6 +65,13 @@ class BatteryMonitorService : Service() {
             if (preferences.pendingStoppedSessions.isNotEmpty() || lastSnapshot?.charging == true) {
                 updates.trySend(true)
             }
+            if (!BuildConfig.FIREBASE_CONFIGURED || fastFallback) {
+                scope.launch {
+                    withBoundedWakeLock(active = true, tag = "ChargeLink:NetPoll") {
+                        pollRemoteThresholds()
+                    }
+                }
+            }
         }
     }
 
@@ -70,6 +79,15 @@ class BatteryMonitorService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             val nowElapsed = SystemClock.elapsedRealtime()
             val action = intent.action
+            if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                // Instantly refresh battery state & check peer alerts when the user wakes the screen.
+                val raw = BatteryReader.read(context)
+                val effective = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
+                handleBattery(effective)
+                scope.launch { pollRemoteThresholds() }
+                scheduleNextWatchdog()
+                return
+            }
             if (action == Intent.ACTION_POWER_CONNECTED) {
                 MonitorRuntime.disconnectedGuardUntilMs = 0L
             }
@@ -110,6 +128,8 @@ class BatteryMonitorService : Service() {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(Intent.ACTION_SHUTDOWN)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -126,6 +146,7 @@ class BatteryMonitorService : Service() {
                 val guarded = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
                 handleBattery(guarded)
                 pollRemoteThresholds()
+                scheduleNextWatchdog()
                 delay(
                     when {
                         !BuildConfig.FIREBASE_CONFIGURED -> DIRECT_POLL_INTERVAL_MS
@@ -143,15 +164,26 @@ class BatteryMonitorService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val forceSync = intent?.action == ACTION_REFRESH_CONFIG || intent == null
+        val action = intent?.action
+        val forceSync = action == ACTION_REFRESH_CONFIG || intent == null
         val raw = BatteryReader.read(this)
         val guarded = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
         handleBattery(guarded, forceSync = forceSync)
+
+        if (action == ACTION_WAKE_POLL) {
+            scope.launch {
+                withBoundedWakeLock(active = true, tag = "ChargeLink:WakePoll") {
+                    pollRemoteThresholds()
+                }
+            }
+        }
+        scheduleNextWatchdog()
         return START_STICKY
     }
 
     override fun onDestroy() {
         MonitorRuntime.running = false
+        cancelWatchdog()
         if (initialized) {
             runCatching { unregisterReceiver(batteryReceiver) }
             runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
@@ -164,6 +196,45 @@ class BatteryMonitorService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /**
+     * Schedules a Doze-safe AlarmManager.setAndAllowWhileIdle wake-up while the Foreground Service
+     * is active so screen-off Doze never freezes Direct-Poll alerts or charging status heartbeats.
+     */
+    private fun scheduleNextWatchdog() {
+        if (!initialized || !preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
+            cancelWatchdog()
+            return
+        }
+        val alarmManager = getSystemService(AlarmManager::class.java) ?: return
+        val intervalMs = when {
+            !BuildConfig.FIREBASE_CONFIGURED -> DIRECT_WATCHDOG_MS
+            lastSnapshot?.charging == true || fastFallback -> CHARGING_WATCHDOG_MS
+            else -> IDLE_WATCHDOG_MS
+        }
+        val triggerAt = SystemClock.elapsedRealtime() + intervalMs
+        val pending = watchdogPendingIntent()
+        runCatching {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+        }
+    }
+
+    private fun cancelWatchdog() {
+        val alarmManager = getSystemService(AlarmManager::class.java) ?: return
+        runCatching { alarmManager.cancel(watchdogPendingIntent()) }
+    }
+
+    private fun watchdogPendingIntent(): PendingIntent {
+        val intent = Intent(this, BatteryMonitorService::class.java).apply {
+            action = ACTION_WAKE_POLL
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, WATCHDOG_REQUEST_CODE, intent, flags)
+        } else {
+            PendingIntent.getService(this, WATCHDOG_REQUEST_CODE, intent, flags)
+        }
+    }
 
     private fun handleBattery(snapshot: BatterySnapshot, forceSync: Boolean = false) {
         val wasCharging = lastSnapshot?.charging == true
@@ -314,23 +385,31 @@ class BatteryMonitorService : Service() {
         }
     }
 
-    private suspend fun pollRemoteThresholds() {
+    private suspend fun pollRemoteThresholds() = pollLock.withLock {
         if (!preferences.isPaired || !preferences.isBackendConfigured) {
             RemoteAlertTracker.clear(this)
             fastFallback = false
-            return
+            return@withLock
         }
         val result = BackendClient.from(preferences).roomStatus(preferences)
-        if (result !is ApiResult.Success) return
+        if (result !is ApiResult.Success) return@withLock
         modernBackend = result.value.protocolVersion >= 2
         fastFallback = false
+        val serverNow = result.value.serverNow
+        val localNow = System.currentTimeMillis()
 
-        // 1. Direct-poll alerts from Worker (works without Firebase / google-services.json, including test alerts!)
+        // 1. Direct-poll alerts from Worker (clock-skew-safe relative age via serverNow - createdAt)
         val deliveredSourceIds = mutableSetOf<String>()
         result.value.activeAlerts.forEach { alert ->
             if (alert.sourceDeviceId == preferences.deviceId) return@forEach
-            deliveredSourceIds += alert.sourceDeviceId
-            RemoteAlertTracker.show(
+            val relativeAgeMs = if (alert.createdAt > 0L && serverNow > 0L) {
+                (serverNow - alert.createdAt).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val normalizedSentAt = localNow - relativeAgeMs
+            val maxAgeMs = if (alert.testAlert) DIRECT_TEST_ALERT_MAX_AGE_MS else DIRECT_ALERT_MAX_AGE_MS
+            val shown = RemoteAlertTracker.show(
                 context = this,
                 sourceId = alert.sourceDeviceId,
                 sourceName = alert.sourceDeviceName,
@@ -339,9 +418,13 @@ class BatteryMonitorService : Service() {
                 sessionId = alert.sessionId,
                 revision = alert.observedAt,
                 eventId = alert.eventId,
-                sentAt = alert.createdAt,
+                sentAt = normalizedSentAt,
                 test = alert.testAlert,
+                maxAgeMs = maxAgeMs,
             )
+            if (shown) {
+                deliveredSourceIds += alert.sourceDeviceId
+            }
         }
 
         // 2. Reconcile charging state & clear notifications immediately upon unplug
@@ -349,10 +432,10 @@ class BatteryMonitorService : Service() {
             if (!device.charging) {
                 RemoteAlertTracker.stopped(this, device.id, device.sessionId, device.observedAt)
             } else if (device.batteryLevel >= device.threshold) {
+                fastFallback = true
                 if (device.id in deliveredSourceIds || RemoteAlertTracker.hasRecentThresholdPush(device.id)) return@forEach
-                val age = result.value.serverNow - device.lastSeen
+                val age = serverNow - device.lastSeen
                 if (age in 0..REMOTE_STATUS_MAX_AGE_MS) {
-                    fastFallback = true
                     RemoteAlertTracker.show(
                         context = this,
                         sourceId = device.id,
@@ -361,8 +444,8 @@ class BatteryMonitorService : Service() {
                         threshold = device.threshold,
                         sessionId = device.sessionId,
                         revision = device.observedAt,
-                        eventId = "fallback:${device.observedAt}",
-                        sentAt = System.currentTimeMillis(),
+                        eventId = "fallback:${device.observedAt}:${localNow / 60_000L}",
+                        sentAt = localNow,
                         isFallback = true,
                     )
                 }
@@ -424,14 +507,21 @@ class BatteryMonitorService : Service() {
 
     companion object {
         const val ACTION_REFRESH_CONFIG = "my.fgestudio.chargelink.ACTION_REFRESH_CONFIG"
+        const val ACTION_WAKE_POLL = "my.fgestudio.chargelink.ACTION_WAKE_POLL"
+        private const val WATCHDOG_REQUEST_CODE = 202
         private const val MONITOR_NOTIFICATION_ID = 101
         private const val DISCONNECT_GUARD_MS = 2_500L
         private const val PLUG_IN_DEBOUNCE_MS = 4_000L
         private const val DIRECT_POLL_INTERVAL_MS = 20_000L
+        private const val DIRECT_WATCHDOG_MS = 45_000L
+        private const val CHARGING_WATCHDOG_MS = 60_000L
+        private const val IDLE_WATCHDOG_MS = 15 * 60_000L
         private const val FALLBACK_POLL_INTERVAL_MS = 60_000L
         private const val IDLE_POLL_INTERVAL_MS = 15 * 60_000L
         private const val LEGACY_IDLE_POLL_INTERVAL_MS = 5 * 60_000L
-        private const val REMOTE_STATUS_MAX_AGE_MS = 180_000L
+        private const val REMOTE_STATUS_MAX_AGE_MS = 10 * 60_000L
+        private const val DIRECT_ALERT_MAX_AGE_MS = 15 * 60_000L
+        private const val DIRECT_TEST_ALERT_MAX_AGE_MS = 2 * 60_000L
         private const val WAKELOCK_TIMEOUT_MS = 20_000L
     }
 }
