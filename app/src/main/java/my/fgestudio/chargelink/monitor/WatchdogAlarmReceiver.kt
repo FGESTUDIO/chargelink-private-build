@@ -76,9 +76,15 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                     val session = preferences.chargeSessionId ?: UUID.randomUUID().also {
                         preferences.chargeSessionId = it.toString()
                     }.toString()
-                    client.sendThresholdAlert(preferences, battery, "$session:${System.currentTimeMillis()}")
+                    when (val res = client.sendThresholdAlert(preferences, battery, "$session:${System.currentTimeMillis()}")) {
+                        is ApiResult.Success -> MonitorRuntime.recordUploadSuccess(battery.level, battery.charging)
+                        is ApiResult.Error -> MonitorRuntime.recordUploadError(res.code ?: res.message)
+                    }
                 } else if (preferences.pendingStoppedSessions.isNotEmpty() || battery.charging) {
-                    client.updateDevice(preferences, battery = battery)
+                    when (val res = client.updateDevice(preferences, battery = battery)) {
+                        is ApiResult.Success -> MonitorRuntime.recordUploadSuccess(battery.level, battery.charging)
+                        is ApiResult.Error -> MonitorRuntime.recordUploadError(res.code ?: res.message)
+                    }
                 }
 
                 var fastFallback = false
@@ -89,6 +95,7 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                         fastFallback = reconciled.hasActiveThresholdPeer
                     }
                     is ApiResult.Error -> {
+                        MonitorRuntime.recordPollError(status.code ?: status.message)
                         if (status.httpStatus == 401 && status.code == "UNAUTHORIZED") {
                             preferences.leaveRoom()
                             MonitorRuntime.clearRoomStatus()

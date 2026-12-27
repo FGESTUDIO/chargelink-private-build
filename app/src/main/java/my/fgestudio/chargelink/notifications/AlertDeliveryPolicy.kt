@@ -12,6 +12,19 @@ data class AlertDeliveryState(
     var mutedSessions: Set<String> = emptySet(),
 )
 
+enum class AlertDecision {
+    ALLOW,
+    EXPIRED,
+    DUPLICATE_EVENT,
+    CLOSED_SESSION,
+    MUTED_SESSION,
+    SNOOZED,
+    KV_STOP_GRACE,
+    STALE_REVISION,
+    STOPPED_REVISION,
+    REMINDER_GAP,
+}
+
 /** Shared by push and fallback, so neither path can ring twice for one reminder. */
 object AlertDeliveryPolicy {
     const val MAX_MESSAGE_AGE_MS = 90_000L
@@ -30,24 +43,48 @@ object AlertDeliveryPolicy {
         isFallback: Boolean = false,
         maxAgeMs: Long = MAX_MESSAGE_AGE_MS,
         minReminderGapMs: Long = MIN_REMINDER_GAP_MS,
-    ): Boolean {
-        if (sentAt > 0L && now - sentAt > maxAgeMs) return false
-        if (eventId == state.lastEventId) return false
+    ): Boolean = evaluateThreshold(
+        state = state,
+        sessionId = sessionId,
+        revision = revision,
+        eventId = eventId,
+        sentAt = sentAt,
+        now = now,
+        test = test,
+        isFallback = isFallback,
+        maxAgeMs = maxAgeMs,
+        minReminderGapMs = minReminderGapMs,
+    ) == AlertDecision.ALLOW
+
+    fun evaluateThreshold(
+        state: AlertDeliveryState,
+        sessionId: String?,
+        revision: Long,
+        eventId: String,
+        sentAt: Long,
+        now: Long,
+        test: Boolean = false,
+        isFallback: Boolean = false,
+        maxAgeMs: Long = MAX_MESSAGE_AGE_MS,
+        minReminderGapMs: Long = MIN_REMINDER_GAP_MS,
+    ): AlertDecision {
+        if (sentAt > 0L && now - sentAt > maxAgeMs) return AlertDecision.EXPIRED
+        if (eventId == state.lastEventId) return AlertDecision.DUPLICATE_EVENT
         if (!test) {
-            if (sessionId != null && sessionId in state.closedSessions) return false
-            if (sessionId != null && sessionId in state.mutedSessions) return false
-            if (state.mutedUntil > now) return false
+            if (sessionId != null && sessionId in state.closedSessions) return AlertDecision.CLOSED_SESSION
+            if (sessionId != null && sessionId in state.mutedSessions) return AlertDecision.MUTED_SESSION
+            if (state.mutedUntil > now) return AlertDecision.SNOOZED
             if (isFallback && state.stoppedAtMs > 0L && now - state.stoppedAtMs in 0 until KV_STOP_GRACE_MS) {
-                return false
+                return AlertDecision.KV_STOP_GRACE
             }
-            if (revision > 0L && revision < state.revision) return false
-            if (revision > 0L && revision <= state.stoppedRevision) return false
+            if (revision > 0L && revision < state.revision) return AlertDecision.STALE_REVISION
+            if (revision > 0L && revision <= state.stoppedRevision) return AlertDecision.STOPPED_REVISION
             // A new charging cycle may notify immediately; repeats stay at least one reminder interval apart.
             val sameCycle = sessionId == null || sessionId == state.sessionId
             val elapsed = now - state.lastShownAt
             val effectiveGap = minReminderGapMs.coerceAtLeast(MIN_REMINDER_GAP_MS)
             if (sameCycle && state.lastShownAt > 0L && elapsed in 0 until effectiveGap) {
-                return false
+                return AlertDecision.REMINDER_GAP
             }
             if (revision > 0L) {
                 state.revision = maxOf(state.revision, revision)
@@ -56,7 +93,7 @@ object AlertDeliveryPolicy {
             state.lastShownAt = now
         }
         state.lastEventId = eventId
-        return true
+        return AlertDecision.ALLOW
     }
 
     /** Close old cycles even when their stop arrives after the next plug-in. */

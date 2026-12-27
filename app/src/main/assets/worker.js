@@ -704,8 +704,9 @@ async function sendAlert(request, env) {
     if (body.charging === false || level < threshold) {
       return json({ ok: true, sent: 0, reason: "not_charging_at_threshold" });
     }
+    const sameActiveSession = Boolean(state.charging && sessionId && state.sessionId && sessionId === state.sessionId);
     if (
-      observedAt < (state.observedAt || 0) ||
+      (!sameActiveSession && observedAt < (state.observedAt || 0)) ||
       (sessionId && await env.CHARGE_ROOMS.get(stopKey(code, source.id, sessionId)))
     ) {
       return json({ ok: true, sent: 0, reason: "charging_cycle_stopped" });
@@ -874,8 +875,13 @@ async function mergeChargingAlertState(env, code, source, patch) {
 
   const cycleStopped = patch.sessionId && Boolean(await env.CHARGE_ROOMS.get(stopKey(code, source.id, patch.sessionId)));
   const latestObserved = latest.observedAt || 0;
+  const sameActiveSession = Boolean(
+    latest.charging && patch.sessionId && latest.sessionId && patch.sessionId === latest.sessionId,
+  );
   // Require strict '>' when latest state is already unplugged so equal-timestamp alerts cannot resurrect charging.
-  const isNewer = latest.charging ? patch.observedAt >= latestObserved : patch.observedAt > latestObserved;
+  const isNewer = latest.charging
+    ? (patch.observedAt >= latestObserved || sameActiveSession)
+    : patch.observedAt > latestObserved;
   if (cycleStopped || !isNewer) {
     // Only persist dedup eventId; preserve a newer active session's alert if present.
     const preserveNewerAlert = Boolean(
@@ -894,10 +900,10 @@ async function mergeChargingAlertState(env, code, source, patch) {
   await saveDeviceState(env, code, {
     ...latest,
     name: patch.name,
-    batteryLevel: patch.batteryLevel,
+    batteryLevel: sameActiveSession ? Math.max(latest.batteryLevel ?? 0, patch.batteryLevel) : patch.batteryLevel,
     threshold: patch.threshold,
     charging: true,
-    observedAt: patch.observedAt,
+    observedAt: Math.max(latestObserved, patch.observedAt),
     sessionId: patch.sessionId,
     lastSeen: Date.now(),
     recentEventIds: nextEvents,

@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -161,6 +162,7 @@ fun ChargeLinkApp(
     var messageId by remember { mutableIntStateOf(0) }
 
     var monitorRunning by remember { mutableStateOf(MonitorRuntime.running) }
+    val syncDiagnostics by MonitorRuntime.diagnostics.collectAsState()
     var batteryOptimizationDisabled by remember { mutableStateOf(isBatteryOptimizationDisabled(context)) }
     var chargeNotificationsReady by remember { mutableStateOf(areChargeNotificationsReady(context)) }
     var silentMode by remember { mutableStateOf(isSilentMode(context)) }
@@ -372,6 +374,7 @@ fun ChargeLinkApp(
             when (val result = backend().roomStatus(preferences)) {
                 is ApiResult.Success -> {
                     if (!preferences.isPaired || preferences.roomCode != currentRoom) return@launch
+                    MonitorRuntime.recordPollSuccess(result.value)
                     val peers = applyRoomStatus(result.value)
                     RoomAlertReconciler.reconcile(context, preferences, result.value)
                     if (!silent && BuildConfig.FIREBASE_CONFIGURED && peers.isNotEmpty() && peers.none { it.pushReady }) {
@@ -379,6 +382,7 @@ fun ChargeLinkApp(
                     }
                 }
                 is ApiResult.Error -> {
+                    MonitorRuntime.recordPollError(result.code ?: result.message)
                     if (preferences.isPaired && preferences.roomCode == currentRoom) {
                         if (result.httpStatus == 401 && result.code == "UNAUTHORIZED") {
                             clearLocalPairing(localizeApiError(context, result))
@@ -401,8 +405,10 @@ fun ChargeLinkApp(
             try {
                 val previousIds = remoteDevices.map { it.id }.toSet()
                 val previousLastSeen = remoteDevices.associate { it.id to it.lastSeen }
-                when (val localUpdate = backend().updateDevice(preferences, battery = liveSafeBattery())) {
+                val snap = liveSafeBattery()
+                when (val localUpdate = backend().updateDevice(preferences, battery = snap)) {
                     is ApiResult.Error -> {
+                        MonitorRuntime.recordUploadError(localUpdate.code ?: localUpdate.message)
                         if (preferences.isPaired && preferences.roomCode == startRoom) {
                             if (localUpdate.httpStatus == 401 && localUpdate.code == "UNAUTHORIZED") {
                                 clearLocalPairing(localizeApiError(context, localUpdate))
@@ -412,7 +418,7 @@ fun ChargeLinkApp(
                         }
                         return@launch
                     }
-                    is ApiResult.Success -> Unit
+                    is ApiResult.Success -> MonitorRuntime.recordUploadSuccess(snap.level, snap.charging)
                 }
 
                 var remoteRefreshSupported = true
@@ -442,6 +448,7 @@ fun ChargeLinkApp(
                     when (val status = backend().roomStatus(preferences)) {
                         is ApiResult.Success -> {
                             if (!preferences.isPaired || preferences.roomCode != startRoom) return@launch
+                            MonitorRuntime.recordPollSuccess(status.value)
                             latestDevices = applyRoomStatus(status.value)
                             RoomAlertReconciler.reconcile(context, preferences, status.value)
                             remoteResponded = latestDevices.any { device ->
@@ -450,6 +457,7 @@ fun ChargeLinkApp(
                             if (remoteResponded) break
                         }
                         is ApiResult.Error -> {
+                            MonitorRuntime.recordPollError(status.code ?: status.message)
                             if (preferences.isPaired && preferences.roomCode == startRoom) {
                                 if (status.httpStatus == 401 && status.code == "UNAUTHORIZED") {
                                     clearLocalPairing(localizeApiError(context, status))
@@ -499,11 +507,14 @@ fun ChargeLinkApp(
                         }
                     }
                 }
-                // Always read fresh live hardware battery on resume instead of a stale composition snapshot.
+                // Always read fresh live hardware battery on resume and upload immediately even if FGS start lags.
                 if (monitoring) {
                     runCatching { MonitorController.start(context, refreshConfig = true) }
-                } else {
-                    backend().updateDevice(preferences, battery = liveSafeBattery())
+                }
+                val resumeBattery = liveSafeBattery()
+                when (val up = backend().updateDevice(preferences, battery = resumeBattery)) {
+                    is ApiResult.Success -> MonitorRuntime.recordUploadSuccess(resumeBattery.level, resumeBattery.charging)
+                    is ApiResult.Error -> MonitorRuntime.recordUploadError(up.code ?: up.message)
                 }
                 refreshRoom()
 
@@ -541,11 +552,13 @@ fun ChargeLinkApp(
                         when (val result = backend().roomStatus(preferences)) {
                             is ApiResult.Success -> {
                                 if (preferences.isPaired && preferences.roomCode == activeRoom) {
+                                    MonitorRuntime.recordPollSuccess(result.value)
                                     applyRoomStatus(result.value)
                                     RoomAlertReconciler.reconcile(context, preferences, result.value)
                                 }
                             }
                             is ApiResult.Error -> {
+                                MonitorRuntime.recordPollError(result.code ?: result.message)
                                 if (preferences.isPaired && preferences.roomCode == activeRoom &&
                                     result.httpStatus == 401 && result.code == "UNAUTHORIZED"
                                 ) {
@@ -889,6 +902,8 @@ fun ChargeLinkApp(
                         chargeNotificationsReady = chargeNotificationsReady,
                         silentMode = silentMode,
                         restrictiveOem = restrictiveOem,
+                        syncDiagnostics = syncDiagnostics,
+                        nowMs = nowMs,
                         animateEntrance = shouldAnimateEntrance,
                         onOpenServerSetup = { showServerDialog = true },
                         onOpenOneClickDeploy = { showOneClickDeploy = true },

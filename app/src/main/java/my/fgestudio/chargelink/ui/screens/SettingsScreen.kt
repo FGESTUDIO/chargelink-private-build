@@ -1,5 +1,6 @@
 package my.fgestudio.chargelink.ui.screens
 
+import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import my.fgestudio.chargelink.BuildConfig
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.AppPreferences
+import my.fgestudio.chargelink.monitor.SyncDiagnostics
 import my.fgestudio.chargelink.ui.components.BentoActionTile
 import my.fgestudio.chargelink.ui.components.CraftGlassButton
 import my.fgestudio.chargelink.ui.components.CraftShimmerButton
@@ -81,6 +84,8 @@ fun SettingsScreen(
     chargeNotificationsReady: Boolean,
     silentMode: Boolean,
     restrictiveOem: Boolean,
+    syncDiagnostics: SyncDiagnostics = SyncDiagnostics(),
+    nowMs: Long = System.currentTimeMillis(),
     animateEntrance: Boolean = true,
     onOpenServerSetup: () -> Unit,
     onOpenOneClickDeploy: () -> Unit,
@@ -409,6 +414,129 @@ fun SettingsScreen(
                         onClick = onLocalTestNotification,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+
+                if (paired && serverReady) {
+                    val hasSyncError = syncDiagnostics.lastUploadError != null || syncDiagnostics.lastPollError != null
+                    val legacyWorker = !firebaseConfigured && syncDiagnostics.lastProtocolVersion in 1..2
+                    val diagColor = when {
+                        hasSyncError -> glass.danger
+                        legacyWorker -> glass.warning
+                        else -> glass.accent
+                    }
+                    DiagnosticPanel(
+                        background = if (hasSyncError || legacyWorker) glass.warningSurface else glass.chipFill,
+                        borderColor = diagColor.copy(alpha = 0.35f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = null,
+                                tint = diagColor,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.diag_sync_title),
+                                color = diagColor,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                            )
+                        }
+                        val uploadTime = if (syncDiagnostics.lastUploadAtMs > 0L) {
+                            DateUtils.getRelativeTimeSpanString(
+                                syncDiagnostics.lastUploadAtMs,
+                                nowMs,
+                                DateUtils.SECOND_IN_MILLIS,
+                                DateUtils.FORMAT_ABBREV_RELATIVE,
+                            ).toString()
+                        } else null
+                        val uploadLine = when {
+                            syncDiagnostics.lastUploadError != null -> stringResource(
+                                R.string.diag_upload_err,
+                                syncDiagnostics.lastUploadError,
+                            )
+                            uploadTime != null && syncDiagnostics.lastUploadLevel != null -> stringResource(
+                                R.string.diag_upload_ok,
+                                uploadTime,
+                                syncDiagnostics.lastUploadLevel,
+                                if (syncDiagnostics.lastUploadCharging == true) {
+                                    stringResource(R.string.device_state_charging)
+                                } else {
+                                    stringResource(R.string.device_state_idle)
+                                },
+                            )
+                            else -> stringResource(R.string.diag_upload_none)
+                        }
+                        Text(
+                            text = uploadLine,
+                            color = if (syncDiagnostics.lastUploadError != null) glass.danger else glass.inkSecondary,
+                            fontSize = 12.sp,
+                        )
+
+                        val pollTime = if (syncDiagnostics.lastPollAtMs > 0L) {
+                            DateUtils.getRelativeTimeSpanString(
+                                syncDiagnostics.lastPollAtMs,
+                                nowMs,
+                                DateUtils.SECOND_IN_MILLIS,
+                                DateUtils.FORMAT_ABBREV_RELATIVE,
+                            ).toString()
+                        } else null
+                        val pollLine = when {
+                            syncDiagnostics.lastPollError != null -> stringResource(
+                                R.string.diag_poll_err,
+                                syncDiagnostics.lastPollError,
+                            )
+                            pollTime != null -> stringResource(
+                                R.string.diag_poll_ok,
+                                pollTime,
+                                syncDiagnostics.lastProtocolVersion,
+                                syncDiagnostics.lastActiveAlertCount,
+                            )
+                            else -> stringResource(R.string.diag_poll_none)
+                        }
+                        Text(
+                            text = pollLine,
+                            color = if (syncDiagnostics.lastPollError != null) glass.danger else glass.inkSecondary,
+                            fontSize = 12.sp,
+                        )
+
+                        if (syncDiagnostics.lastAlertOutcome != null && syncDiagnostics.lastAlertOutcomeAtMs > 0L) {
+                            val outcomeTime = DateUtils.getRelativeTimeSpanString(
+                                syncDiagnostics.lastAlertOutcomeAtMs,
+                                nowMs,
+                                DateUtils.SECOND_IN_MILLIS,
+                                DateUtils.FORMAT_ABBREV_RELATIVE,
+                            ).toString()
+                            Text(
+                                text = stringResource(
+                                    R.string.diag_alert_outcome,
+                                    syncDiagnostics.lastAlertOutcome,
+                                    outcomeTime,
+                                ),
+                                color = if (syncDiagnostics.lastAlertOutcome == "SHOWN") glass.accent else glass.warning,
+                                fontSize = 12.sp,
+                            )
+                        }
+
+                        if (legacyWorker) {
+                            Text(
+                                text = stringResource(R.string.diag_worker_upgrade_needed, syncDiagnostics.lastProtocolVersion),
+                                color = glass.warning,
+                                fontSize = 12.sp,
+                            )
+                            CraftGlassButton(
+                                text = stringResource(R.string.diag_btn_upgrade_worker),
+                                icon = Icons.Rounded.CloudUpload,
+                                accent = glass.warning,
+                                borderColor = glass.warning.copy(alpha = 0.45f),
+                                onClick = onOpenOneClickDeploy,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         }

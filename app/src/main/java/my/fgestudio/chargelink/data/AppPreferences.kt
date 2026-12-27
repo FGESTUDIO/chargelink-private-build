@@ -180,8 +180,9 @@ class AppPreferences(context: Context) {
             .apply()
     }
 
-    fun prepareForVersion(versionCode: Int) {
-        if (values.getInt(KEY_LAST_VERSION, 0) >= versionCode) return
+    fun prepareForVersion(versionCode: Int): Int {
+        val previous = values.getInt(KEY_LAST_VERSION, 0)
+        if (previous >= versionCode) return previous
         endChargingSession()
         values.edit()
             .putInt(KEY_LAST_VERSION, versionCode)
@@ -189,6 +190,7 @@ class AppPreferences(context: Context) {
             .putLong(KEY_MONITOR_HEARTBEAT, 0L)
             .putBoolean(KEY_ALERT_SENT, false)
             .apply()
+        return previous
     }
 
     private fun defaultDeviceName(): String {

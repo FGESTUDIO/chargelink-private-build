@@ -165,7 +165,12 @@ class BatteryMonitorService : Service() {
                 val raw = BatteryReader.read(this@BatteryMonitorService)
                 val guarded = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
                 handleBattery(guarded)
-                pollRemoteThresholds()
+                withBoundedWakeLock(
+                    active = !BuildConfig.FIREBASE_CONFIGURED || guarded.charging || fastFallback,
+                    tag = "ChargeLink:LoopPoll",
+                ) {
+                    pollRemoteThresholds()
+                }
                 scheduleNextWatchdog()
                 delay(
                     when {
@@ -402,6 +407,7 @@ class BatteryMonitorService : Service() {
                 lastReportAt = System.currentTimeMillis()
                 lastReportedLevel = sentSnapshot.level
                 lastReportedCharging = sentSnapshot.charging
+                MonitorRuntime.recordUploadSuccess(sentSnapshot.level, sentSnapshot.charging)
                 val current = lastSnapshot
                 val stateChanged = current != null && (
                     current.level != sentSnapshot.level || current.charging != sentSnapshot.charging
@@ -412,8 +418,11 @@ class BatteryMonitorService : Service() {
                 }
                 break
             }
-            if (result is ApiResult.Error && handleUnauthorizedIfNeeded(result)) {
-                break
+            if (result is ApiResult.Error) {
+                MonitorRuntime.recordUploadError(result.code ?: result.message)
+                if (handleUnauthorizedIfNeeded(result)) {
+                    break
+                }
             }
             if (attempt < 2) {
                 // Break backoff early if a new urgent unplug arrived while retrying.
@@ -504,17 +513,24 @@ class BatteryMonitorService : Service() {
                 ) {
                     return@withBoundedWakeLock false
                 }
-                val res = BackendClient.from(preferences).sendThresholdAlert(preferences, latest, eventId)
+                // Serialize with statusLock so updateDevice and sendThresholdAlert always arrive in strict observedAt order.
+                val res = statusLock.withLock {
+                    BackendClient.from(preferences).sendThresholdAlert(preferences, latest, eventId)
+                }
                 if (res is ApiResult.Success) {
                     val nowWall = System.currentTimeMillis()
                     lastReportAt = nowWall
                     lastReportedLevel = latest.level
                     lastReportedCharging = latest.charging
                     lastReminderSentElapsedMs = SystemClock.elapsedRealtime()
+                    MonitorRuntime.recordUploadSuccess(latest.level, latest.charging)
                     return@withBoundedWakeLock true
                 }
-                if (res is ApiResult.Error && handleUnauthorizedIfNeeded(res)) {
-                    return@withBoundedWakeLock false
+                if (res is ApiResult.Error) {
+                    MonitorRuntime.recordUploadError(res.code ?: res.message)
+                    if (handleUnauthorizedIfNeeded(res)) {
+                        return@withBoundedWakeLock false
+                    }
                 }
                 if (attempt < 2) {
                     delay(if (attempt == 0) 3_000L else 6_000L)
@@ -532,6 +548,7 @@ class BatteryMonitorService : Service() {
         }
         val result = BackendClient.from(preferences).roomStatus(preferences)
         if (result is ApiResult.Error) {
+            MonitorRuntime.recordPollError(result.code ?: result.message)
             handleUnauthorizedIfNeeded(result)
             return@withLock
         }
