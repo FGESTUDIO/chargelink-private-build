@@ -1,8 +1,11 @@
 package my.fgestudio.chargelink.notifications
 
+import android.app.NotificationManager
 import android.content.Context
 import android.os.SystemClock
+import androidx.core.app.NotificationManagerCompat
 import my.fgestudio.chargelink.R
+import my.fgestudio.chargelink.monitor.MonitorRuntime
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -36,21 +39,32 @@ object RemoteAlertTracker {
         minReminderGapMs: Long = AlertDeliveryPolicy.MIN_REMINDER_GAP_MS,
     ): Boolean {
         val state = read(context, sourceId)
-        if (
-            !AlertDeliveryPolicy.threshold(
-                state = state,
-                sessionId = sessionId,
-                revision = revision,
-                eventId = eventId,
-                sentAt = sentAt,
-                now = System.currentTimeMillis(),
-                test = test,
-                isFallback = isFallback,
-                maxAgeMs = maxAgeMs,
-                minReminderGapMs = minReminderGapMs,
-            )
-        ) return false
+        val decision = AlertDeliveryPolicy.evaluateThreshold(
+            state = state,
+            sessionId = sessionId,
+            revision = revision,
+            eventId = eventId,
+            sentAt = sentAt,
+            now = System.currentTimeMillis(),
+            test = test,
+            isFallback = isFallback,
+            maxAgeMs = maxAgeMs,
+            minReminderGapMs = minReminderGapMs,
+        )
+        if (decision != AlertDecision.ALLOW) {
+            if (decision != AlertDecision.DUPLICATE_EVENT && decision != AlertDecision.REMINDER_GAP) {
+                MonitorRuntime.recordAlertOutcome(decision.name)
+            }
+            return false
+        }
         write(context, sourceId, state)
+        val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val channelImportance = context.getSystemService(NotificationManager::class.java)
+            ?.getNotificationChannel(NotificationChannels.ALERTS)?.importance
+        val channelBlocked = channelImportance == NotificationManager.IMPORTANCE_NONE
+        MonitorRuntime.recordAlertOutcome(
+            if (!notificationsEnabled || channelBlocked) "NOTIF_BLOCKED" else "SHOWN",
+        )
         ChargeAlertNotifier.show(
             context = context,
             title = if (test) {

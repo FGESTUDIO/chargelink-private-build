@@ -210,4 +210,29 @@ class AlertDeliveryPolicyTest {
             ),
         )
     }
+
+    @Test fun evaluateThresholdReportsExactRejectionReasons() {
+        val state = AlertDeliveryState()
+        assertEquals(
+            AlertDecision.ALLOW,
+            AlertDeliveryPolicy.evaluateThreshold(state, "c1", 10L, "e1", 100_000L, 100_000L),
+        )
+        assertEquals(
+            AlertDecision.DUPLICATE_EVENT,
+            AlertDeliveryPolicy.evaluateThreshold(state, "c1", 11L, "e1", 160_000L, 160_000L),
+        )
+        assertEquals(
+            AlertDecision.REMINDER_GAP,
+            AlertDeliveryPolicy.evaluateThreshold(state, "c1", 11L, "e2", 110_000L, 110_000L),
+        )
+        AlertDeliveryPolicy.muteSession(state, "c1", 500_000L)
+        assertEquals(
+            AlertDecision.MUTED_SESSION,
+            AlertDeliveryPolicy.evaluateThreshold(state, "c1", 12L, "e3", 200_000L, 200_000L),
+        )
+        assertEquals(
+            AlertDecision.EXPIRED,
+            AlertDeliveryPolicy.evaluateThreshold(AlertDeliveryState(), "c2", 1L, "e4", 100_000L, 300_000L),
+        )
+    }
 }

@@ -384,11 +384,11 @@ class BackendClient(
             val b0 = bytes[0].toInt() and 0xFF
             val b1 = bytes[1].toInt() and 0xFF
             if (b0 == 0 || b0 == 10 || b0 == 127) return true
-            if (b0 == 100 && b1 in 64..127) return true // CGNAT 100.64.0.0/10
             if (b0 == 169 && b1 == 254) return true
             if (b0 == 172 && b1 in 16..31) return true
             if (b0 == 192 && b1 == 168) return true
-            if (b0 == 198 && b1 in 18..19) return true // Benchmarking 198.18.0.0/15
+            // Intentionally allow 198.18.0.0/15 (Clash/Mihomo/sing-box Fake-IP VPNs) and
+            // 100.64.0.0/10 (Tailscale/CGNAT) for validated public domain names.
         }
         if (addr is Inet6Address && bytes.size == 16) {
             val first = bytes[0].toInt() and 0xFF

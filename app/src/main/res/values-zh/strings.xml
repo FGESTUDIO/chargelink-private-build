@@ -360,4 +360,16 @@
     <string name="bento_edit_server">编辑服务器</string>
     <string name="bento_scan_qr">扫码配置</string>
     <string name="bento_manual_server">手动填写</string>
+
+    <!-- v2.3.2 实时同步诊断 -->
+    <string name="diag_sync_title">实时同步诊断</string>
+    <string name="diag_upload_ok">本机上报：%1$s · %2$d%%（%3$s）</string>
+    <string name="diag_upload_none">本机上报：尚未上报</string>
+    <string name="diag_upload_err">本机上报失败：%1$s</string>
+    <string name="diag_poll_ok">云端拉取：%1$s · 协议 v%2$d · 待推提醒 %3$d 条</string>
+    <string name="diag_poll_none">云端拉取：尚未拉取</string>
+    <string name="diag_poll_err">云端拉取失败：%1$s</string>
+    <string name="diag_alert_outcome">最近提醒判定：%1$s（%2$s）</string>
+    <string name="diag_worker_upgrade_needed">检测到你的 Cloudflare Worker 仍为旧版协议 v%1$d，免 Firebase 直连通知必须升级 Worker 到 v3 才能下发提醒。</string>
+    <string name="diag_btn_upgrade_worker">一键升级 Worker 到 v3</string>
 </resources>

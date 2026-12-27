@@ -238,4 +238,33 @@ await call("/v1/alerts", a.authToken, {
 assert.equal((await room()).body.devices.find(d => d.id === "iphone-16").pushReady, false, "UNREGISTERED must prune stale push token");
 globalThis.fetch = origFetch;
 
+// Concurrent same-session charging updateDevice bumping observedAt ahead of sendAlert must NOT drop activeAlert
+await call("/v1/devices/update", a.authToken, {
+  roomCode: a.roomCode,
+  deviceId: "phone",
+  deviceName: "手机",
+  batteryLevel: 98,
+  threshold: 95,
+  charging: true,
+  monitorEnabled: true,
+  sessionId: "cycle-race-test",
+  observedAt: now + 200,
+});
+const racedAlert = await call("/v1/alerts", a.authToken, {
+  roomCode: a.roomCode,
+  deviceId: "phone",
+  deviceName: "手机",
+  batteryLevel: 97,
+  threshold: 95,
+  charging: true,
+  sessionId: "cycle-race-test",
+  observedAt: now + 195, // arrived slightly after updateDevice bumped observedAt to +200
+  eventId: "race-alert-1",
+});
+assert.equal(racedAlert.status, 200);
+const roomAfterRace = (await call(`/v1/rooms/${a.roomCode}`, b.authToken, undefined, "GET")).body;
+const raceFeed = roomAfterRace.activeAlerts.find(al => al.sourceDeviceId === "phone");
+assert.ok(raceFeed && raceFeed.eventId === "race-alert-1", "same-session alert must be preserved despite concurrent updateDevice");
+assert.equal(raceFeed.batteryLevel, 98, "battery level must stay at the highest observed value (98%)");
+
 console.log("ChargeLink Android + iOS cross-platform reminder tests passed");

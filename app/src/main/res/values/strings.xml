@@ -360,4 +360,16 @@
     <string name="bento_edit_server">Edit Server</string>
     <string name="bento_scan_qr">Scan QR</string>
     <string name="bento_manual_server">Manual URL</string>
+
+    <!-- v2.3.2 Live Sync Diagnostics -->
+    <string name="diag_sync_title">Live Sync Diagnostics</string>
+    <string name="diag_upload_ok">Last upload: %1$s · %2$d%% (%3$s)</string>
+    <string name="diag_upload_none">Last upload: none yet</string>
+    <string name="diag_upload_err">Upload failed: %1$s</string>
+    <string name="diag_poll_ok">Last sync: %1$s · Worker v%2$d · %3$d queued alert(s)</string>
+    <string name="diag_poll_none">Last sync: none yet</string>
+    <string name="diag_poll_err">Sync failed: %1$s</string>
+    <string name="diag_alert_outcome">Last alert check: %1$s (%2$s)</string>
+    <string name="diag_worker_upgrade_needed">Your Worker is on protocol v%1$d (legacy). Direct-mode notifications require upgrading your Worker to v3 in One-Click Deploy.</string>
+    <string name="diag_btn_upgrade_worker">Upgrade Worker to v3</string>
 </resources>
