@@ -11,7 +11,11 @@ class BootReceiver : BroadcastReceiver() {
             intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
         ) return
 
-        if (AppPreferences(context).monitorEnabled) {
+        val prefs = AppPreferences(context)
+        if (prefs.monitorEnabled && prefs.isPaired && prefs.isBackendConfigured) {
+            // Always arm the Doze-safe watchdog first so OEMs or Android 12-16 FGS limits
+            // after MY_PACKAGE_REPLACED / BOOT_COMPLETED never leave monitoring dead.
+            WatchdogAlarmReceiver.schedule(context, BatteryMonitorService.DIRECT_WATCHDOG_MS)
             runCatching { MonitorController.start(context) }
         }
     }

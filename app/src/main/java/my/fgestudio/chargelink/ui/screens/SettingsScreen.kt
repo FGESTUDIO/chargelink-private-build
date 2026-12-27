@@ -17,7 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
@@ -28,10 +30,13 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,6 +86,7 @@ fun SettingsScreen(
     monitoring: Boolean,
     monitorHealthy: Boolean,
     batteryOptimizationDisabled: Boolean,
+    exactAlarmAllowed: Boolean = true,
     chargeNotificationsReady: Boolean,
     silentMode: Boolean,
     restrictiveOem: Boolean,
@@ -100,8 +106,11 @@ fun SettingsScreen(
     onScreenShieldChange: (Boolean) -> Unit,
     onRestartMonitor: () -> Unit,
     onDisableBatteryOptimization: () -> Unit,
+    onOpenExactAlarmSettings: () -> Unit = {},
     onOpenStartupManager: () -> Unit,
+    onOpenAppDetailsSettings: () -> Unit = {},
     onLocalTestNotification: () -> Unit,
+    onOpenAppNotificationSettings: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit,
     onOpenSoundSettings: () -> Unit,
 ) {
@@ -322,22 +331,12 @@ fun SettingsScreen(
                             color = glass.inkSecondary,
                             fontSize = 12.sp,
                         )
-                        CraftGlassButton(
-                            text = stringResource(R.string.health_btn_battery_opt),
-                            onClick = onDisableBatteryOptimization,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                     if (monitoring && restrictiveOem) {
                         Text(
                             text = stringResource(R.string.health_oem_hint),
                             color = glass.inkSecondary,
                             fontSize = 12.sp,
-                        )
-                        CraftGlassButton(
-                            text = stringResource(R.string.health_btn_startup_mgr),
-                            onClick = onOpenStartupManager,
-                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -383,13 +382,6 @@ fun SettingsScreen(
                             color = glass.danger,
                             fontSize = 12.sp,
                         )
-                        CraftGlassButton(
-                            text = stringResource(R.string.health_btn_notif_settings),
-                            accent = glass.danger,
-                            borderColor = glass.danger.copy(alpha = 0.45f),
-                            onClick = onOpenNotificationSettings,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                     if (silentMode) {
                         Text(
@@ -414,6 +406,111 @@ fun SettingsScreen(
                         onClick = onLocalTestNotification,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+
+                // Always-visible One-Tap System Settings Shortcuts (2x3 equal-height Bento grid)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(R.string.perm_shortcuts_title),
+                            color = glass.ink,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(R.string.perm_shortcuts_subtitle),
+                            color = glass.inkSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.5.sp,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BentoActionTile(
+                            title = stringResource(R.string.perm_notif_app_title),
+                            subtitle = stringResource(
+                                if (chargeNotificationsReady) R.string.perm_status_enabled else R.string.perm_status_enable_now,
+                            ),
+                            icon = Icons.Rounded.NotificationsActive,
+                            accent = if (chargeNotificationsReady) glass.accent else glass.danger,
+                            onClick = onOpenAppNotificationSettings,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                        BentoActionTile(
+                            title = stringResource(R.string.perm_notif_channel_title),
+                            subtitle = stringResource(R.string.perm_notif_channel_sub),
+                            icon = Icons.Rounded.Tune,
+                            accent = if (chargeNotificationsReady) glass.accent else glass.danger,
+                            onClick = onOpenNotificationSettings,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BentoActionTile(
+                            title = stringResource(R.string.perm_exact_alarm_title),
+                            subtitle = stringResource(
+                                if (exactAlarmAllowed) R.string.perm_status_enabled else R.string.perm_status_recommended,
+                            ),
+                            icon = Icons.Rounded.Alarm,
+                            accent = if (exactAlarmAllowed) glass.accent else glass.warning,
+                            onClick = onOpenExactAlarmSettings,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                        BentoActionTile(
+                            title = stringResource(R.string.perm_battery_title),
+                            subtitle = stringResource(
+                                if (batteryOptimizationDisabled) R.string.perm_status_enabled else R.string.perm_status_enable_now,
+                            ),
+                            icon = Icons.Rounded.BatteryChargingFull,
+                            accent = if (batteryOptimizationDisabled) glass.accent else glass.warning,
+                            onClick = onDisableBatteryOptimization,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BentoActionTile(
+                            title = stringResource(R.string.perm_startup_title),
+                            subtitle = stringResource(R.string.perm_startup_sub),
+                            icon = Icons.Rounded.PowerSettingsNew,
+                            accent = glass.accent,
+                            onClick = onOpenStartupManager,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                        BentoActionTile(
+                            title = stringResource(R.string.perm_app_details_title),
+                            subtitle = stringResource(R.string.perm_app_details_sub),
+                            icon = Icons.Rounded.SettingsApplications,
+                            accent = glass.ink,
+                            onClick = onOpenAppDetailsSettings,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
                 }
 
                 if (paired && serverReady) {

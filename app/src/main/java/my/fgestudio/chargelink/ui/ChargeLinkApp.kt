@@ -164,6 +164,7 @@ fun ChargeLinkApp(
     var monitorRunning by remember { mutableStateOf(MonitorRuntime.running) }
     val syncDiagnostics by MonitorRuntime.diagnostics.collectAsState()
     var batteryOptimizationDisabled by remember { mutableStateOf(isBatteryOptimizationDisabled(context)) }
+    var exactAlarmAllowed by remember { mutableStateOf(canScheduleExactAlarms(context)) }
     var chargeNotificationsReady by remember { mutableStateOf(areChargeNotificationsReady(context)) }
     var silentMode by remember { mutableStateOf(isSilentMode(context)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -594,6 +595,7 @@ fun ChargeLinkApp(
             while (true) {
                 monitorRunning = MonitorRuntime.running
                 batteryOptimizationDisabled = isBatteryOptimizationDisabled(context)
+                exactAlarmAllowed = canScheduleExactAlarms(context)
                 chargeNotificationsReady = areChargeNotificationsReady(context)
                 silentMode = isSilentMode(context)
                 nowMs = System.currentTimeMillis()
@@ -899,6 +901,7 @@ fun ChargeLinkApp(
                         monitoring = monitoring,
                         monitorHealthy = monitorHealthy,
                         batteryOptimizationDisabled = batteryOptimizationDisabled,
+                        exactAlarmAllowed = exactAlarmAllowed,
                         chargeNotificationsReady = chargeNotificationsReady,
                         silentMode = silentMode,
                         restrictiveOem = restrictiveOem,
@@ -957,7 +960,9 @@ fun ChargeLinkApp(
                                 }
                         },
                         onDisableBatteryOptimization = { openBatteryOptimizationSettings(context) },
+                        onOpenExactAlarmSettings = { openExactAlarmSettings(context) },
                         onOpenStartupManager = { openStartupManager(context) },
+                        onOpenAppDetailsSettings = { openAppDetailsSettings(context) },
                         onLocalTestNotification = {
                             ChargeAlertNotifier.show(
                                 context = context,
@@ -967,6 +972,7 @@ fun ChargeLinkApp(
                             )
                             showMessage(context.getString(R.string.msg_local_test_sent))
                         },
+                        onOpenAppNotificationSettings = { openAppNotificationSettings(context) },
                         onOpenNotificationSettings = { openChargeNotificationSettings(context) },
                         onOpenSoundSettings = { openSoundSettings(context) },
                     )
