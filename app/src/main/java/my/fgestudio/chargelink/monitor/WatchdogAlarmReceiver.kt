@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import my.fgestudio.chargelink.BuildConfig
+import my.fgestudio.chargelink.MainActivity
 import my.fgestudio.chargelink.data.ApiResult
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
@@ -27,7 +30,7 @@ import java.util.UUID
  *
  * - If [BatteryMonitorService] is running, dispatches ACTION_WAKE_POLL via normal startService().
  * - If the OEM killed the service process, runs a bounded goAsync() poll & due-reminder check
- *   directly under a short WakeLock and reschedules the next alarm so alerts stay alive.
+ *   directly under a short WakeLock + WifiLock and reschedules the next alarm so alerts stay alive.
  */
 class WatchdogAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -60,6 +63,19 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                 pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ChargeLink:WatchdogRx")?.apply {
                     setReferenceCounted(false)
                     acquire(18_000L)
+                }
+            }.getOrNull()
+            val wifiManager = appContext.getSystemService(WifiManager::class.java)
+            val wifiLock = runCatching {
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiManager?.createWifiLock(mode, "ChargeLink:WatchdogWifi")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
                 }
             }.getOrNull()
             try {
@@ -122,6 +138,7 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                     runCatching { MonitorController.start(appContext) }
                 }
             } finally {
+                runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 pendingResult.finish()
             }
@@ -130,11 +147,12 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         private const val REQUEST_CODE = 203
+        private const val SHOW_APP_REQUEST_CODE = 204
         private const val ACTION_WATCHDOG = "my.fgestudio.chargelink.ACTION_WATCHDOG_ALARM"
         private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun canUseExactAlarm(context: Context): Boolean {
-            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return true
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
             val alarmManager = context.applicationContext.getSystemService(AlarmManager::class.java) ?: return false
             return runCatching { alarmManager.canScheduleExactAlarms() }.getOrDefault(false)
         }
@@ -142,28 +160,46 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
         fun schedule(context: Context, intervalMs: Long) {
             val appContext = context.applicationContext
             val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
-            val triggerAt = SystemClock.elapsedRealtime() + intervalMs.coerceAtLeast(15_000L)
+            val clampedInterval = intervalMs.coerceAtLeast(15_000L)
+            val triggerElapsed = SystemClock.elapsedRealtime() + clampedInterval
             val pi = pendingIntent(appContext)
-            val scheduledExact = if (canUseExactAlarm(appContext)) {
-                runCatching {
+            val preferences = AppPreferences(appContext)
+            val exactPermitted = canUseExactAlarm(appContext)
+
+            // On Honor MagicOS / Huawei EMUI / Xiaomi HyperOS, PowerGenie defers setExactAndAllowWhileIdle
+            // during screen-off, whereas setAlarmClock() holds a system-level Doze & network exemption.
+            if (preferences.aggressiveWakeEnabled && exactPermitted) {
+                val triggerWallMs = System.currentTimeMillis() + clampedInterval
+                val info = AlarmManager.AlarmClockInfo(triggerWallMs, showAppPendingIntent(appContext))
+                val scheduledClock = runCatching { alarmManager.setAlarmClock(info, pi) }.isSuccess
+                if (scheduledClock) {
+                    MonitorRuntime.recordWakeEngine("ALARM_CLOCK")
+                    return
+                }
+            }
+
+            if (exactPermitted) {
+                val scheduledExact = runCatching {
                     alarmManager.setExactAndAllowWhileIdle(
                         AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                        triggerAt,
+                        triggerElapsed,
                         pi,
                     )
                 }.isSuccess
-            } else {
-                false
-            }
-            if (!scheduledExact) {
-                runCatching {
-                    alarmManager.setAndAllowWhileIdle(
-                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                        triggerAt,
-                        pi,
-                    )
+                if (scheduledExact) {
+                    MonitorRuntime.recordWakeEngine("EXACT")
+                    return
                 }
             }
+
+            runCatching {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    triggerElapsed,
+                    pi,
+                )
+            }
+            MonitorRuntime.recordWakeEngine("STANDARD")
         }
 
         fun cancel(context: Context) {
@@ -179,6 +215,18 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
             return PendingIntent.getBroadcast(
                 context,
                 REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        private fun showAppPendingIntent(context: Context): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            return PendingIntent.getActivity(
+                context,
+                SHOW_APP_REQUEST_CODE,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

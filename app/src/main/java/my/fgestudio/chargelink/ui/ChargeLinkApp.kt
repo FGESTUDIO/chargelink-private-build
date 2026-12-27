@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,14 +91,17 @@ import my.fgestudio.chargelink.monitor.MonitorRuntime
 import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
 import my.fgestudio.chargelink.notifications.RemoteAlertTracker
 import my.fgestudio.chargelink.notifications.RoomAlertReconciler
+import my.fgestudio.chargelink.ui.components.CraftGlassButton
 import my.fgestudio.chargelink.ui.components.CraftMotion
 import my.fgestudio.chargelink.ui.components.LiquidGlassBackground
+import my.fgestudio.chargelink.ui.components.LiquidGlassCard
 import my.fgestudio.chargelink.ui.components.LiquidGlassConfirmDialog
 import my.fgestudio.chargelink.ui.components.LiquidGlassDock
 import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.LiquidSonnerToast
 import my.fgestudio.chargelink.ui.components.LocalContentHazeState
 import my.fgestudio.chargelink.ui.components.liquidPressable
+import my.fgestudio.chargelink.ui.components.magicBorderBeam
 import my.fgestudio.chargelink.ui.components.rememberReducedMotion
 import my.fgestudio.chargelink.ui.qr.QrCodeUtils
 import my.fgestudio.chargelink.ui.screens.DevicesScreen
@@ -165,6 +169,8 @@ fun ChargeLinkApp(
     val syncDiagnostics by MonitorRuntime.diagnostics.collectAsState()
     var batteryOptimizationDisabled by remember { mutableStateOf(isBatteryOptimizationDisabled(context)) }
     var exactAlarmAllowed by remember { mutableStateOf(canScheduleExactAlarms(context)) }
+    var aggressiveWakeEnabled by remember { mutableStateOf(preferences.aggressiveWakeEnabled) }
+    val mutedBannerCycles = remember { mutableStateMapOf<String, Boolean>() }
     var chargeNotificationsReady by remember { mutableStateOf(areChargeNotificationsReady(context)) }
     var silentMode by remember { mutableStateOf(isSilentMode(context)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -679,6 +685,85 @@ fun ChargeLinkApp(
                     }
                 }
 
+                // In-app glowing reached alert banner so foreground users never miss an alert even if OEM hides heads-up banners
+                val reachedPeer = if (paired) {
+                    remoteDevices.firstOrNull { peer ->
+                        val cycleKey = "${peer.id}:${peer.sessionId ?: peer.observedAt}"
+                        peer.charging &&
+                            peer.batteryLevel >= peer.threshold &&
+                            mutedBannerCycles[cycleKey] != true
+                    }
+                } else null
+                AnimatedVisibility(
+                    visible = reachedPeer != null,
+                    enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.96f),
+                    exit = fadeOut(tween(180)),
+                ) {
+                    reachedPeer?.let { peer ->
+                        val cycleKey = "${peer.id}:${peer.sessionId ?: peer.observedAt}"
+                        LiquidGlassCard(
+                            strong = true,
+                            contentPadding = 14.dp,
+                            modifier = Modifier.magicBorderBeam(
+                                cornerRadius = 24.dp,
+                                beamColor = glass.warning,
+                                strokeWidth = 1.8.dp,
+                                durationMillis = 2200,
+                                active = true,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(glass.warningSurface)
+                                        .border(0.9.dp, glass.warning.copy(alpha = 0.5f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = glass.warning,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.banner_peer_reached_title, peer.name, peer.batteryLevel),
+                                        color = glass.warning,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.banner_peer_reached_body, peer.threshold),
+                                        color = glass.inkSecondary,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.5.sp,
+                                    )
+                                }
+                                CraftGlassButton(
+                                    text = stringResource(R.string.banner_btn_mute_cycle),
+                                    accent = glass.warning,
+                                    tintSurface = glass.warningSurface,
+                                    borderColor = glass.warning.copy(alpha = 0.45f),
+                                    onClick = {
+                                        mutedBannerCycles[cycleKey] = true
+                                        RemoteAlertTracker.muteSession(context, peer.id, peer.sessionId)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
@@ -902,10 +987,12 @@ fun ChargeLinkApp(
                         monitorHealthy = monitorHealthy,
                         batteryOptimizationDisabled = batteryOptimizationDisabled,
                         exactAlarmAllowed = exactAlarmAllowed,
+                        aggressiveWakeEnabled = aggressiveWakeEnabled,
                         chargeNotificationsReady = chargeNotificationsReady,
                         silentMode = silentMode,
                         restrictiveOem = restrictiveOem,
                         syncDiagnostics = syncDiagnostics,
+                        syncBusy = refreshing,
                         nowMs = nowMs,
                         animateEntrance = shouldAnimateEntrance,
                         onOpenServerSetup = { showServerDialog = true },
@@ -949,6 +1036,14 @@ fun ChargeLinkApp(
                         },
                         onThemeModeChange = onThemeModeChange,
                         onScreenShieldChange = onScreenShieldChange,
+                        onAggressiveWakeChange = { enabled ->
+                            aggressiveWakeEnabled = enabled
+                            preferences.aggressiveWakeEnabled = enabled
+                            if (monitoring && paired && serverConfigured) {
+                                runCatching { MonitorController.start(context, refreshConfig = true) }
+                            }
+                        },
+                        onSyncCheckNow = { refreshConnectedDevices() },
                         onRestartMonitor = {
                             runCatching { MonitorController.start(context, refreshConfig = true) }
                                 .onSuccess { showMessage(context.getString(R.string.msg_monitor_restarting)) }

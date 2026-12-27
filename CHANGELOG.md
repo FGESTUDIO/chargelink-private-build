@@ -2,6 +2,26 @@
 
 All notable changes to **ChargeLink** are documented in this file.
 
+## [2.5.0] - 2026-12-27
+
+Major reliability, UX craft, and anti-freeze release (consolidating all `v2.0`–`v2.4` iterations).
+
+### Highlights
+- **Honor / Huawei / Xiaomi / OPPO / vivo Anti-Freeze Engine**:
+  - Added **charging-only CPU (`PARTIAL_WAKE_LOCK`) + Wi-Fi (`WifiLock`) keep-alive** while plugged into wall power (released immediately on unplug — zero battery drain when unplugged), ensuring every 1% charge increment reports in real time even with the screen off for hours.
+  - Added **System AlarmClock Watchdog (`AlarmManager.setAlarmClock`)** + `SCHEDULE_EXACT_ALARM` support so screen-off Doze/PowerGenie never defers 45-second direct-mode wakeups, with automatic watchdog re-arm in `BootReceiver`, `onTaskRemoved`, and `onDestroy`.
+  - Upgraded alert delivery to `PRIORITY_MAX` / `CATEGORY_ALARM` with explicit vibration cadence, plus a glowing **in-app reached-threshold alert banner** with 1-tap `Silence Cycle`.
+- **One-Tap System Settings Center & Live Sync Diagnostics**:
+  - Added an always-visible **2×3 Bento One-Tap System Settings grid** inside Settings (App Notifications, Charge Alert Channel, Exact Alarm Wake, Battery Unrestricted, OEM App Launch Manager, System App Info).
+  - Added **Live Sync Diagnostics** panel displaying last upload/poll time, error codes, Worker protocol version (with 1-tap Worker v3 upgrade prompt), wake engine mode, charging lock state, alert filter decision, and 1-tap Sync Check.
+- **Direct-Poll Reliability & Real-Time Sync**:
+  - Full **Direct-Poll Mode** (no Firebase required in public open-source APK) backed by Worker `activeAlerts` feed, 1% charging step reporting, 10s/15s foreground refresh (Android & iOS), live `MonitorRuntime` service/push-to-UI bridge, and VPN Fake-IP (`198.18.0.0/15`) / Tailscale (`100.64.0.0/10`) compatibility.
+  - Eliminated concurrent `updateDevice` vs `sendAlert` `observedAt` race conditions on both client and Cloudflare Worker.
+- **In-App One-Click Cloudflare Worker Deploy & Instant Pairing**:
+  - Built in-app zero-CLI Cloudflare Worker deployer/upgrader (`CloudflareDeployer`) with KV/secret preservation, QR setup/pairing codes (`SetupQrCodec`), live pairing countdown, and 1-tap invite code refresh.
+- **Liquid Glass Craft Overhaul (Android + iOS SwiftUI Parity)**:
+  - Introduced native `LiquidSonnerToast`, `CraftMotion`, `BorderBeam`, `NumberTicker`, `DeviceLinkBeamCard`, `ShimmerButton`, `BentoActionTile`, 60-tick Watch-Bezel `EnergyRingHero`, cached `DotPattern`, unified `LiquidGlassDialog`, WCAG AA Dark/Light contrast polish, and full iOS SwiftUI parity.
+
 ## [1.0.0] - 2026-12-22
 
 First public open-source release by **FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO)** under the MIT License.

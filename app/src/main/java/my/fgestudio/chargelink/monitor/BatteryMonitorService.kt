@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -62,6 +63,8 @@ class BatteryMonitorService : Service() {
     private var modernBackend = false
     private var initialized = false
     private var connectivity: ConnectivityManager? = null
+    private var chargingWakeLock: PowerManager.WakeLock? = null
+    private var chargingWifiLock: WifiManager.WifiLock? = null
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -168,6 +171,7 @@ class BatteryMonitorService : Service() {
                 withBoundedWakeLock(
                     active = !BuildConfig.FIREBASE_CONFIGURED || guarded.charging || fastFallback,
                     tag = "ChargeLink:LoopPoll",
+                    holdWifi = true,
                 ) {
                     pollRemoteThresholds()
                 }
@@ -192,6 +196,7 @@ class BatteryMonitorService : Service() {
             return START_NOT_STICKY
         }
         if (!initialized || !preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
+            releaseChargingKeepAlive()
             WatchdogAlarmReceiver.cancel(this)
             stopSelf()
             return START_NOT_STICKY
@@ -203,7 +208,7 @@ class BatteryMonitorService : Service() {
         if (action == ACTION_WAKE_POLL) {
             handleBattery(guarded, forceSync = false, enqueueSync = false)
             scope.launch {
-                withBoundedWakeLock(active = true, tag = "ChargeLink:WakePoll") {
+                withBoundedWakeLock(active = true, tag = "ChargeLink:WakePoll", holdWifi = true) {
                     val nowElapsed = SystemClock.elapsedRealtime()
                     val inPlugDebounce = guarded.charging && nowElapsed < plugDebounceUntilElapsedMs
                     val needsStatusSync = !inPlugDebounce && BatteryReportPolicy.shouldReport(
@@ -234,10 +239,22 @@ class BatteryMonitorService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (preferences.monitorEnabled && preferences.isPaired && preferences.isBackendConfigured) {
+            // Re-arm watchdog immediately if the user swipes the task card away from Recents.
+            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         MonitorRuntime.running = false
+        releaseChargingKeepAlive()
         if (!preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
             WatchdogAlarmReceiver.cancel(this)
+        } else {
+            // If OEM PowerGenie killed the service unexpectedly, arm the watchdog to keep monitoring alive.
+            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS)
         }
         if (initialized) {
             runCatching { unregisterReceiver(batteryReceiver) }
@@ -253,6 +270,7 @@ class BatteryMonitorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun flushStopAndShutdown() {
+        releaseChargingKeepAlive()
         WatchdogAlarmReceiver.cancel(this)
         plugDebounceSyncJob?.cancel()
         reminderJob?.cancel()
@@ -261,7 +279,7 @@ class BatteryMonitorService : Service() {
             return
         }
         scope.launch {
-            withBoundedWakeLock(active = true, tag = "ChargeLink:StopFlush") {
+            withBoundedWakeLock(active = true, tag = "ChargeLink:StopFlush", holdWifi = true) {
                 if (preferences.chargeSessionId != null) {
                     preferences.endChargingSession()
                 }
@@ -282,8 +300,8 @@ class BatteryMonitorService : Service() {
     }
 
     /**
-     * Schedules a Doze-safe AlarmManager.setAndAllowWhileIdle wake-up via [WatchdogAlarmReceiver]
-     * so screen-off Doze never freezes Direct-Poll alerts or charging status heartbeats.
+     * Schedules a Doze-safe AlarmManager wake-up via [WatchdogAlarmReceiver]
+     * so screen-off Doze/PowerGenie never freezes Direct-Poll alerts or charging status heartbeats.
      */
     private fun scheduleNextWatchdog() {
         if (!initialized || !preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
@@ -308,6 +326,7 @@ class BatteryMonitorService : Service() {
         val newlyConnected = !wasCharging && snapshot.charging
         val nowElapsed = SystemClock.elapsedRealtime()
         lastSnapshot = snapshot
+        syncChargingKeepAlive(snapshot.charging)
         if (snapshot.charging) {
             if (preferences.chargeSessionId == null) {
                 preferences.chargeSessionId = UUID.randomUUID().toString()
@@ -384,6 +403,7 @@ class BatteryMonitorService : Service() {
                 active = urgentUnplug || lastSnapshot?.charging == true,
                 tag = "ChargeLink:StatusSync",
                 timeoutMs = if (urgentUnplug) 22_000L else WAKELOCK_TIMEOUT_MS,
+                holdWifi = true,
             ) {
                 uploadLatestStatusNow()
             }
@@ -571,6 +591,57 @@ class BatteryMonitorService : Service() {
         return false
     }
 
+    private fun syncChargingKeepAlive(charging: Boolean) {
+        val shouldHold = charging &&
+            initialized &&
+            preferences.monitorEnabled &&
+            preferences.isPaired &&
+            preferences.isBackendConfigured
+        if (!shouldHold) {
+            releaseChargingKeepAlive()
+            return
+        }
+        val pm = getSystemService(PowerManager::class.java)
+        runCatching {
+            val wl = chargingWakeLock ?: pm?.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "ChargeLink:ChargingKeepAlive",
+            )?.apply {
+                setReferenceCounted(false)
+            }.also { chargingWakeLock = it }
+            // 12-minute rolling lease renewed on every 30s loop / battery tick; zero battery drain since wall power is attached.
+            wl?.acquire(CHARGING_KEEPALIVE_LEASE_MS)
+        }
+        val wifiManager = applicationContext.getSystemService(WifiManager::class.java)
+        runCatching {
+            val wfl = chargingWifiLock ?: wifiManager?.createWifiLock(
+                preferredWifiLockMode(),
+                "ChargeLink:ChargingWifi",
+            )?.apply {
+                setReferenceCounted(false)
+            }.also { chargingWifiLock = it }
+            if (wfl?.isHeld == false) {
+                wfl.acquire()
+            }
+        }
+        MonitorRuntime.recordChargingKeepAlive(chargingWakeLock?.isHeld == true)
+    }
+
+    private fun releaseChargingKeepAlive() {
+        runCatching { if (chargingWifiLock?.isHeld == true) chargingWifiLock?.release() }
+        chargingWifiLock = null
+        runCatching { if (chargingWakeLock?.isHeld == true) chargingWakeLock?.release() }
+        chargingWakeLock = null
+        MonitorRuntime.recordChargingKeepAlive(false)
+    }
+
+    private fun preferredWifiLockMode(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+    } else {
+        @Suppress("DEPRECATION")
+        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+    }
+
     private fun acquireShortHandoffWakeLock() {
         val pm = getSystemService(PowerManager::class.java) ?: return
         runCatching {
@@ -585,6 +656,7 @@ class BatteryMonitorService : Service() {
         active: Boolean,
         tag: String,
         timeoutMs: Long = WAKELOCK_TIMEOUT_MS,
+        holdWifi: Boolean = false,
         block: suspend () -> T,
     ): T {
         if (!active) return block()
@@ -595,9 +667,21 @@ class BatteryMonitorService : Service() {
                 acquire(timeoutMs)
             }
         }.getOrNull()
+        val wifiLock = if (holdWifi) {
+            val wm = applicationContext.getSystemService(WifiManager::class.java)
+            runCatching {
+                wm?.createWifiLock(preferredWifiLockMode(), "$tag:Wifi")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
         return try {
             block()
         } finally {
+            runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
             runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
         }
     }
@@ -656,5 +740,6 @@ class BatteryMonitorService : Service() {
         private const val IDLE_POLL_INTERVAL_MS = 15 * 60_000L
         private const val LEGACY_IDLE_POLL_INTERVAL_MS = 5 * 60_000L
         private const val WAKELOCK_TIMEOUT_MS = 35_000L
+        private const val CHARGING_KEEPALIVE_LEASE_MS = 12 * 60_000L
     }
 }

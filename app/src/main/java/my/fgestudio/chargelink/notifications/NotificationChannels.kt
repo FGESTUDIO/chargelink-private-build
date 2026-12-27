@@ -31,6 +31,8 @@ object NotificationChannels {
                 ).apply {
                     description = context.getString(R.string.alert_channel_desc)
                     enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 350L, 180L, 350L, 180L, 500L)
+                    enableLights(true)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },
             ),

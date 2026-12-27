@@ -57,6 +57,10 @@ class AppPreferences(context: Context) {
         get() = values.getBoolean(KEY_SCREEN_SHIELD, false)
         set(value) = values.edit().putBoolean(KEY_SCREEN_SHIELD, value).apply()
 
+    var aggressiveWakeEnabled: Boolean
+        get() = values.getBoolean(KEY_AGGRESSIVE_WAKE, defaultAggressiveWake())
+        set(value) = values.edit().putBoolean(KEY_AGGRESSIVE_WAKE, value).apply()
+
     val isBackendConfigured: Boolean
         get() = isValidBackendUrl(backendUrl)
 
@@ -205,6 +209,18 @@ class AppPreferences(context: Context) {
         return if (smallestWidthDp >= 600) "tablet" else "phone"
     }
 
+    private fun defaultAggressiveWake(): Boolean {
+        val maker = Build.MANUFACTURER.orEmpty().lowercase()
+        return maker.contains("honor") ||
+            maker.contains("huawei") ||
+            maker.contains("xiaomi") ||
+            maker.contains("redmi") ||
+            maker.contains("oppo") ||
+            maker.contains("vivo") ||
+            maker.contains("realme") ||
+            maker.contains("oneplus")
+    }
+
     companion object {
         private val revisionLock = Any()
         private const val FILE_NAME = "chargelink"
@@ -214,6 +230,7 @@ class AppPreferences(context: Context) {
         private const val KEY_BACKEND_URL = "backend_url"
         private const val KEY_SERVER_ACCESS_KEY = "server_access_key"
         private const val KEY_SCREEN_SHIELD = "screen_shield_enabled"
+        private const val KEY_AGGRESSIVE_WAKE = "aggressive_wake_enabled"
         private const val KEY_THRESHOLD = "threshold"
         private const val KEY_REMINDER_INTERVAL_MIN = "reminder_interval_min"
         private const val KEY_THEME_MODE = "theme_mode"
