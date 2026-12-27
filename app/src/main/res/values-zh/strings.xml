@@ -388,4 +388,18 @@
     <string name="perm_status_enabled">已开启 · 点此修改</string>
     <string name="perm_status_enable_now">未开启 · 点此打开</string>
     <string name="perm_status_recommended">建议开启 · 防冻结</string>
+
+    <!-- v2.5.0 强力防冻结引擎与前台强提醒横幅 -->
+    <string name="anti_freeze_title">强力防冻结模式（荣耀 / 华为 / 小米推荐）</string>
+    <string name="anti_freeze_desc">使用系统闹钟级唤醒（setAlarmClock）+ 插电期 CPU/Wi-Fi 防休眠锁，彻底解决息屏漏报与延迟（拔电后自动释放锁，零额外耗电）。</string>
+    <string name="diag_engine_line">唤醒引擎：%1$s · 充电保活锁：%2$s</string>
+    <string name="diag_engine_alarm_clock">系统闹钟级</string>
+    <string name="diag_engine_exact">精确闹钟</string>
+    <string name="diag_engine_standard">标准省电</string>
+    <string name="diag_lock_active">已激活</string>
+    <string name="diag_lock_standby">未充电待机</string>
+    <string name="diag_btn_sync_now">立即同步自检</string>
+    <string name="banner_peer_reached_title">%1$s 已充至 %2$d%%</string>
+    <string name="banner_peer_reached_body">已达到设定的 %1$d%% 阈值，请及时拔掉电源防止过充。</string>
+    <string name="banner_btn_mute_cycle">静音本次</string>
 </resources>

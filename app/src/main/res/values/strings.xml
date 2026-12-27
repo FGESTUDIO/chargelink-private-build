@@ -388,4 +388,18 @@
     <string name="perm_status_enabled">Enabled · Tap to edit</string>
     <string name="perm_status_enable_now">Off · Tap to enable</string>
     <string name="perm_status_recommended">Recommended · Tap</string>
+
+    <!-- v2.5.0 Anti-Freeze Engine & In-App Alert Banner -->
+    <string name="anti_freeze_title">Anti-Freeze Mode (Honor / Xiaomi / OEM)</string>
+    <string name="anti_freeze_desc">Uses system AlarmClock wakeups + charging-only CPU/Wi-Fi lock so screen-off never stalls uploads or alerts (releases immediately when unplugged).</string>
+    <string name="diag_engine_line">Wake engine: %1$s · Charging lock: %2$s</string>
+    <string name="diag_engine_alarm_clock">System AlarmClock</string>
+    <string name="diag_engine_exact">Exact Alarm</string>
+    <string name="diag_engine_standard">Standard</string>
+    <string name="diag_lock_active">Active</string>
+    <string name="diag_lock_standby">Standby</string>
+    <string name="diag_btn_sync_now">Run Sync Check Now</string>
+    <string name="banner_peer_reached_title">%1$s reached %2$d%%</string>
+    <string name="banner_peer_reached_body">Target %1$d%% reached — unplug the charger now to prevent overcharging.</string>
+    <string name="banner_btn_mute_cycle">Silence Cycle</string>
 </resources>

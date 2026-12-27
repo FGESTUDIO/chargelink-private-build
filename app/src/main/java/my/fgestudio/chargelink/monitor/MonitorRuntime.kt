@@ -27,6 +27,8 @@ data class SyncDiagnostics(
     val lastActiveAlertCount: Int = 0,
     val lastAlertOutcome: String? = null,
     val lastAlertOutcomeAtMs: Long = 0L,
+    val chargingKeepAliveActive: Boolean = false,
+    val wakeEngineMode: String = "",
 )
 
 /** Process-local runtime coordination between service, FCM receiver, and UI. */
@@ -101,6 +103,14 @@ object MonitorRuntime {
                 lastAlertOutcomeAtMs = now,
             )
         }
+    }
+
+    fun recordChargingKeepAlive(active: Boolean) {
+        _diagnostics.update { it.copy(chargingKeepAliveActive = active) }
+    }
+
+    fun recordWakeEngine(mode: String) {
+        _diagnostics.update { it.copy(wakeEngineMode = mode) }
     }
 
     fun clearRoomStatus() {

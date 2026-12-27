@@ -87,10 +87,12 @@ fun SettingsScreen(
     monitorHealthy: Boolean,
     batteryOptimizationDisabled: Boolean,
     exactAlarmAllowed: Boolean = true,
+    aggressiveWakeEnabled: Boolean = true,
     chargeNotificationsReady: Boolean,
     silentMode: Boolean,
     restrictiveOem: Boolean,
     syncDiagnostics: SyncDiagnostics = SyncDiagnostics(),
+    syncBusy: Boolean = false,
     nowMs: Long = System.currentTimeMillis(),
     animateEntrance: Boolean = true,
     onOpenServerSetup: () -> Unit,
@@ -104,6 +106,8 @@ fun SettingsScreen(
     onDeviceIconChange: (String) -> Unit,
     onThemeModeChange: (String) -> Unit,
     onScreenShieldChange: (Boolean) -> Unit,
+    onAggressiveWakeChange: (Boolean) -> Unit = {},
+    onSyncCheckNow: () -> Unit = {},
     onRestartMonitor: () -> Unit,
     onDisableBatteryOptimization: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit = {},
@@ -337,6 +341,34 @@ fun SettingsScreen(
                             text = stringResource(R.string.health_oem_hint),
                             color = glass.inkSecondary,
                             fontSize = 12.sp,
+                        )
+                    }
+                    HorizontalDivider(color = glass.divider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.anti_freeze_title),
+                                color = glass.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.anti_freeze_desc),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        LiquidToggle(
+                            checked = aggressiveWakeEnabled,
+                            onCheckedChange = onAggressiveWakeChange,
                         )
                     }
                 }
@@ -600,6 +632,24 @@ fun SettingsScreen(
                             fontSize = 12.sp,
                         )
 
+                        val engineLabel = when (syncDiagnostics.wakeEngineMode) {
+                            "ALARM_CLOCK" -> stringResource(R.string.diag_engine_alarm_clock)
+                            "EXACT" -> stringResource(R.string.diag_engine_exact)
+                            else -> stringResource(R.string.diag_engine_standard)
+                        }
+                        val lockLabel = stringResource(
+                            if (syncDiagnostics.chargingKeepAliveActive) R.string.diag_lock_active else R.string.diag_lock_standby,
+                        )
+                        Text(
+                            text = stringResource(R.string.diag_engine_line, engineLabel, lockLabel),
+                            color = if (syncDiagnostics.wakeEngineMode == "ALARM_CLOCK" || syncDiagnostics.chargingKeepAliveActive) {
+                                glass.accent
+                            } else {
+                                glass.inkSecondary
+                            },
+                            fontSize = 12.sp,
+                        )
+
                         if (syncDiagnostics.lastAlertOutcome != null && syncDiagnostics.lastAlertOutcomeAtMs > 0L) {
                             val outcomeTime = DateUtils.getRelativeTimeSpanString(
                                 syncDiagnostics.lastAlertOutcomeAtMs,
@@ -633,6 +683,17 @@ fun SettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+
+                        CraftGlassButton(
+                            text = if (syncBusy) stringResource(R.string.connected_btn_refreshing) else stringResource(R.string.diag_btn_sync_now),
+                            icon = Icons.Rounded.Sync,
+                            accent = glass.accent,
+                            borderColor = glass.accent.copy(alpha = 0.35f),
+                            enabled = !syncBusy,
+                            loading = syncBusy,
+                            onClick = onSyncCheckNow,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             }
