@@ -655,6 +655,6 @@ class BatteryMonitorService : Service() {
         private const val FALLBACK_POLL_INTERVAL_MS = 60_000L
         private const val IDLE_POLL_INTERVAL_MS = 15 * 60_000L
         private const val LEGACY_IDLE_POLL_INTERVAL_MS = 5 * 60_000L
-        private const val WAKELOCK_TIMEOUT_MS = 20_000L
+        private const val WAKELOCK_TIMEOUT_MS = 35_000L
     }
 }

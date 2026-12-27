@@ -372,4 +372,20 @@
     <string name="diag_alert_outcome">Last alert check: %1$s (%2$s)</string>
     <string name="diag_worker_upgrade_needed">Your Worker is on protocol v%1$d (legacy). Direct-mode notifications require upgrading your Worker to v3 in One-Click Deploy.</string>
     <string name="diag_btn_upgrade_worker">Upgrade Worker to v3</string>
+
+    <!-- v2.4.0 One-Tap System Permission Shortcuts -->
+    <string name="perm_shortcuts_title">One-Tap System Settings</string>
+    <string name="perm_shortcuts_subtitle">Tap any tile to jump straight to your phone\'s system settings</string>
+    <string name="perm_notif_app_title">App Notifications</string>
+    <string name="perm_notif_channel_title">Alert Channel</string>
+    <string name="perm_notif_channel_sub">Banners · Lockscreen</string>
+    <string name="perm_exact_alarm_title">Exact Alarm Wake</string>
+    <string name="perm_battery_title">Battery Unrestricted</string>
+    <string name="perm_startup_title">App Launch Manager</string>
+    <string name="perm_startup_sub">Honor · Xiaomi · OEM</string>
+    <string name="perm_app_details_title">System App Info</string>
+    <string name="perm_app_details_sub">Network · Power · Lock</string>
+    <string name="perm_status_enabled">Enabled · Tap to edit</string>
+    <string name="perm_status_enable_now">Off · Tap to enable</string>
+    <string name="perm_status_recommended">Recommended · Tap</string>
 </resources>

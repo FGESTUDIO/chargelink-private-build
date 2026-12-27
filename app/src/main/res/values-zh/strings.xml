@@ -372,4 +372,20 @@
     <string name="diag_alert_outcome">最近提醒判定：%1$s（%2$s）</string>
     <string name="diag_worker_upgrade_needed">检测到你的 Cloudflare Worker 仍为旧版协议 v%1$d，免 Firebase 直连通知必须升级 Worker 到 v3 才能下发提醒。</string>
     <string name="diag_btn_upgrade_worker">一键升级 Worker 到 v3</string>
+
+    <!-- v2.4.0 一键跳转系统权限中心 -->
+    <string name="perm_shortcuts_title">一键直达手机系统设置</string>
+    <string name="perm_shortcuts_subtitle">点一下直接跳进系统对应页面，随时调整通知横幅、锁屏、闹钟与防杀</string>
+    <string name="perm_notif_app_title">通知总开关</string>
+    <string name="perm_notif_channel_title">提醒通道横幅</string>
+    <string name="perm_notif_channel_sub">横幅 · 锁屏 · 响铃</string>
+    <string name="perm_exact_alarm_title">精确闹钟保活</string>
+    <string name="perm_battery_title">电池无限制</string>
+    <string name="perm_startup_title">应用启动管理</string>
+    <string name="perm_startup_sub">荣耀 · 华为 · 小米</string>
+    <string name="perm_app_details_title">应用系统详情</string>
+    <string name="perm_app_details_sub">联网 · 省电 · 权限</string>
+    <string name="perm_status_enabled">已开启 · 点此修改</string>
+    <string name="perm_status_enable_now">未开启 · 点此打开</string>
+    <string name="perm_status_recommended">建议开启 · 防冻结</string>
 </resources>

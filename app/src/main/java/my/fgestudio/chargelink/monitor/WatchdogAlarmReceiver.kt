@@ -112,6 +112,15 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                     else -> BatteryMonitorService.IDLE_WATCHDOG_MS
                 }
                 schedule(appContext, nextIntervalMs)
+
+                // If the OEM killed BatteryMonitorService while we hold battery-optimization exemption,
+                // Android 12+ permits reviving the foreground service from the background.
+                val ignoringOpt = runCatching {
+                    pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true
+                }.getOrDefault(false)
+                if (!MonitorRuntime.running && ignoringOpt) {
+                    runCatching { MonitorController.start(appContext) }
+                }
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 pendingResult.finish()
@@ -124,16 +133,36 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
         private const val ACTION_WATCHDOG = "my.fgestudio.chargelink.ACTION_WATCHDOG_ALARM"
         private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+        fun canUseExactAlarm(context: Context): Boolean {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return true
+            val alarmManager = context.applicationContext.getSystemService(AlarmManager::class.java) ?: return false
+            return runCatching { alarmManager.canScheduleExactAlarms() }.getOrDefault(false)
+        }
+
         fun schedule(context: Context, intervalMs: Long) {
             val appContext = context.applicationContext
             val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
             val triggerAt = SystemClock.elapsedRealtime() + intervalMs.coerceAtLeast(15_000L)
-            runCatching {
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerAt,
-                    pendingIntent(appContext),
-                )
+            val pi = pendingIntent(appContext)
+            val scheduledExact = if (canUseExactAlarm(appContext)) {
+                runCatching {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pi,
+                    )
+                }.isSuccess
+            } else {
+                false
+            }
+            if (!scheduledExact) {
+                runCatching {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAt,
+                        pi,
+                    )
+                }
             }
         }
 

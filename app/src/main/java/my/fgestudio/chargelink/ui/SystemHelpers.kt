@@ -12,12 +12,16 @@ import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.ApiResult
+import my.fgestudio.chargelink.monitor.WatchdogAlarmReceiver
 import my.fgestudio.chargelink.notifications.NotificationChannels
 
 fun isBatteryOptimizationDisabled(context: Context): Boolean {
     val powerManager = context.getSystemService(PowerManager::class.java)
     return powerManager.isIgnoringBatteryOptimizations(context.packageName)
 }
+
+fun canScheduleExactAlarms(context: Context): Boolean =
+    WatchdogAlarmReceiver.canUseExactAlarm(context)
 
 fun areChargeNotificationsReady(context: Context): Boolean {
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
@@ -44,6 +48,7 @@ fun isRestrictiveOem(): Boolean {
 }
 
 fun openChargeNotificationSettings(context: Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
     val appNotification = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     }
@@ -51,12 +56,41 @@ fun openChargeNotificationSettings(context: Context) {
         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         putExtra(Settings.EXTRA_CHANNEL_ID, NotificationChannels.ALERTS)
     }
+    val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
     val ordered = if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-        listOf(channelNotification, appNotification)
+        listOf(channelNotification, appNotification, appDetails)
     } else {
-        listOf(appNotification, channelNotification)
+        listOf(appNotification, channelNotification, appDetails)
     }
     startFirstAvailable(context, ordered)
+}
+
+fun openAppNotificationSettings(context: Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val intents = listOf(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        },
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
+    )
+    startFirstAvailable(context, intents)
+}
+
+fun openExactAlarmSettings(context: Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val intents = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri))
+            add(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+        }
+        add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+    }
+    startFirstAvailable(context, intents)
+}
+
+fun openAppDetailsSettings(context: Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    startFirstAvailable(context, listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)))
 }
 
 fun openBatteryOptimizationSettings(context: Context) {
@@ -94,6 +128,18 @@ fun openStartupManager(context: Context) {
             ComponentName(
                 "com.coloros.safecenter",
                 "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+            ),
+        ),
+        Intent().setComponent(
+            ComponentName(
+                "com.oplus.safecenter",
+                "com.oplus.safecenter.permission.startup.StartupAppListActivity",
+            ),
+        ),
+        Intent().setComponent(
+            ComponentName(
+                "com.iqoo.secure",
+                "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
             ),
         ),
         Intent("huawei.intent.action.HSM_PROTECTED_APPS"),
