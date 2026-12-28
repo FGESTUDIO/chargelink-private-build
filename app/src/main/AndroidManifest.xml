@@ -84,6 +84,18 @@
             android:name=".notifications.AlertActionReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".widget.ChargeLinkWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/chargelink_widget_info" />
+        </receiver>
+
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="charge_alerts_v2" />

@@ -2,6 +2,28 @@
 
 All notable changes to **ChargeLink** are documented in this file.
 
+## [3.0.0] - 2026-12-28
+
+**Smart Guardian & Full Cross-Platform Parity Edition** — evolving ChargeLink from a threshold alarm into an intelligent, battery-health-first cross-device charging companion across Android, iOS, and Cloudflare Workers.
+
+### Highlights
+- **Smart Charge Velocity & Live ETA to Target (`ChargeVelocityTracker`)**:
+  - EWMA-smoothed charging speed estimation (`%/min`) computes live minutes remaining to reach your configured target threshold (resets cleanly on unplug).
+  - Displayed on Android Home hero pill, foreground monitor notification, paired peer cards across devices, and the home-screen widget; synced via Worker v4 `etaMinutes` telemetry and cleared automatically on unplug.
+- **Cross-Device Battery Overheat Protection (`40°C–46°C`, default `42°C`)**:
+  - Monitors live charging battery temperature and triggers an urgent thermal safety alert on both the charging phone and all paired devices (always bypassing Night Quiet Hours), with a 5-minute cooldown and automatic cancellation on unplug.
+  - Backed by a dedicated Cloudflare Worker v4 KV key (`overheat:{code}:{deviceId}`, 5m TTL) + FCM `charge_overheat` payload so overheat warnings coexist cleanly with threshold and test alerts and clean up on unplug / device removal.
+  - Peer cards highlight live battery temperatures and warn in danger red when `>= 42°C`.
+- **Night Quiet Hours / Soft Alert (`QuietHoursPolicy`)**:
+  - Optional overnight/daytime schedule (`22:00–07:00`, `23:00–07:00`, `00:00–08:00`; OFF by default): visual heads-up banners still appear normally while the loud 3.5s alarm-stream chime is muted and replaced by a gentle tactile pulse.
+- **Local Charging Protection Insights & History (`ChargeHistoryStore`)**:
+  - Privacy-first, 100% on-device 30-session ring buffer (zero cloud upload, zero PII) tracking **Safe Unplug Streak**, **Average Charge Duration**, **Peak Temperature**, and expandable recent charging sessions right on the Home screen.
+- **Zero-Drain Android Home-Screen Live Glance Widget (`ChargeLinkWidgetProvider`)**:
+  - Resizable 4×2 dark Liquid Glass widget showing local device + primary paired peer battery %, charging/ETA/unplug state, and temperature — pushed instantaneously from `MonitorRuntime` (`updatePeriodMillis="0"`) with zero extra background polling.
+- **Full iOS SwiftUI Direct-Poll v4 & Reliability Parity (`ios/`)**:
+  - Added pure Swift `AlertDeliveryPolicy.swift` and full `NotificationManager.reconcile(roomStatus:)` supporting Direct-Poll threshold, overheat, and test alerts with Time-Sensitive banners and automatic unplug notification removal.
+  - Upgraded `BackendClient.swift` to Protocol v4 (`reminderIntervalMinutes`, effective `charging && monitorEnabled`, custom no-redirect `URLSessionDelegate`), added `401 UNAUTHORIZED` auto-unpair in `ChargeLinkViewModel.swift`, guarded unknown `-1.0` battery sensor readings in `BatteryMonitorManager.swift`, hardened `AppPreferences.swift` SSRF URL checks (blocking octal/hex/shorthand IPs, IPv4-mapped IPv6, and non-root paths), and added comprehensive XCTest coverage.
+
 ## [2.6.0] - 2026-12-28
 
 Deep alert delivery overhaul informed by multi-agent adversarial audits across Android background monitoring, Honor MagicOS charging HAL behavior, notification channels, and Cloudflare Worker KV state.

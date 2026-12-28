@@ -126,6 +126,7 @@ class BackendClient internal constructor(
         fcmToken: String? = null,
         battery: BatterySnapshot? = null,
         stoppedSessions: Set<String>? = null,
+        etaMinutes: Int? = null,
     ): ApiResult<Unit> {
         val stopsToAck = if (battery != null) {
             stoppedSessions ?: preferences.pendingStoppedSessions
@@ -145,10 +146,19 @@ class BackendClient internal constructor(
             .put("observedAt", preferences.nextStatusRevision())
         fcmToken?.let { body.put("fcmToken", it) }
         battery?.let {
+            val effectiveCharging = it.charging && preferences.monitorEnabled
             body.put("batteryLevel", it.level)
-            body.put("charging", it.charging && preferences.monitorEnabled)
+            body.put("charging", effectiveCharging)
             body.put("sessionId", preferences.chargeSessionId ?: JSONObject.NULL)
             body.put("stoppedSessionIds", JSONArray(stopsToAck.toList()))
+            it.temperatureC?.takeIf { t -> t in -20f..100f }?.let { t ->
+                body.put("temperatureC", kotlin.math.round(t * 10.0) / 10.0)
+            }
+            if (effectiveCharging && etaMinutes != null && etaMinutes in 0..1440) {
+                body.put("etaMinutes", etaMinutes)
+            } else {
+                body.put("etaMinutes", JSONObject.NULL)
+            }
         }
         val result = executeRequest(
             method = "POST",
@@ -194,7 +204,49 @@ class BackendClient internal constructor(
             .put("sessionId", preferences.chargeSessionId ?: JSONObject.NULL)
             .put("observedAt", preferences.nextStatusRevision())
             .put("protocolVersion", 4)
-            .put("testAlert", eventId.startsWith("test-")),
+            .put("testAlert", eventId.startsWith("test-"))
+            .put("alertKind", if (eventId.startsWith("test-")) "test" else "threshold")
+            .apply {
+                battery.temperatureC?.takeIf { t -> t in -20f..100f }?.let { t ->
+                    put("temperatureC", kotlin.math.round(t * 10.0) / 10.0)
+                }
+            },
+        token = preferences.authToken,
+        requireJsonObject = true,
+    ) { json ->
+        AlertResult(
+            sent = json.optInt("sent", 0),
+            queuedForPoll = json.optInt("queuedForPoll", 0),
+            duplicate = json.optBoolean("duplicate", false),
+            reason = json.optString("reason").takeIf { it.isNotBlank() },
+        )
+    }
+
+    suspend fun sendOverheatAlert(
+        preferences: DeviceSessionStore,
+        battery: BatterySnapshot,
+        eventId: String,
+    ): ApiResult<AlertResult> = executeRequest(
+        method = "POST",
+        path = "/v1/alerts",
+        body = JSONObject()
+            .put("roomCode", preferences.roomCode)
+            .put("deviceId", preferences.deviceId)
+            .put("deviceName", preferences.deviceName)
+            .put("batteryLevel", battery.level)
+            .put("threshold", preferences.threshold)
+            .put("eventId", eventId)
+            .put("charging", battery.charging)
+            .put("sessionId", preferences.chargeSessionId ?: JSONObject.NULL)
+            .put("observedAt", preferences.nextStatusRevision())
+            .put("protocolVersion", 4)
+            .put("testAlert", false)
+            .put("alertKind", "overheat")
+            .apply {
+                battery.temperatureC?.takeIf { t -> t in -20f..100f }?.let { t ->
+                    put("temperatureC", kotlin.math.round(t * 10.0) / 10.0)
+                }
+            },
         token = preferences.authToken,
         requireJsonObject = true,
     ) { json ->
@@ -236,6 +288,16 @@ class BackendClient internal constructor(
             val devices = buildList {
                 for (index in 0 until devicesJson.length()) {
                     val item = devicesJson.getJSONObject(index)
+                    val tempC = if (item.has("temperatureC") && !item.isNull("temperatureC")) {
+                        item.optDouble("temperatureC", Double.NaN).takeIf { !it.isNaN() }?.toFloat()
+                    } else {
+                        null
+                    }
+                    val etaMin = if (item.has("etaMinutes") && !item.isNull("etaMinutes")) {
+                        item.optInt("etaMinutes", -1).takeIf { it in 0..1440 }
+                    } else {
+                        null
+                    }
                     add(
                         RemoteDevice(
                             id = item.getString("id"),
@@ -250,6 +312,8 @@ class BackendClient internal constructor(
                             observedAt = item.optLong("observedAt", 0L),
                             sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
                             reminderIntervalMinutes = item.optInt("reminderIntervalMinutes", 1).coerceIn(1, 60),
+                            temperatureC = tempC,
+                            etaMinutes = etaMin,
                         ),
                     )
                 }
@@ -261,6 +325,15 @@ class BackendClient internal constructor(
                     val eventId = item.optString("eventId", "").trim()
                     val sourceId = item.optString("sourceDeviceId", "").trim()
                     if (eventId.isEmpty() || sourceId.isEmpty()) continue
+                    val isTest = item.optBoolean("testAlert", false)
+                    val alertKind = item.optString("alertKind", "").trim().ifEmpty {
+                        if (isTest) "test" else "threshold"
+                    }
+                    val alertTempC = if (item.has("temperatureC") && !item.isNull("temperatureC")) {
+                        item.optDouble("temperatureC", Double.NaN).takeIf { !it.isNaN() }?.toFloat()
+                    } else {
+                        null
+                    }
                     add(
                         DirectAlert(
                             eventId = eventId,
@@ -270,7 +343,9 @@ class BackendClient internal constructor(
                             threshold = item.optInt("threshold", 95).coerceIn(50, 100),
                             sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
                             observedAt = item.optLong("observedAt", 0L),
-                            testAlert = item.optBoolean("testAlert", false),
+                            testAlert = isTest,
+                            alertKind = alertKind,
+                            temperatureC = alertTempC,
                             // Default to 0L (never local wall clock) so missing createdAt cannot trigger false EXPIRED under clock skew.
                             createdAt = item.optLong("createdAt", 0L),
                         ),

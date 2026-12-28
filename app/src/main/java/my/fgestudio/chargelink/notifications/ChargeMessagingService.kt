@@ -59,6 +59,24 @@ class ChargeMessagingService : FirebaseMessagingService() {
                 )
                 MonitorRuntime.requestUiRefresh()
             }
+            "charge_overheat" -> {
+                val eventId = data["eventId"] ?: message.messageId ?: return
+                val level = (data["batteryLevel"]?.toIntOrNull() ?: 0).coerceIn(0, 100)
+                val tempC = data["temperatureC"]?.toFloatOrNull()
+                val revision = data["observedAt"]?.toLongOrNull() ?: 0L
+                RemoteAlertTracker.showOverheat(
+                    context = this,
+                    sourceId = sourceId,
+                    sourceName = data["sourceDeviceName"]?.takeIf { it.isNotBlank() }
+                        ?: getString(R.string.fallback_other_device),
+                    level = level,
+                    temperatureC = tempC,
+                    sessionId = data["sessionId"]?.takeIf { it.isNotBlank() },
+                    revision = revision,
+                    eventId = eventId,
+                )
+                MonitorRuntime.requestUiRefresh()
+            }
             "charge_stopped" -> {
                 RemoteAlertTracker.stopped(
                     context = this,
@@ -91,7 +109,11 @@ class ChargeMessagingService : FirebaseMessagingService() {
             withTimeoutOrNull(6_000L) {
                 MonitorRuntime.syncMutex.withLock {
                     BackendClient.from(preferences, requestTimeoutMs = 3_500)
-                        .updateDevice(preferences, battery = safeBattery)
+                        .updateDevice(
+                            preferences = preferences,
+                            battery = safeBattery,
+                            etaMinutes = MonitorRuntime.localEtaMinutes.value,
+                        )
                 }
             }
         }

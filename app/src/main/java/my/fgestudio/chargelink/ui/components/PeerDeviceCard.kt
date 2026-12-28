@@ -200,6 +200,10 @@ fun PeerDeviceItem(
             !my.fgestudio.chargelink.BuildConfig.FIREBASE_CONFIGURED -> stringResource(R.string.device_direct_offline)
             else -> stringResource(R.string.device_push_pending)
         }
+        val isHot = device.temperatureC != null && device.temperatureC >= 42.0f
+        val showEta = device.charging && !reached && device.etaMinutes != null && device.etaMinutes > 0
+        val showTemp = device.temperatureC != null && device.temperatureC in 10f..90f
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -231,6 +235,41 @@ fun PeerDeviceItem(
                 style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
             )
         }
+
+        if (showEta || showTemp) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (showEta) {
+                    Text(
+                        text = stringResource(R.string.peer_eta_short, device.etaMinutes!!, device.threshold),
+                        color = glass.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(glass.accentContainer)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                if (showTemp) {
+                    val tempStr = String.format(java.util.Locale.US, "%.1f°C", device.temperatureC!!)
+                    Text(
+                        text = if (isHot) stringResource(R.string.peer_temp_hot, tempStr) else tempStr,
+                        color = if (isHot) glass.danger else glass.inkSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (isHot) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isHot) glass.dangerSurface else glass.chipFill)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+
         Text(
             text = channelLabel,
             color = if (stale && !device.pushReady) glass.warning else glass.inkSecondary,

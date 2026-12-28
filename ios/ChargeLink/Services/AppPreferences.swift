@@ -276,10 +276,12 @@ final class AppPreferences: @unchecked Sendable {
               comps.password == nil,
               comps.query == nil,
               comps.fragment == nil,
+              comps.path.isEmpty || comps.path == "/",
               let host = comps.host?.lowercased(),
               !host.isEmpty,
               !host.hasPrefix("."),
               !host.hasSuffix("."),
+              !host.contains(".."),
               host.contains(".") else {
             return false
         }
@@ -289,21 +291,38 @@ final class AppPreferences: @unchecked Sendable {
     }
 
     private static func isPrivateOrLoopbackHost(_ host: String) -> Bool {
-        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
         if bare == "localhost" || bare.hasSuffix(".localhost") || bare.hasSuffix(".local") || bare.hasSuffix(".internal") {
             return true
         }
-        if bare == "::1" || bare.hasPrefix("fe80:") || bare.hasPrefix("fc") || bare.hasPrefix("fd") {
+        // Reject raw IPv6 literals for self-hosted HTTPS Workers (or any loopback/ULA/link-local/IPv4-mapped IPv6).
+        if bare.contains(":") {
             return true
         }
-        let parts = bare.split(separator: ".").compactMap { Int($0) }
-        if parts.count == 4 && parts.allSatisfy({ (0...255).contains($0) }) {
+        // Reject all-numeric / octal / hex IPv4 shorthand forms (e.g. 2130706433, 0x7f000001, 0177.0.0.1, 127.1).
+        let labels = bare.split(separator: ".", omittingEmptySubsequences: false)
+        let allNumericLike = !labels.isEmpty && labels.allSatisfy { label in
+            guard !label.isEmpty else { return false }
+            if label.hasPrefix("0x") {
+                return label.count > 2 && label.dropFirst(2).allSatisfy { $0.isHexDigit }
+            }
+            return label.allSatisfy { $0.isNumber }
+        }
+        if allNumericLike {
+            // Only inspect standard dotted-decimal 4-octet non-octal IPv4; block shorthand/octal/hex outright.
+            if labels.count != 4 { return true }
+            if labels.contains(where: { $0.hasPrefix("0x") || ($0.count > 1 && $0.hasPrefix("0")) }) {
+                return true
+            }
+            let parts = labels.compactMap { Int($0) }
+            guard parts.count == 4 && parts.allSatisfy({ (0...255).contains($0) }) else { return true }
             let (a, b) = (parts[0], parts[1])
             if a == 0 || a == 10 || a == 127 { return true }
             if a == 169 && b == 254 { return true }
             if a == 192 && b == 168 { return true }
             if a == 172 && (16...31).contains(b) { return true }
             if a == 100 && (64...127).contains(b) { return true }
+            if a >= 224 { return true }
         }
         return false
     }

@@ -72,13 +72,14 @@ struct BackendClient: Sendable {
             "deviceIcon": prefs.deviceIcon,
             "platform": "ios",
             "threshold": prefs.threshold,
-            "protocolVersion": 3,
+            "reminderIntervalMinutes": prefs.reminderIntervalMinutes,
+            "protocolVersion": 4,
             "monitorEnabled": prefs.monitorEnabled,
             "observedAt": prefs.nextStatusRevision(),
         ]
         if let battery {
             payload["batteryLevel"] = battery.level
-            payload["charging"] = battery.charging
+            payload["charging"] = battery.charging && prefs.monitorEnabled
             payload["sessionId"] = prefs.chargeSessionId ?? NSNull()
             payload["stoppedSessionIds"] = stoppedSessions ?? prefs.pendingStoppedSessions
         }
@@ -98,6 +99,7 @@ struct BackendClient: Sendable {
 
     func sendThresholdAlert(prefs: AppPreferences, battery: BatterySnapshot, eventId: String) async throws -> AlertResult {
         guard let roomCode = prefs.roomCode, let token = prefs.authToken else { throw BackendError.notPaired }
+        let isTest = eventId.hasPrefix("test-")
         let payload: [String: Any] = [
             "roomCode": roomCode,
             "deviceId": prefs.deviceId,
@@ -108,8 +110,9 @@ struct BackendClient: Sendable {
             "charging": battery.charging,
             "sessionId": prefs.chargeSessionId ?? NSNull(),
             "observedAt": prefs.nextStatusRevision(),
-            "protocolVersion": 3,
-            "testAlert": eventId.hasPrefix("test-"),
+            "protocolVersion": 4,
+            "testAlert": isTest,
+            "alertKind": isTest ? "test" : "threshold",
         ]
         return try await request(path: "/v1/alerts", method: "POST", body: payload, token: token, includeAccessKey: false)
     }
@@ -171,6 +174,13 @@ struct BackendClient: Sendable {
         )
     }
 
+    private static let noRedirectSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config, delegate: NoRedirectSessionDelegate(), delegateQueue: nil)
+    }()
+
     private func request<T: Decodable>(
         path: String,
         method: String,
@@ -183,6 +193,7 @@ struct BackendClient: Sendable {
         }
         var req = URLRequest(url: url, timeoutInterval: timeoutSeconds)
         req.httpMethod = method
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         if let token {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -196,7 +207,7 @@ struct BackendClient: Sendable {
 
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.shared.data(for: req)
+            (data, response) = try await Self.noRedirectSession.data(for: req)
         } catch {
             throw BackendError.network(NSLocalizedString("err_network", comment: ""))
         }
@@ -228,5 +239,18 @@ struct BackendClient: Sendable {
     private struct ApiErrorPayload: Decodable {
         let error: String?
         let code: String?
+    }
+}
+
+private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        // Block HTTP redirects so Authorization / X-Access-Key headers are never forwarded to another origin.
+        completionHandler(nil)
     }
 }

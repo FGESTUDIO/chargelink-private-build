@@ -9,6 +9,7 @@ const MAX_RECENT_EVENTS = 12;
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PROTOCOL_VERSION = 4;
 const ALERT_TTL_SECONDS = 15 * 60;
+const OVERHEAT_ALERT_TTL_SECONDS = 5 * 60;
 const TEST_ALERT_TTL_SECONDS = 2 * 60;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -307,13 +308,14 @@ async function getRoom(request, env, rawCode) {
 
   const entries = await Promise.all(
     Object.values(room.devices).map(async (device) => {
-      const [state, push, thresholdAlert, testAlert] = await Promise.all([
+      const [state, push, thresholdAlert, overheatAlert, testAlert] = await Promise.all([
         loadDeviceState(env, code, device),
         loadPushRegistration(env, code, device),
         loadAlertRecord(env, alertKey(code, device.id)),
+        loadAlertRecord(env, overheatAlertKey(code, device.id)),
         loadAlertRecord(env, testAlertKey(code, device.id)),
       ]);
-      return { device, state, push, thresholdAlert, testAlert };
+      return { device, state, push, thresholdAlert, overheatAlert, testAlert };
     }),
   );
 
@@ -322,9 +324,9 @@ async function getRoom(request, env, rawCode) {
   );
 
   // Direct-poll alert feed for clients without Firebase FCM (e.g. open-source public APK).
-  // Threshold alerts and test alerts live in dedicated KV keys so updateDevice() can never clobber them.
+  // Threshold, overheat, and test alerts live in dedicated KV keys so updateDevice() can never clobber them.
   const activeAlerts = [];
-  for (const { device, state, thresholdAlert, testAlert } of entries) {
+  for (const { device, state, thresholdAlert, overheatAlert, testAlert } of entries) {
     if (device.id === caller.id) continue;
 
     // 1. Threshold charging alert (prefer dedicated alertKey, fall back to legacy state.activeAlert during hot upgrade)
@@ -347,12 +349,35 @@ async function getRoom(request, env, rawCode) {
           sessionId: liveThresholdAlert.sessionId || state.sessionId || "",
           observedAt: Math.max(liveThresholdAlert.observedAt || 0, state.observedAt || 0),
           testAlert: false,
+          alertKind: "threshold",
+          temperatureC: typeof state.temperatureC === "number" ? state.temperatureC : null,
           createdAt: liveThresholdAlert.createdAt || 0,
         });
       }
     }
 
-    // 2. Test alert (dedicated testAlertKey so it can coexist with charging alerts and never be clobbered by idle updates)
+    // 2. Thermal overheat alert (dedicated overheatAlertKey, active while charging for 5 minutes)
+    if (overheatAlert && typeof overheatAlert.eventId === "string") {
+      const ageMs = now - (overheatAlert.createdAt || 0);
+      const sessionMatches = !overheatAlert.sessionId || !state.sessionId || overheatAlert.sessionId === state.sessionId;
+      if (ageMs <= OVERHEAT_ALERT_TTL_SECONDS * 1000 && state.charging && sessionMatches) {
+        activeAlerts.push({
+          eventId: overheatAlert.eventId,
+          sourceDeviceId: device.id,
+          sourceDeviceName: overheatAlert.sourceDeviceName || state.name,
+          batteryLevel: state.batteryLevel ?? overheatAlert.batteryLevel ?? 0,
+          threshold: state.threshold ?? overheatAlert.threshold ?? 95,
+          sessionId: overheatAlert.sessionId || state.sessionId || "",
+          observedAt: Math.max(overheatAlert.observedAt || 0, state.observedAt || 0),
+          testAlert: false,
+          alertKind: "overheat",
+          temperatureC: typeof overheatAlert.temperatureC === "number" ? overheatAlert.temperatureC : (state.temperatureC ?? null),
+          createdAt: overheatAlert.createdAt || 0,
+        });
+      }
+    }
+
+    // 3. Test alert (dedicated testAlertKey so it can coexist with charging alerts and never be clobbered by idle updates)
     const liveTestAlert = testAlert || (state.activeAlert?.testAlert ? state.activeAlert : null);
     if (liveTestAlert && typeof liveTestAlert.eventId === "string") {
       const ageMs = now - (liveTestAlert.createdAt || 0);
@@ -366,6 +391,8 @@ async function getRoom(request, env, rawCode) {
           sessionId: liveTestAlert.sessionId || "",
           observedAt: liveTestAlert.observedAt || 0,
           testAlert: true,
+          alertKind: "test",
+          temperatureC: null,
           createdAt: liveTestAlert.createdAt || 0,
         });
       }
@@ -401,6 +428,8 @@ async function updateDevice(request, env) {
   const reminderIntervalMinutes = body.reminderIntervalMinutes !== undefined
     ? clampInt(body.reminderIntervalMinutes, 1, 60)
     : undefined;
+  const temperatureC = body.temperatureC !== undefined ? optionalTemperatureC(body.temperatureC) : undefined;
+  const etaMinutes = body.etaMinutes !== undefined ? optionalEtaMinutes(body.etaMinutes) : undefined;
   if (body.charging !== undefined && typeof body.charging !== "boolean") {
     throw httpError(400, "Invalid charging state format", "INVALID_INPUT");
   }
@@ -428,6 +457,7 @@ async function updateDevice(request, env) {
   }
 
   let shouldDeleteThresholdAlert = false;
+  let shouldDeleteOverheatAlert = false;
   let nextState = null;
   if (observedAt >= (previous.observedAt || 0)) {
     nextState = {
@@ -441,6 +471,8 @@ async function updateDevice(request, env) {
     if (threshold !== undefined) nextState.threshold = threshold;
     if (batteryLevel !== undefined) nextState.batteryLevel = batteryLevel;
     if (reminderIntervalMinutes !== undefined) nextState.reminderIntervalMinutes = reminderIntervalMinutes;
+    if (temperatureC !== undefined) nextState.temperatureC = temperatureC;
+    if (etaMinutes !== undefined) nextState.etaMinutes = etaMinutes;
     if (body.charging !== undefined) {
       nextState.charging = body.charging && body.monitorEnabled !== false;
     } else if (body.monitorEnabled === false) {
@@ -449,8 +481,10 @@ async function updateDevice(request, env) {
     if (sessionId !== undefined) nextState.sessionId = sessionId;
     if (ending || !nextState.charging) {
       nextState.sessionId = null;
+      nextState.etaMinutes = null;
       nextState.activeAlert = null;
       shouldDeleteThresholdAlert = true;
+      shouldDeleteOverheatAlert = true;
     } else if (nextState.batteryLevel < nextState.threshold) {
       nextState.activeAlert = null;
       shouldDeleteThresholdAlert = true;
@@ -461,20 +495,22 @@ async function updateDevice(request, env) {
     ) {
       nextState.activeAlert = null;
       shouldDeleteThresholdAlert = true;
+      shouldDeleteOverheatAlert = true;
     }
     if (typeof body.protocolVersion === "number" && body.protocolVersion >= 2) {
       nextState.protocolVersion = Math.min(PROTOCOL_VERSION, Math.floor(body.protocolVersion));
     }
   }
 
-  // Persist state & clear threshold alert key BEFORE best-effort FCM stop pushes so an FCM 502 never leaves
+  // Persist state & clear alert keys BEFORE best-effort FCM stop pushes so an FCM 502 never leaves
   // Direct-Poll peers seeing charging=true or stale activeAlerts.
   if (nextState) {
     await saveDeviceState(env, room.code, nextState);
   }
-  if (shouldDeleteThresholdAlert) {
-    await env.CHARGE_ROOMS.delete(alertKey(room.code, device.id));
-  }
+  const deletes = [];
+  if (shouldDeleteThresholdAlert) deletes.push(env.CHARGE_ROOMS.delete(alertKey(room.code, device.id)));
+  if (shouldDeleteOverheatAlert) deletes.push(env.CHARGE_ROOMS.delete(overheatAlertKey(room.code, device.id)));
+  if (deletes.length > 0) await Promise.all(deletes);
 
   if (stopped.size > 0 || currentStop) {
     const stopList = stopped.size ? [...stopped] : [""];
@@ -556,11 +592,13 @@ async function handleShortcutBattery(request, env) {
         threshold,
         charging: false,
         sessionId: null,
+        etaMinutes: null,
         activeAlert: null,
         observedAt,
         lastSeen: now,
       }),
       env.CHARGE_ROOMS.delete(alertKey(code, device.id)),
+      env.CHARGE_ROOMS.delete(overheatAlertKey(code, device.id)),
     ]);
     return json({ ok: true, action: "stopped", sent: stopSent });
   }
@@ -654,6 +692,7 @@ async function leaveRoom(request, env) {
     env.CHARGE_ROOMS.delete(pushTokenKey(code, device.id)),
     env.CHARGE_ROOMS.delete(stateKey(code, device.id)),
     env.CHARGE_ROOMS.delete(alertKey(code, device.id)),
+    env.CHARGE_ROOMS.delete(overheatAlertKey(code, device.id)),
     env.CHARGE_ROOMS.delete(testAlertKey(code, device.id)),
   ]);
 
@@ -702,6 +741,7 @@ async function removeDevice(request, env) {
     env.CHARGE_ROOMS.delete(pushTokenKey(code, targetId)),
     env.CHARGE_ROOMS.delete(stateKey(code, targetId)),
     env.CHARGE_ROOMS.delete(alertKey(code, targetId)),
+    env.CHARGE_ROOMS.delete(overheatAlertKey(code, targetId)),
     env.CHARGE_ROOMS.delete(testAlertKey(code, targetId)),
   ]);
 
@@ -744,8 +784,13 @@ async function sendAlert(request, env) {
   }
 
   const testAlert = body.testAlert === true || eventId.startsWith("test-");
+  const alertKind = testAlert
+    ? "test"
+    : (String(body.alertKind || "threshold").trim().toLowerCase() === "overheat" ? "overheat" : "threshold");
+  const temperatureC = body.temperatureC !== undefined ? optionalTemperatureC(body.temperatureC) : null;
+
   if (!testAlert) {
-    if (body.charging === false || level < threshold) {
+    if (body.charging === false || (alertKind === "threshold" && level < threshold)) {
       return json({ ok: true, sent: 0, reason: "not_charging_at_threshold" });
     }
     const sameActiveSession = Boolean(state.charging && sessionId && state.sessionId && sessionId === state.sessionId);
@@ -770,6 +815,8 @@ async function sendAlert(request, env) {
     observedAt,
     eventId,
     testAlert,
+    alertKind,
+    temperatureC,
   });
   return json({ ok: true, ...result });
 }
@@ -787,6 +834,8 @@ async function dispatchThresholdAlert({
   observedAt,
   eventId,
   testAlert,
+  alertKind = testAlert ? "test" : "threshold",
+  temperatureC = null,
 }) {
   const candidates = Object.values(room.devices).filter((device) => device.id !== source.id);
   const firebaseReady = isFirebaseConfigured(env);
@@ -810,6 +859,8 @@ async function dispatchThresholdAlert({
     sessionId: sessionId || "",
     observedAt,
     testAlert: Boolean(testAlert),
+    alertKind,
+    temperatureC: typeof temperatureC === "number" ? temperatureC : null,
     createdAt: Date.now(),
   };
 
@@ -822,9 +873,11 @@ async function dispatchThresholdAlert({
       sessionId,
       eventId,
       testAlert,
+      alertKind,
+      temperatureC,
       activeAlert: candidates.length > 0 ? activeAlert : null,
     });
-    console.warn({ event: "charge_alert_no_targets", candidateCount: candidates.length, firebaseReady });
+    console.warn({ event: "charge_alert_no_targets", candidateCount: candidates.length, firebaseReady, alertKind });
     return { sent: 0, queuedForPoll: candidates.length, reason: "no_registered_targets" };
   }
 
@@ -837,18 +890,22 @@ async function dispatchThresholdAlert({
     sessionId,
     eventId: null,
     testAlert,
+    alertKind,
+    temperatureC,
     activeAlert: candidates.length > 0 ? activeAlert : null,
   });
 
-  const collapseKey = await safeCollapseKey("charging", source.id);
+  const collapseKey = await safeCollapseKey(alertKind === "overheat" ? "overheat" : "charging", source.id);
   const accessToken = await getGoogleAccessToken(env);
   const payloadData = {
-    type: "charge_threshold",
+    type: alertKind === "overheat" ? "charge_overheat" : "charge_threshold",
+    alertKind,
     sourceDeviceId: source.id,
     roomCode: code,
     sourceDeviceName: sourceName,
     batteryLevel: String(level),
     threshold: String(threshold),
+    temperatureC: typeof temperatureC === "number" ? String(temperatureC) : "",
     sessionId: sessionId || "",
     observedAt: String(observedAt),
     testAlert: String(testAlert),
@@ -862,6 +919,8 @@ async function dispatchThresholdAlert({
         level,
         threshold,
         testAlert,
+        alertKind,
+        temperatureC,
       }),
     ),
   );
@@ -894,10 +953,12 @@ async function dispatchThresholdAlert({
     sessionId,
     eventId,
     testAlert,
+    alertKind,
+    temperatureC,
     activeAlert: candidates.length > 0 ? activeAlert : null,
   });
 
-  console.log({ event: "charge_alert_sent", targetCount: targets.length, sent });
+  console.log({ event: "charge_alert_sent", targetCount: targets.length, sent, alertKind });
   return { sent, queuedForPoll: Math.max(0, candidates.length - sent) };
 }
 
@@ -936,6 +997,27 @@ async function mergeChargingAlertState(env, code, source, patch) {
       ...latest,
       recentEventIds: nextEvents,
     });
+    return;
+  }
+
+  if (patch.alertKind === "overheat") {
+    const writes = [
+      saveDeviceState(env, code, {
+        ...latest,
+        name: patch.name,
+        batteryLevel: sameActiveSession ? Math.max(latest.batteryLevel ?? 0, patch.batteryLevel) : patch.batteryLevel,
+        charging: true,
+        sessionId: patch.sessionId || latest.sessionId || null,
+        temperatureC: typeof patch.temperatureC === "number" ? patch.temperatureC : latest.temperatureC ?? null,
+        observedAt: Math.max(latestObserved, patch.observedAt),
+        lastSeen: Date.now(),
+        recentEventIds: nextEvents,
+      }),
+    ];
+    if (patch.activeAlert) {
+      writes.push(saveAlertRecord(env, overheatAlertKey(code, source.id), patch.activeAlert, OVERHEAT_ALERT_TTL_SECONDS));
+    }
+    await Promise.all(writes);
     return;
   }
 
@@ -1034,10 +1116,14 @@ async function sendThresholdFcm(env, accessToken, target, data, collapseKey, met
   if (target.platform === "ios") {
     const title = meta.testAlert
       ? `ChargeLink · ${meta.sourceName}`
-      : `${meta.sourceName} · ${meta.level}%`;
+      : meta.alertKind === "overheat"
+        ? `Overheat Warning · ${meta.sourceName}`
+        : `${meta.sourceName} · ${meta.level}%`;
     const body = meta.testAlert
       ? "Cross-device notifications are working properly."
-      : `Reached ${meta.threshold}% target. Unplug the charger to stop reminders.`;
+      : meta.alertKind === "overheat"
+        ? `Battery reached ${typeof meta.temperatureC === "number" ? meta.temperatureC.toFixed(1) : "high"}°C while charging (${meta.level}%). Check charger & ventilation.`
+        : `Reached ${meta.threshold}% target. Unplug the charger to stop reminders.`;
     message.apns = {
       headers: {
         "apns-priority": "10",
@@ -1394,6 +1480,8 @@ function publicDevice(device, pushReady = false) {
     observedAt: Number(device.observedAt || 0),
     sessionId: device.sessionId || null,
     reminderIntervalMinutes: Number(device.reminderIntervalMinutes || 1),
+    temperatureC: typeof device.temperatureC === "number" ? device.temperatureC : null,
+    etaMinutes: typeof device.etaMinutes === "number" ? device.etaMinutes : null,
   };
 }
 
@@ -1465,9 +1553,34 @@ function stoppedSessions(value) {
   return new Set(value.map((id) => requiredId(id, "Session ID")));
 }
 
+function optionalTemperatureC(value) {
+  if (value === null || value === "") return null;
+  if (typeof value === "boolean" || (typeof value === "string" && value.trim() === "")) {
+    throw httpError(400, "Invalid battery temperature", "INVALID_INPUT");
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < -20 || num > 100) {
+    throw httpError(400, "Invalid battery temperature", "INVALID_INPUT");
+  }
+  return Math.round(num * 10) / 10;
+}
+
+function optionalEtaMinutes(value) {
+  if (value === null || value === "") return null;
+  if (typeof value === "boolean" || (typeof value === "string" && value.trim() === "")) {
+    throw httpError(400, "Invalid ETA minutes", "INVALID_INPUT");
+  }
+  const num = Math.round(Number(value));
+  if (!Number.isFinite(num) || num < 0 || num > 1440) {
+    throw httpError(400, "Invalid ETA minutes", "INVALID_INPUT");
+  }
+  return num;
+}
+
 function stateKey(code, deviceId) { return `state:${code}:${deviceId}`; }
 function stopKey(code, deviceId, sessionId) { return `stop:${code}:${deviceId}:${sessionId}`; }
 function alertKey(code, deviceId) { return `alert:${code}:${deviceId}`; }
+function overheatAlertKey(code, deviceId) { return `overheat:${code}:${deviceId}`; }
 function testAlertKey(code, deviceId) { return `testalert:${code}:${deviceId}`; }
 function inviteKey(code) { return `invite:${code}`; }
 

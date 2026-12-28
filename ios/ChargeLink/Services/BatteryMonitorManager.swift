@@ -66,8 +66,8 @@ final class BatteryMonitorManager: ObservableObject {
         let device = UIDevice.current
         device.isBatteryMonitoringEnabled = true
         let rawLevel = device.batteryLevel
-        // Default unknown sensor reading (<0, e.g. Simulator) to 0 instead of 100 to avoid phantom alerts.
-        let pct = rawLevel >= 0 ? Int((rawLevel * 100).rounded()) : 0
+        // Guard unknown sensor reading (<0, e.g. Simulator or pre-init) so we never publish a phantom 0%.
+        let pct = rawLevel >= 0 ? Int((rawLevel * 100).rounded()) : battery.level
         let state = device.batteryState
         let isFull = state == .full
         let charging = state == .charging || state == .full
@@ -78,8 +78,17 @@ final class BatteryMonitorManager: ObservableObject {
         )
     }
 
+    func refreshReminderSchedule() {
+        reminderTask?.cancel()
+        reminderTask = nil
+        evaluateCurrentBattery(forceSync: true)
+    }
+
     func evaluateCurrentBattery(forceSync: Bool) {
         let previous = battery
+        let device = UIDevice.current
+        device.isBatteryMonitoringEnabled = true
+        let sensorUnknown = device.batteryLevel < 0
         let raw = readCurrentBattery()
         let now = Date()
 
@@ -110,6 +119,11 @@ final class BatteryMonitorManager: ObservableObject {
         guard prefs.monitorEnabled, prefs.isPaired, prefs.isBackendConfigured else {
             reminderTask?.cancel()
             reminderTask = nil
+            return
+        }
+
+        // Skip uploading while iOS battery sensor reports unknown (-1.0) unless we are flushing an unplug stop.
+        if sensorUnknown && prefs.pendingStoppedSessions.isEmpty {
             return
         }
 

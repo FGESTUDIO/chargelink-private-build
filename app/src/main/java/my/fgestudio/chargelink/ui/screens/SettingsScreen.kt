@@ -118,6 +118,11 @@ fun SettingsScreen(
     exactAlarmAllowed: Boolean = true,
     aggressiveWakeEnabled: Boolean = true,
     alarmOverrideEnabled: Boolean = true,
+    overheatAlertEnabled: Boolean = true,
+    overheatThresholdC: Int = 42,
+    quietHoursEnabled: Boolean = false,
+    quietStartHour: Int = 23,
+    quietEndHour: Int = 7,
     chargeNotificationsReady: Boolean,
     silentMode: Boolean,
     restrictiveOem: Boolean,
@@ -141,6 +146,10 @@ fun SettingsScreen(
     onScreenShieldChange: (Boolean) -> Unit,
     onAggressiveWakeChange: (Boolean) -> Unit = {},
     onAlarmOverrideChange: (Boolean) -> Unit = {},
+    onOverheatAlertChange: (Boolean) -> Unit = {},
+    onOverheatThresholdChange: (Int) -> Unit = {},
+    onQuietHoursChange: (Boolean) -> Unit = {},
+    onQuietWindowChange: (Int, Int) -> Unit = { _, _ -> },
     onSyncCheckNow: () -> Unit = {},
     onRunSelfTest: () -> Unit = {},
     onCopyDiagnostics: () -> Unit = {},
@@ -493,6 +502,128 @@ fun SettingsScreen(
                             checked = alarmOverrideEnabled,
                             onCheckedChange = onAlarmOverrideChange,
                         )
+                    }
+                    HorizontalDivider(color = glass.divider)
+                    // Battery Overheat Cross-Device Protection
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.overheat_title),
+                                color = glass.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.overheat_desc),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        LiquidToggle(
+                            checked = overheatAlertEnabled,
+                            onCheckedChange = onOverheatAlertChange,
+                        )
+                    }
+                    AnimatedVisibility(visible = overheatAlertEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stringResource(R.string.overheat_threshold_label),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                            )
+                            LiquidSegmentedBar(
+                                options = listOf(40, 42, 44, 46).map { it to "${it}°C" },
+                                selected = overheatThresholdC.coerceIn(40, 46).let {
+                                    when {
+                                        it <= 40 -> 40
+                                        it <= 42 -> 42
+                                        it <= 44 -> 44
+                                        else -> 46
+                                    }
+                                },
+                                onSelect = onOverheatThresholdChange,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = glass.divider)
+                    // Night Quiet Hours (Soft Alert)
+                    val quietActiveNow = my.fgestudio.chargelink.monitor.QuietHoursPolicy.isQuietNow(
+                        enabled = quietHoursEnabled,
+                        startHour = quietStartHour,
+                        endHour = quietEndHour,
+                        nowMs = nowMs,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.quiet_hours_title),
+                                    color = glass.ink,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (quietActiveNow) {
+                                    LiquidGlassPill(
+                                        label = stringResource(R.string.quiet_hours_active_pill),
+                                        accent = glass.accent,
+                                        container = glass.accentContainer,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.quiet_hours_desc),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        LiquidToggle(
+                            checked = quietHoursEnabled,
+                            onCheckedChange = onQuietHoursChange,
+                        )
+                    }
+                    AnimatedVisibility(visible = quietHoursEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stringResource(R.string.quiet_hours_window_label),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                            )
+                            val quietKey = "${quietStartHour}-${quietEndHour}"
+                            LiquidSegmentedBar(
+                                options = listOf(
+                                    "22-7" to "22:00–07:00",
+                                    "23-7" to "23:00–07:00",
+                                    "0-8" to "00:00–08:00",
+                                ),
+                                selected = if (quietKey in listOf("22-7", "23-7", "0-8")) quietKey else "23-7",
+                                onSelect = { picked ->
+                                    when (picked) {
+                                        "22-7" -> onQuietWindowChange(22, 7)
+                                        "0-8" -> onQuietWindowChange(0, 8)
+                                        else -> onQuietWindowChange(23, 7)
+                                    }
+                                },
+                            )
+                        }
                     }
                     CraftGlassButton(
                         text = stringResource(R.string.health_btn_local_test),

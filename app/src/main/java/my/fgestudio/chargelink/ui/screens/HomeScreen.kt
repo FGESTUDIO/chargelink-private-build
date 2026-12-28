@@ -1,5 +1,6 @@
 package my.fgestudio.chargelink.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,12 +18,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.BatterySnapshot
+import my.fgestudio.chargelink.data.ChargeHistoryEntry
+import my.fgestudio.chargelink.data.ChargeHistoryStats
 import my.fgestudio.chargelink.data.RemoteDevice
 import my.fgestudio.chargelink.ui.components.CraftGlassButton
 import my.fgestudio.chargelink.ui.components.CraftShimmerButton
@@ -52,6 +65,9 @@ import my.fgestudio.chargelink.ui.components.StaggeredCraftItem
 import my.fgestudio.chargelink.ui.components.deviceIconVector
 import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -67,11 +83,16 @@ fun HomeScreen(
     paired: Boolean,
     remoteDevices: List<RemoteDevice>,
     nowMs: Long,
+    localEtaMinutes: Int? = null,
+    overheatThresholdC: Int = 42,
+    chargeHistory: List<ChargeHistoryEntry> = emptyList(),
+    chargeHistoryStats: ChargeHistoryStats = ChargeHistoryStats(),
     animateEntrance: Boolean = true,
     onToggleMonitoring: (Boolean) -> Unit,
     onThresholdPreview: (Int) -> Unit,
     onThresholdCommit: (Int) -> Unit,
     onReminderIntervalChange: (Int) -> Unit,
+    onClearHistory: () -> Unit = {},
     onOpenServerSetup: () -> Unit,
     onOpenGuide: () -> Unit,
     onOpenDevicesTab: () -> Unit,
@@ -79,16 +100,50 @@ fun HomeScreen(
 ) {
     val glass = LocalGlassPalette.current
     val reached = battery.charging && battery.level >= threshold
+    val localHot = battery.charging && (battery.temperatureC ?: 0f) >= overheatThresholdC
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         StaggeredCraftItem(index = 0, animate = animateEntrance) {
-            EnergyRingHero(
-                battery = battery,
-                threshold = threshold,
-                reminderIntervalMinutes = reminderIntervalMinutes,
-                monitoring = monitoring,
-                onTapRing = { onToggleMonitoring(!monitoring) },
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                EnergyRingHero(
+                    battery = battery,
+                    threshold = threshold,
+                    reminderIntervalMinutes = reminderIntervalMinutes,
+                    monitoring = monitoring,
+                    onTapRing = { onToggleMonitoring(!monitoring) },
+                )
+                val showEtaPill = battery.charging && !reached && localEtaMinutes != null && localEtaMinutes > 0
+                if (showEtaPill || localHot) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (showEtaPill) {
+                            LiquidGlassPill(
+                                label = stringResource(R.string.home_eta_pill, localEtaMinutes!!, threshold),
+                                icon = Icons.Rounded.Schedule,
+                                accent = glass.accent,
+                                container = glass.accentContainer,
+                            )
+                        }
+                        if (localHot && battery.temperatureC != null) {
+                            LiquidGlassPill(
+                                label = stringResource(
+                                    R.string.home_overheat_pill,
+                                    String.format(Locale.US, "%.1f°C", battery.temperatureC),
+                                ),
+                                icon = Icons.Rounded.LocalFireDepartment,
+                                accent = glass.danger,
+                                container = glass.dangerSurface,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Magic UI AnimatedBeam visualizer bridging This Device -> Paired Peer(s)
@@ -401,7 +456,189 @@ fun HomeScreen(
             }
         }
 
+        // Local Charging Protection Insights & History Card
+        StaggeredCraftItem(index = 5, animate = animateEntrance) {
+            var historyExpanded by remember { mutableStateOf(false) }
+            val dateFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+            LiquidGlassCard {
+                GlassSectionHeader(
+                    title = stringResource(R.string.history_card_title),
+                    subtitle = if (chargeHistoryStats.totalSessions == 0) {
+                        stringResource(R.string.history_card_subtitle_empty)
+                    } else {
+                        stringResource(R.string.history_card_subtitle, chargeHistoryStats.totalSessions)
+                    },
+                    trailing = {
+                        LiquidGlassPill(
+                            label = "${chargeHistoryStats.safeStopStreak}",
+                            icon = Icons.Rounded.History,
+                            accent = if (chargeHistoryStats.safeStopStreak > 0) glass.accent else glass.inkSecondary,
+                            container = if (chargeHistoryStats.safeStopStreak > 0) glass.accentContainer else glass.chipFill,
+                        )
+                    },
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    InsightMetricTile(
+                        label = stringResource(R.string.history_stat_streak),
+                        value = "${chargeHistoryStats.safeStopStreak}",
+                        accent = if (chargeHistoryStats.safeStopStreak > 0) glass.accent else glass.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    InsightMetricTile(
+                        label = stringResource(R.string.history_stat_avg),
+                        value = if (chargeHistoryStats.totalSessions > 0) {
+                            stringResource(R.string.history_stat_unit_min, chargeHistoryStats.avgDurationMinutes)
+                        } else {
+                            "—"
+                        },
+                        accent = glass.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val peakTemp = chargeHistoryStats.highestPeakTempC
+                    InsightMetricTile(
+                        label = stringResource(R.string.history_stat_peak_temp),
+                        value = if (peakTemp != null) String.format(Locale.US, "%.1f°C", peakTemp) else "—",
+                        accent = if (peakTemp != null && peakTemp >= overheatThresholdC) glass.danger else glass.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (chargeHistory.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(glass.chipFill)
+                            .liquidPressable(onClick = { historyExpanded = !historyExpanded })
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (historyExpanded) {
+                                stringResource(R.string.history_recent_collapse)
+                            } else {
+                                stringResource(R.string.history_recent_expand, chargeHistory.size)
+                            },
+                            color = glass.ink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Icon(
+                            imageVector = if (historyExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = glass.inkSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+
+                    AnimatedVisibility(visible = historyExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            chargeHistory.take(5).forEach { entry ->
+                                val badgeColor = if (entry.unpluggedSafely) glass.accent else glass.warning
+                                val badgeBg = if (entry.unpluggedSafely) glass.accentContainer else glass.warningSurface
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (glass.isDark) Color(0x14FFFFFF) else Color(0x80FFFFFF))
+                                        .border(0.7.dp, glass.divider, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "${entry.startLevel}% → ${entry.endLevel}% (${stringResource(R.string.history_stat_unit_min, entry.durationMinutes)})",
+                                            color = glass.ink,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        val meta = buildString {
+                                            append(dateFmt.format(Date(entry.endedAtMs)))
+                                            entry.peakTempC?.let { t ->
+                                                append(" · ")
+                                                append(String.format(Locale.US, "%.1f°C", t))
+                                            }
+                                        }
+                                        Text(
+                                            text = meta,
+                                            color = glass.inkSecondary,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            if (entry.unpluggedSafely) R.string.history_badge_safe else R.string.history_badge_over,
+                                        ),
+                                        color = badgeColor,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(badgeBg)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = glass.divider)
+                            CraftGlassButton(
+                                text = stringResource(R.string.history_btn_clear),
+                                icon = Icons.Rounded.DeleteOutline,
+                                accent = glass.inkSecondary,
+                                onClick = {
+                                    historyExpanded = false
+                                    onClearHistory()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun InsightMetricTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    val glass = LocalGlassPalette.current
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(glass.chipFill)
+            .border(0.75.dp, glass.divider, shape)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = value,
+            color = accent,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+        Text(
+            text = label,
+            color = glass.inkSecondary,
+            fontSize = 10.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

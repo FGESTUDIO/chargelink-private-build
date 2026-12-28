@@ -91,7 +91,7 @@
 "health_notif_blocked" = "通知权限未开启，请前往系统设置允许";
 "health_btn_local_test" = "本机测试通知";
 "about_title" = "关于充电互联";
-"about_version_ios" = "版本 2.3.0 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
+"about_version_ios" = "版本 3.0.0 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
 "about_desc_1" = "支持 Android 与 Apple 跨平台互联，设备联网即可，无需同一 Wi-Fi。";
 "about_desc_2" = "本应用用于提醒你手动拔掉电源防止过充。";
 
@@ -193,3 +193,10 @@
 "remove_peer_title" = "移出 %@？";
 "remove_peer_body" = "该设备将立即被移出配对组，其原有访问凭证也会同步吊销。";
 "remove_peer_confirm" = "确认移出";
+"alert_threshold_title" = "%@ 已充至 %d%%";
+"alert_threshold_body" = "充电已达设定的 %d%% 阈值，请及时拔掉电源防止过充。";
+"alert_overheat_title" = "%@ 充电电池过热（%@）";
+"alert_overheat_body" = "当前充电电量 %d%%，电池温度偏高，请立即拔掉电源以保护电池寿命。";
+"alert_test_title" = "来自 %@ 的测试提醒";
+"alert_test_body" = "跨设备充电提醒链路已连通并就绪。";
+"msg_test_alert_received" = "已收到跨设备测试提醒！";

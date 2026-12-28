@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import my.fgestudio.chargelink.MainActivity
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.AppPreferences
+import my.fgestudio.chargelink.monitor.QuietHoursPolicy
 import java.util.concurrent.ConcurrentHashMap
 
 object ChargeAlertNotifier {
@@ -25,6 +26,7 @@ object ChargeAlertNotifier {
     @Volatile private var activeRingtone: Ringtone? = null
     private val stopRingtoneRunnable = Runnable { stopAlarmCue() }
     private val VIBRATION_PATTERN = longArrayOf(0L, 400L, 180L, 400L, 180L, 600L)
+    private val GENTLE_QUIET_VIBRATION = longArrayOf(0L, 180L)
 
     fun show(
         context: Context,
@@ -35,6 +37,7 @@ object ChargeAlertNotifier {
         sessionId: String? = null,
         includeSilenceActions: Boolean = false,
         playAlarmCue: Boolean = true,
+        forceUrgent: Boolean = false,
     ) {
         NotificationChannels.create(context)
         val openApp = PendingIntent.getActivity(
@@ -99,7 +102,7 @@ object ChargeAlertNotifier {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager?.notify(notificationId, builder.build())
         if (playAlarmCue) {
-            triggerAlarmCueIfEnabled(context)
+            triggerAlarmCueIfEnabled(context, forceUrgent = forceUrgent)
         }
     }
 
@@ -129,8 +132,32 @@ object ChargeAlertNotifier {
             sessionId = sessionId,
             includeSilenceActions = true,
             playAlarmCue = true,
+            forceUrgent = false,
         )
         runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(prevId) }
+    }
+
+    /**
+     * Posts a high-priority thermal safety warning (always bypasses Quiet Hours because battery overheating is safety-critical).
+     */
+    fun showOverheatAlert(
+        context: Context,
+        title: String,
+        body: String,
+        sourceId: String,
+        sessionId: String?,
+    ) {
+        show(
+            context = context,
+            title = title,
+            body = body,
+            notificationId = overheatAlertId(sourceId),
+            sourceId = sourceId,
+            sessionId = sessionId,
+            includeSilenceActions = false,
+            playAlarmCue = true,
+            forceUrgent = true,
+        )
     }
 
     fun cancel(context: Context, notificationId: Int) {
@@ -142,13 +169,19 @@ object ChargeAlertNotifier {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         runCatching { manager.cancel(cloudFallbackId(sourceId, 0)) }
         runCatching { manager.cancel(cloudFallbackId(sourceId, 1)) }
+        runCatching { manager.cancel(overheatAlertId(sourceId)) }
     }
 
-    fun triggerAlarmCueIfEnabled(context: Context) {
+    fun triggerAlarmCueIfEnabled(context: Context, forceUrgent: Boolean = false) {
         val prefs = AppPreferences(context)
         if (!prefs.alarmOverrideEnabled) return
+        val inQuietHours = !forceUrgent && QuietHoursPolicy.isQuietNow(
+            enabled = prefs.quietHoursEnabled,
+            startHour = prefs.quietStartHour,
+            endHour = prefs.quietEndHour,
+        )
         val appContext = context.applicationContext
-        // 1. Strong tactile vibration (works in Silent / Vibrate modes on Honor MagicOS & Android 12-16).
+        // 1. Tactile vibration (gentle single pulse during Quiet Hours, strong pattern otherwise).
         runCatching {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 appContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
@@ -157,10 +190,16 @@ object ChargeAlertNotifier {
                 appContext.getSystemService(Vibrator::class.java)
             }
             if (vibrator?.hasVibrator() == true) {
-                val effect = VibrationEffect.createWaveform(VIBRATION_PATTERN, -1)
+                val pattern = if (inQuietHours) GENTLE_QUIET_VIBRATION else VIBRATION_PATTERN
+                val effect = VibrationEffect.createWaveform(pattern, -1)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val usage = if (inQuietHours) {
+                        android.os.VibrationAttributes.USAGE_NOTIFICATION
+                    } else {
+                        android.os.VibrationAttributes.USAGE_ALARM
+                    }
                     val attrs = android.os.VibrationAttributes.Builder()
-                        .setUsage(android.os.VibrationAttributes.USAGE_ALARM)
+                        .setUsage(usage)
                         .build()
                     vibrator.vibrate(effect, attrs)
                 } else {
@@ -169,6 +208,8 @@ object ChargeAlertNotifier {
                 }
             }
         }
+        // During Quiet Hours, skip the loud 3.5s alarm-stream chime so sleeping users aren't startled.
+        if (inQuietHours) return
         // 2. Brief 3.5-second alarm-stream chime so even muted Honor devices clearly alert to unplug.
         runCatching {
             stopAlarmCue()
@@ -201,6 +242,8 @@ object ChargeAlertNotifier {
 
     fun cloudFallbackId(deviceId: String, slot: Int = 0): Int =
         if (slot == 0) "cloud-charge:$deviceId".hashCode() else "cloud-charge-b:$deviceId".hashCode()
+
+    fun overheatAlertId(deviceId: String): Int = "cloud-overheat:$deviceId".hashCode()
 
     fun testAlertId(deviceId: String): Int = "cloud-test:$deviceId".hashCode()
 }

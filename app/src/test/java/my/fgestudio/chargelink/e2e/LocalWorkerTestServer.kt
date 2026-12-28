@@ -39,6 +39,8 @@ class LocalWorkerTestServer : AutoCloseable {
         var observedAt: Long = 0L,
         var sessionId: String? = null,
         var reminderIntervalMinutes: Int = 1,
+        var temperatureC: Double? = null,
+        var etaMinutes: Int? = null,
         val stoppedSessions: MutableSet<String> = mutableSetOf(),
         val recentEventIds: MutableSet<String> = mutableSetOf(),
     )
@@ -52,12 +54,15 @@ class LocalWorkerTestServer : AutoCloseable {
         val sessionId: String?,
         val observedAt: Long,
         val testAlert: Boolean,
+        val alertKind: String = if (testAlert) "test" else "threshold",
+        val temperatureC: Double? = null,
         val createdAt: Long,
     )
 
     private class RoomRecord(val code: String) {
         val devices = ConcurrentHashMap<String, DeviceRecord>()
         val thresholdAlerts = ConcurrentHashMap<String, AlertRecord>()
+        val overheatAlerts = ConcurrentHashMap<String, AlertRecord>()
         val testAlerts = ConcurrentHashMap<String, AlertRecord>()
         var pairLocked: Boolean = false
     }
@@ -213,9 +218,17 @@ class LocalWorkerTestServer : AutoCloseable {
                         if (body.has("sessionId")) {
                             dev.sessionId = if (body.isNull("sessionId")) null else body.optString("sessionId").takeIf { it.isNotBlank() }
                         }
+                        if (body.has("temperatureC")) {
+                            dev.temperatureC = if (body.isNull("temperatureC")) null else body.optDouble("temperatureC")
+                        }
+                        if (body.has("etaMinutes")) {
+                            dev.etaMinutes = if (body.isNull("etaMinutes")) null else body.optInt("etaMinutes")
+                        }
                         if (!dev.charging) {
                             dev.sessionId = null
+                            dev.etaMinutes = null
                             room.thresholdAlerts.remove(dev.id)
+                            room.overheatAlerts.remove(dev.id)
                         } else if (dev.batteryLevel < dev.threshold) {
                             room.thresholdAlerts.remove(dev.id)
                         }
@@ -233,6 +246,8 @@ class LocalWorkerTestServer : AutoCloseable {
                         return 200 to JSONObject().put("ok", true).put("duplicate", true).put("sent", 0)
                     }
                     val testAlert = body.optBoolean("testAlert", false) || eventId.startsWith("test-")
+                    val alertKind = if (testAlert) "test" else if (body.optString("alertKind") == "overheat") "overheat" else "threshold"
+                    val tempC = if (body.has("temperatureC") && !body.isNull("temperatureC")) body.optDouble("temperatureC") else null
                     val level = body.getInt("batteryLevel")
                     val threshold = body.getInt("threshold")
                     val obs = body.optLong("observedAt", serverNowMs)
@@ -240,7 +255,7 @@ class LocalWorkerTestServer : AutoCloseable {
                     val peerCount = room.devices.size - 1
 
                     if (!testAlert) {
-                        if (!body.optBoolean("charging", true) || level < threshold) {
+                        if (!body.optBoolean("charging", true) || (alertKind == "threshold" && level < threshold)) {
                             return 200 to JSONObject().put("ok", true).put("sent", 0).put("reason", "not_charging_at_threshold")
                         }
                         val sameActive = dev.charging && sessionId != null && sessionId == dev.sessionId
@@ -253,7 +268,8 @@ class LocalWorkerTestServer : AutoCloseable {
                         dev.sessionId = sessionId
                         dev.observedAt = maxOf(dev.observedAt, obs)
                         dev.lastSeen = serverNowMs
-                        room.thresholdAlerts[dev.id] = AlertRecord(
+                        if (tempC != null) dev.temperatureC = tempC
+                        val rec = AlertRecord(
                             eventId = eventId,
                             sourceDeviceId = dev.id,
                             sourceDeviceName = body.optString("deviceName", dev.name),
@@ -262,8 +278,15 @@ class LocalWorkerTestServer : AutoCloseable {
                             sessionId = sessionId,
                             observedAt = dev.observedAt,
                             testAlert = false,
+                            alertKind = alertKind,
+                            temperatureC = tempC,
                             createdAt = serverNowMs,
                         )
+                        if (alertKind == "overheat") {
+                            room.overheatAlerts[dev.id] = rec
+                        } else {
+                            room.thresholdAlerts[dev.id] = rec
+                        }
                     } else {
                         room.testAlerts[dev.id] = AlertRecord(
                             eventId = eventId,
@@ -274,6 +297,7 @@ class LocalWorkerTestServer : AutoCloseable {
                             sessionId = sessionId,
                             observedAt = obs,
                             testAlert = true,
+                            alertKind = "test",
                             createdAt = serverNowMs,
                         )
                     }
@@ -305,6 +329,8 @@ class LocalWorkerTestServer : AutoCloseable {
                             .put("sessionId", d.sessionId ?: JSONObject.NULL)
                         if (legacy == null) {
                             obj.put("reminderIntervalMinutes", d.reminderIntervalMinutes)
+                            obj.put("temperatureC", d.temperatureC ?: JSONObject.NULL)
+                            obj.put("etaMinutes", d.etaMinutes ?: JSONObject.NULL)
                         }
                         devicesArr.put(obj)
                     }
@@ -332,6 +358,26 @@ class LocalWorkerTestServer : AutoCloseable {
                                             .put("sessionId", al.sessionId ?: "")
                                             .put("observedAt", maxOf(al.observedAt, d.observedAt))
                                             .put("testAlert", false)
+                                            .put("alertKind", "threshold")
+                                            .put("temperatureC", d.temperatureC ?: JSONObject.NULL)
+                                            .put("createdAt", al.createdAt),
+                                    )
+                                }
+                            }
+                            room.overheatAlerts[d.id]?.let { al ->
+                                if (serverNowMs - al.createdAt <= 5 * 60_000L && d.charging) {
+                                    alertsArr.put(
+                                        JSONObject()
+                                            .put("eventId", al.eventId)
+                                            .put("sourceDeviceId", d.id)
+                                            .put("sourceDeviceName", al.sourceDeviceName)
+                                            .put("batteryLevel", d.batteryLevel)
+                                            .put("threshold", d.threshold)
+                                            .put("sessionId", al.sessionId ?: "")
+                                            .put("observedAt", maxOf(al.observedAt, d.observedAt))
+                                            .put("testAlert", false)
+                                            .put("alertKind", "overheat")
+                                            .put("temperatureC", al.temperatureC ?: d.temperatureC ?: JSONObject.NULL)
                                             .put("createdAt", al.createdAt),
                                     )
                                 }
@@ -348,6 +394,7 @@ class LocalWorkerTestServer : AutoCloseable {
                                             .put("sessionId", al.sessionId ?: "")
                                             .put("observedAt", al.observedAt)
                                             .put("testAlert", true)
+                                            .put("alertKind", "test")
                                             .put("createdAt", al.createdAt),
                                     )
                                 }

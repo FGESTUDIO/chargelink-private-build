@@ -34,14 +34,40 @@ struct RemoteDevice: Codable, Identifiable, Equatable, Sendable {
     let pushReady: Bool
     let observedAt: Int64?
     let sessionId: String?
+    let reminderIntervalMinutes: Int?
+    let temperatureC: Double?
+    let etaMinutes: Int?
 
     var resolvedIcon: String { icon ?? (platform == "ios" ? "iphone" : "phone") }
     var resolvedPlatform: String { platform ?? "android" }
+    var resolvedReminderIntervalMinutes: Int { min(max(reminderIntervalMinutes ?? 1, 1), 60) }
+}
+
+struct DirectAlert: Codable, Equatable, Sendable {
+    let eventId: String
+    let sourceDeviceId: String
+    let sourceDeviceName: String
+    let batteryLevel: Int
+    let threshold: Int
+    let sessionId: String?
+    let observedAt: Int64?
+    let testAlert: Bool?
+    let alertKind: String?
+    let temperatureC: Double?
+    let createdAt: Int64?
+
+    var isTestAlert: Bool { testAlert == true || alertKind == "test" || eventId.hasPrefix("test-") }
+    var resolvedAlertKind: String {
+        if isTestAlert { return "test" }
+        if let kind = alertKind, !kind.isEmpty { return kind }
+        return "threshold"
+    }
 }
 
 struct RoomStatus: Codable, Sendable {
     let roomCode: String
     let devices: [RemoteDevice]
+    let activeAlerts: [DirectAlert]?
     let maxDevices: Int?
     let protocolVersion: Int?
     let pairingExpiresAt: Int64?
@@ -98,6 +124,11 @@ enum BackendError: LocalizedError, Sendable {
 
     var httpStatus: Int? {
         if case let .serverError(_, _, status) = self { return status }
+        return nil
+    }
+
+    var errorCode: String? {
+        if case let .serverError(_, code, _) = self { return code }
         return nil
     }
 
