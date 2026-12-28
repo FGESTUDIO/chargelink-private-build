@@ -93,26 +93,49 @@ class AlertDeliveryPolicyTest {
         assertTrue(alert(state, session = "cycle-b", revision = 12L, event = "push-3", now = 205_000L))
     }
 
-    @Test fun kvFallbackGraceWindowBlocksStalePollAfterStop() {
+    @Test fun kvFallbackGraceWindowBlocksStaleSessionlessPollButAllowsBrandNewSession() {
         val state = AlertDeliveryState()
         assertTrue(alert(state, session = "cycle-a", revision = 10L, event = "push-1", now = 100_000L))
         assertTrue(AlertDeliveryPolicy.stopped(state, "cycle-a", revision = 11L, now = 105_000L))
+        // Legacy sessionless fallback poll during 90s KV grace is blocked
         assertFalse(
             AlertDeliveryPolicy.threshold(
                 state = state,
-                sessionId = "cycle-b",
+                sessionId = null,
                 revision = 12L,
-                eventId = "fallback-stale",
+                eventId = "fallback-stale-sessionless",
                 sentAt = 120_000L,
                 now = 120_000L,
                 isFallback = true,
             ),
         )
-        // Direct FCM push for a genuine new cycle still alerts normally
-        assertTrue(alert(state, session = "cycle-b", revision = 12L, event = "push-real-new", now = 120_000L))
+        // Stale revision fallback even with a sessionId is blocked
+        assertFalse(
+            AlertDeliveryPolicy.threshold(
+                state = state,
+                sessionId = "cycle-b",
+                revision = 11L,
+                eventId = "fallback-stale-rev",
+                sentAt = 120_000L,
+                now = 120_000L,
+                isFallback = true,
+            ),
+        )
+        // Brand-new non-closed session with newer revision breaks through KV grace immediately (fast re-plug!)
+        assertTrue(
+            AlertDeliveryPolicy.threshold(
+                state = state,
+                sessionId = "cycle-b",
+                revision = 12L,
+                eventId = "fallback-real-replug",
+                sentAt = 120_000L,
+                now = 120_000L,
+                isFallback = true,
+            ),
+        )
     }
 
-    @Test fun repeatedIdleStopPollsDoNotExtendGraceWindow() {
+    @Test fun repeatedIdleStopPollsDoNotExtendGraceWindowOrCancelTestAlerts() {
         val state = AlertDeliveryState()
         assertTrue(alert(state, session = "cycle-a", revision = 10L, event = "push-1", now = 100_000L))
         assertTrue(AlertDeliveryPolicy.stopped(state, "cycle-a", revision = 11L, now = 105_000L))
@@ -122,9 +145,11 @@ class AlertDeliveryPolicyTest {
         assertFalse(AlertDeliveryPolicy.stopped(state, null, revision = 11L, now = 160_000L))
         assertEquals(105_000L, state.stoppedAtMs)
 
-        // Newer-revision idle discharge poll while no cycle is active must not extend stoppedAtMs
-        assertTrue(AlertDeliveryPolicy.stopped(state, null, revision = 12L, now = 300_000L))
+        // Newer-revision idle discharge poll while no cycle is active must NOT extend stoppedAtMs
+        // and must return false (no active charging notification to cancel)
+        assertFalse(AlertDeliveryPolicy.stopped(state, null, revision = 12L, now = 300_000L))
         assertEquals(105_000L, state.stoppedAtMs)
+        assertEquals(12L, state.stoppedRevision)
     }
 
     @Test fun nullSessionStopClosesPriorActiveSession() {
@@ -134,6 +159,31 @@ class AlertDeliveryPolicyTest {
         assertTrue("cycle-a" in state.closedSessions)
         assertNull(state.sessionId)
         assertFalse(alert(state, session = "cycle-a", revision = 12L, event = "late-after-null-stop", now = 200_000L))
+    }
+
+    @Test fun brandNewSessionRecoversFromPoisonedStoppedRevision() {
+        val state = AlertDeliveryState(
+            revision = 9_999_999L,
+            stoppedRevision = 9_999_999L,
+            closedSessions = setOf("old-cycle"),
+        )
+        // Same/closed session stays blocked
+        assertFalse(alert(state, session = "old-cycle", revision = 100L, event = "ev-old", now = 500_000L))
+        // Brand-new session after sender reinstall / NTP clock jump recovers cleanly
+        assertTrue(alert(state, session = "fresh-cycle", revision = 100L, event = "ev-fresh", now = 500_000L))
+        assertEquals(100L, state.revision)
+        assertEquals(0L, state.stoppedRevision)
+    }
+
+    @Test fun testAlertDoesNotClobberRecentChargingEventDedup() {
+        val state = AlertDeliveryState()
+        assertTrue(alert(state, session = "cycle-a", revision = 10L, event = "chg-evt-1", now = 100_000L))
+        assertTrue(alert(state, session = null, revision = 11L, event = "test-evt-1", now = 110_000L, test = true))
+        // Even after minReminderGapMs, the already-shown chg-evt-1 must remain deduplicated
+        assertEquals(
+            AlertDecision.DUPLICATE_EVENT,
+            AlertDeliveryPolicy.evaluateThreshold(state, "cycle-a", 12L, "chg-evt-1", 200_000L, 200_000L),
+        )
     }
 
     @Test fun customMaxAgeMsAllowsDozeDelayedDirectPollAlert() {

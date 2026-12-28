@@ -25,9 +25,13 @@ fun canScheduleExactAlarms(context: Context): Boolean =
 
 fun areChargeNotificationsReady(context: Context): Boolean {
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-    val manager = context.getSystemService(NotificationManager::class.java)
-    val channel = manager.getNotificationChannel(NotificationChannels.ALERTS)
-    return channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+    val importance = chargeChannelImportance(context)
+    return importance == null || importance >= NotificationManager.IMPORTANCE_HIGH
+}
+
+fun chargeChannelImportance(context: Context): Int? {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+    return manager.getNotificationChannel(NotificationChannels.ALERTS)?.importance
 }
 
 fun isSilentMode(context: Context): Boolean {
@@ -110,6 +114,12 @@ fun openStartupManager(context: Context) {
             ComponentName(
                 "com.hihonor.systemmanager",
                 "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+            ),
+        ),
+        Intent().setComponent(
+            ComponentName(
+                "com.hihonor.systemmanager",
+                "com.hihonor.systemmanager.appcontrol.activity.StartupAppControlActivity",
             ),
         ),
         Intent().setComponent(

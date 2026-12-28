@@ -370,8 +370,8 @@
     <string name="diag_poll_none">云端拉取：尚未拉取</string>
     <string name="diag_poll_err">云端拉取失败：%1$s</string>
     <string name="diag_alert_outcome">最近提醒判定：%1$s（%2$s）</string>
-    <string name="diag_worker_upgrade_needed">检测到你的 Cloudflare Worker 仍为旧版协议 v%1$d，免 Firebase 直连通知必须升级 Worker 到 v3 才能下发提醒。</string>
-    <string name="diag_btn_upgrade_worker">一键升级 Worker 到 v3</string>
+    <string name="diag_worker_upgrade_needed">检测到你的 Cloudflare Worker 仍为旧版协议 v%1$d，建议点下方一键升级到 Worker v4（独立 KV 提醒存储，彻底杜绝并发覆盖与漏报）。</string>
+    <string name="diag_btn_upgrade_worker">一键升级 Worker 到 v4</string>
 
     <!-- v2.4.0 一键跳转系统权限中心 -->
     <string name="perm_shortcuts_title">一键直达手机系统设置</string>
@@ -402,4 +402,30 @@
     <string name="banner_peer_reached_title">%1$s 已充至 %2$d%%</string>
     <string name="banner_peer_reached_body">已达到设定的 %1$d%% 阈值，请及时拔掉电源防止过充。</string>
     <string name="banner_btn_mute_cycle">静音本次</string>
+
+    <!-- v2.6.0 强提醒响铃、持久化事件时间线与一键全链路自检 -->
+    <string name="alarm_override_title">强提醒闹钟铃声（穿透静音模式）</string>
+    <string name="alarm_override_desc">达到阈值时通过系统闹钟通道播放 3.5 秒提示音并强震动，手机开静音也能清晰听到提醒（拔电自动停止）。</string>
+    <string name="diag_bg_sync_ok">最近后台息屏同步：%1$s</string>
+    <string name="diag_bg_sync_none">最近后台息屏同步：等待首次后台周期</string>
+    <string name="diag_timeline_title">持久化事件时间线（杀后台不丢失）</string>
+    <string name="diag_timeline_empty">暂无后台事件记录</string>
+    <string name="diag_timeline_copy">复制完整诊断</string>
+    <string name="diag_timeline_clear">清空</string>
+    <string name="msg_diag_copied">已复制设备状态与事件时间线</string>
+    <string name="diag_btn_self_test">一键端到端提醒自检（4 步）</string>
+    <string name="diag_btn_self_testing">正在执行 4 步全链路自检…</string>
+    <string name="selftest_step_worker">1. 云端 Worker 协议检查</string>
+    <string name="selftest_step_upload">2. 鉴权与电量上报检查</string>
+    <string name="selftest_step_alert">3. 跨设备提醒下发与回拉</string>
+    <string name="selftest_step_channel">4. 本机 v2 通道横幅与响铃</string>
+    <string name="selftest_pass_worker">协议 v%1$d · %2$dms</string>
+    <string name="selftest_warn_worker_legacy">旧版协议 v%1$d（建议升级到 v4）</string>
+    <string name="selftest_pass_upload">上报成功 %1$d%% · %2$dms</string>
+    <string name="selftest_pass_alert_fcm">FCM 推送 %1$d 台 · 拉取正常</string>
+    <string name="selftest_pass_alert_direct">直连排队 %1$d 台 · 拉取正常</string>
+    <string name="selftest_warn_alert_no_peers">提醒接口正常（当前无其他配对设备）</string>
+    <string name="selftest_pass_channel">v2 通道正常（横幅级）· 已触发本机响铃</string>
+    <string name="selftest_fail_channel">通知被拦截或横幅降级，请点上方「提醒通道横幅」</string>
+    <string name="msg_test_alert_received">已收到跨设备测试提醒！</string>
 </resources>

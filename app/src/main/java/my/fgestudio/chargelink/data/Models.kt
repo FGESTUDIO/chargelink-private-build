@@ -56,7 +56,7 @@ data class RoomStatus(
     val protocolVersion: Int = 1,
     val pairingExpiresAt: Long = 0L,
     val pairLocked: Boolean = false,
-    val serverNow: Long = System.currentTimeMillis(),
+    val serverNow: Long = 0L,
 )
 
 enum class ChargeSource {
@@ -71,6 +71,8 @@ data class BatterySnapshot(
     val charging: Boolean,
     val chargeSource: ChargeSource = if (charging) ChargeSource.AC else ChargeSource.NONE,
     val temperatureC: Float? = null,
+    val plugged: Int = 0,
+    val status: Int = 0,
 )
 
 data class AlertResult(

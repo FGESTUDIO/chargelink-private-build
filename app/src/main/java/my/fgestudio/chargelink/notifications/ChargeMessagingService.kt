@@ -5,6 +5,7 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.withLock
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
@@ -88,8 +89,10 @@ class ChargeMessagingService : FirebaseMessagingService() {
         }
         runBlocking(Dispatchers.IO) {
             withTimeoutOrNull(6_000L) {
-                BackendClient.from(preferences, requestTimeoutMs = 3_500)
-                    .updateDevice(preferences, battery = safeBattery)
+                MonitorRuntime.syncMutex.withLock {
+                    BackendClient.from(preferences, requestTimeoutMs = 3_500)
+                        .updateDevice(preferences, battery = safeBattery)
+                }
             }
         }
     }

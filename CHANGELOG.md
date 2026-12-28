@@ -2,6 +2,27 @@
 
 All notable changes to **ChargeLink** are documented in this file.
 
+## [2.6.0] - 2026-12-28
+
+Deep alert delivery overhaul informed by multi-agent adversarial audits across Android background monitoring, Honor MagicOS charging HAL behavior, notification channels, and Cloudflare Worker KV state.
+
+### Highlights
+- **Critical Notification & Alert Pipeline Root-Cause Fixes**:
+  - **Fixed Test-Alert Self-Cancellation**: Separated `ChargeAlertNotifier.testAlertId(sourceId)` from charging alert slots and gated `AlertDeliveryPolicy.stopped()` cancellation on `hadActiveCycle == true`, eliminating the `<1ms` same-pass test-notification cancellation when the sender was unplugged.
+  - **Unblocked Step-2 Repeat Fallback (`RoomAlertReconciler`)**: Stopped stale 15-minute `activeAlerts` (`DUPLICATE_EVENT` / `EXPIRED`) from blocking Step-2 fallback repeat reminders, added `@Synchronized` protection, and fixed legacy `serverNow` clock-skew handling.
+  - **Fresh Notification Channel (`charge_alerts_v2`) + Silent-Mode Alarm Chime Override**: Migrated away from the immutable v1 `charge_alerts` channel (deleting it cleanly on upgrade) so upgraded installs receive true `IMPORTANCE_HIGH` banners, sound, vibration (`VIBRATE` permission added), and lockscreen visibility; added a toggleable **Force Alarm Chime & Vibration** cue (`AudioAttributes.USAGE_ALARM`, 3.5s auto-stop) that alerts even when the phone is in Silent Mode, and tightened channel readiness checks to require `IMPORTANCE_HIGH`.
+  - **Eliminated Clock-Skew / Re-Plug Lockouts (`AlertDeliveryPolicy`)**: Brand-new non-closed `sessionId`s now recover cleanly from poisoned `stoppedRevision` values and bypass legacy 90s `KV_STOP_GRACE`; bounded `recentEventIds` prevents test alerts from clobbering charging event deduplication.
+- **Honor MagicOS & Background Survival Hardening**:
+  - **Fixed Honor Smart Charge / Trickle False Unplugging (`BatteryReader`)**: Kept `charging = true` whenever `EXTRA_PLUGGED != 0` (even if Honor MagicOS reports `BATTERY_STATUS_DISCHARGING` / `NOT_CHARGING` / `FULL` at 97%–100% while still physically plugged in), with cached fallback if sticky battery intent is null.
+  - **Unbreakable Watchdog + WorkManager Safety Net**: Added `ChargeLinkRecoveryWorker` (15-minute periodic + charging-triggered WorkManager recovery), retained strong handoff `WakeLock` references (preventing GC finalizer drops), armed the next watchdog alarm *before* network retries and in `finally`, stopped `!initialized` from cancelling the watchdog, added post-wake network retry for sleeping Wi-Fi radios, serialized all UI/Service/Watchdog/FCM uploads via process-wide `MonitorRuntime.syncMutex`, and added automatic `charging_cycle_stopped` session rotation.
+  - **IPv6 Fake-IP VPN Support & Bounded DNS Timeout**: Allowed Clash/Mihomo IPv6 Fake-IP prefixes alongside `198.18.0.0/15` and bounded DNS lookup timeouts in `BackendClient`.
+- **Cloudflare Worker Protocol v4 (`backend/src/worker.js` & `app/src/main/assets/worker.js`)**:
+  - Isolated threshold alerts (`alert:{code}:{deviceId}`, 15m TTL) and test alerts (`testalert:{code}:{deviceId}`, 2m TTL) into dedicated KV keys so concurrent `updateDevice()` calls can never clobber `activeAlerts` and test alerts coexist with charging alerts.
+  - Persisted unplug state & cleared `alert:` keys *before* best-effort FCM stop pushes so FCM outages never leave Direct-Poll peers stuck at `charging: true`.
+- **Persistent Diagnostics & Automated End-to-End Test Suites**:
+  - Added **Persistent Event Timeline** (`DiagnosticTimeline`, survives OEM process kills, redacts secrets, 1-tap **Copy Diagnostics**) + separate background-wake timestamp + **1-Tap 4-Step End-to-End Alert Self-Test** inside Settings.
+  - Added full Android JVM end-to-end tests (`ChargeLinkEndToEndTest`, `LocalWorkerTestServer`, `BatteryReaderTest`, `DiagnosticTimelineTest`, expanded `AlertDeliveryPolicyTest`) and Worker v4 concurrency/edge-case tests (`worker-e2e-edge-cases.mjs`).
+
 ## [2.5.0] - 2026-12-27
 
 Major reliability, UX craft, and anti-freeze release (consolidating all `v2.0`–`v2.4` iterations).

@@ -7,20 +7,35 @@ import org.json.JSONArray
 import java.net.URI
 import java.util.UUID
 
-class AppPreferences(context: Context) {
+interface DeviceSessionStore {
+    val deviceId: String
+    val deviceName: String
+    val deviceIcon: String
+    val threshold: Int
+    val reminderIntervalMinutes: Int
+    val monitorEnabled: Boolean
+    val roomCode: String?
+    val authToken: String?
+    var chargeSessionId: String?
+    val pendingStoppedSessions: Set<String>
+    fun nextStatusRevision(): Long
+    fun acknowledgeStops(sessions: Set<String>)
+}
+
+class AppPreferences(context: Context) : DeviceSessionStore {
     private val appContext = context.applicationContext
     private val values = appContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
-    val deviceId: String
+    override val deviceId: String
         get() = values.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
             values.edit().putString(KEY_DEVICE_ID, it).apply()
         }
 
-    var deviceName: String
+    override var deviceName: String
         get() = values.getString(KEY_DEVICE_NAME, null)?.takeIf { it.isNotBlank() } ?: defaultDeviceName()
         set(value) = values.edit().putString(KEY_DEVICE_NAME, value.trim().take(32)).apply()
 
-    var deviceIcon: String
+    override var deviceIcon: String
         get() = values.getString(KEY_DEVICE_ICON, null) ?: defaultDeviceIcon()
         set(value) = values.edit().putString(KEY_DEVICE_ICON, value).apply()
 
@@ -61,14 +76,23 @@ class AppPreferences(context: Context) {
         get() = values.getBoolean(KEY_AGGRESSIVE_WAKE, defaultAggressiveWake())
         set(value) = values.edit().putBoolean(KEY_AGGRESSIVE_WAKE, value).apply()
 
+    /** Plays a brief alarm-stream chime + strong vibration on threshold alerts even in Silent Mode. */
+    var alarmOverrideEnabled: Boolean
+        get() = values.getBoolean(KEY_ALARM_OVERRIDE, true)
+        set(value) = values.edit().putBoolean(KEY_ALARM_OVERRIDE, value).apply()
+
+    var lastReminderSentWallMs: Long
+        get() = synchronized(revisionLock) { values.getLong(KEY_LAST_REMINDER_WALL_MS, 0L) }
+        set(value) = synchronized(revisionLock) { values.edit().putLong(KEY_LAST_REMINDER_WALL_MS, value).apply() }
+
     val isBackendConfigured: Boolean
         get() = isValidBackendUrl(backendUrl)
 
-    var threshold: Int
+    override var threshold: Int
         get() = values.getInt(KEY_THRESHOLD, 95).coerceIn(50, 100)
         set(value) = values.edit().putInt(KEY_THRESHOLD, value.coerceIn(50, 100)).apply()
 
-    var reminderIntervalMinutes: Int
+    override var reminderIntervalMinutes: Int
         get() = values.getInt(KEY_REMINDER_INTERVAL_MIN, 1).coerceIn(1, 15)
         set(value) = values.edit().putInt(KEY_REMINDER_INTERVAL_MIN, value.coerceIn(1, 15)).apply()
 
@@ -76,15 +100,15 @@ class AppPreferences(context: Context) {
         get() = values.getString(KEY_THEME_MODE, THEME_SYSTEM) ?: THEME_SYSTEM
         set(value) = values.edit().putString(KEY_THEME_MODE, value).apply()
 
-    var monitorEnabled: Boolean
+    override var monitorEnabled: Boolean
         get() = values.getBoolean(KEY_MONITOR_ENABLED, true)
         set(value) = values.edit().putBoolean(KEY_MONITOR_ENABLED, value).apply()
 
-    var roomCode: String?
+    override var roomCode: String?
         get() = values.getString(KEY_ROOM_CODE, null)
         private set(value) = values.edit().putString(KEY_ROOM_CODE, value).apply()
 
-    var authToken: String?
+    override var authToken: String?
         get() {
             val stored = values.getString(KEY_AUTH_TOKEN, null) ?: return null
             val plain = SecureSecretStore.decrypt(stored)?.let(::sanitizeHeaderValue)?.takeIf { it.isNotBlank() }
@@ -102,37 +126,40 @@ class AppPreferences(context: Context) {
             values.edit().putString(KEY_AUTH_TOKEN, encoded).apply()
         }
 
-    var chargeSessionId: String?
-        get() = values.getString(KEY_CHARGE_SESSION, null)
-        set(value) = values.edit().putString(KEY_CHARGE_SESSION, value).apply()
+    override var chargeSessionId: String?
+        get() = synchronized(revisionLock) { values.getString(KEY_CHARGE_SESSION, null) }
+        set(value) = synchronized(revisionLock) { values.edit().putString(KEY_CHARGE_SESSION, value).apply() }
 
     var alertSentForSession: Boolean
         get() = values.getBoolean(KEY_ALERT_SENT, false)
         set(value) = values.edit().putBoolean(KEY_ALERT_SENT, value).apply()
 
-    var pendingStoppedSessions: Set<String>
+    override var pendingStoppedSessions: Set<String>
         get() = synchronized(revisionLock) { readOrderedStoppedSessions().toSet() }
         set(value) = synchronized(revisionLock) { writeOrderedStoppedSessions(value.toList().takeLast(8)) }
 
-    fun nextStatusRevision(): Long = synchronized(revisionLock) {
+    override fun nextStatusRevision(): Long = synchronized(revisionLock) {
         val revision = maxOf(System.currentTimeMillis(), values.getLong(KEY_STATUS_REVISION, 0L) + 1L)
         values.edit().putLong(KEY_STATUS_REVISION, revision).apply()
         revision
     }
 
-    fun acknowledgeStops(sessions: Set<String>) = synchronized(revisionLock) {
+    override fun acknowledgeStops(sessions: Set<String>) = synchronized(revisionLock) {
         if (sessions.isEmpty()) return@synchronized
         val remaining = readOrderedStoppedSessions().filterNot { it in sessions }
         writeOrderedStoppedSessions(remaining)
     }
 
     fun endChargingSession() = synchronized(revisionLock) {
-        chargeSessionId?.let { id ->
+        values.getString(KEY_CHARGE_SESSION, null)?.let { id ->
             val current = readOrderedStoppedSessions().filterNot { it == id } + id
             writeOrderedStoppedSessions(current.takeLast(8))
         }
-        chargeSessionId = null
-        alertSentForSession = false
+        values.edit()
+            .remove(KEY_CHARGE_SESSION)
+            .putLong(KEY_LAST_REMINDER_WALL_MS, 0L)
+            .putBoolean(KEY_ALERT_SENT, false)
+            .apply()
     }
 
     private fun readOrderedStoppedSessions(): List<String> {
@@ -231,6 +258,8 @@ class AppPreferences(context: Context) {
         private const val KEY_SERVER_ACCESS_KEY = "server_access_key"
         private const val KEY_SCREEN_SHIELD = "screen_shield_enabled"
         private const val KEY_AGGRESSIVE_WAKE = "aggressive_wake_enabled"
+        private const val KEY_ALARM_OVERRIDE = "alarm_override_enabled"
+        private const val KEY_LAST_REMINDER_WALL_MS = "last_reminder_sent_wall_ms"
         private const val KEY_THRESHOLD = "threshold"
         private const val KEY_REMINDER_INTERVAL_MIN = "reminder_interval_min"
         private const val KEY_THEME_MODE = "theme_mode"

@@ -72,6 +72,7 @@ import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import my.fgestudio.chargelink.BuildConfig
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.ApiResult
@@ -86,6 +87,7 @@ import my.fgestudio.chargelink.data.RoomStatus
 import my.fgestudio.chargelink.data.SecureSecretStore
 import my.fgestudio.chargelink.data.SetupQrCodec
 import my.fgestudio.chargelink.data.SetupQrDecodeResult
+import my.fgestudio.chargelink.monitor.DiagnosticLevel
 import my.fgestudio.chargelink.monitor.MonitorController
 import my.fgestudio.chargelink.monitor.MonitorRuntime
 import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
@@ -109,11 +111,16 @@ import my.fgestudio.chargelink.ui.screens.HomeScreen
 import my.fgestudio.chargelink.ui.screens.LicenseSheet
 import my.fgestudio.chargelink.ui.screens.OneClickDeployDialog
 import my.fgestudio.chargelink.ui.screens.QrShareDialog
+import my.fgestudio.chargelink.ui.screens.SelfTestStep
+import my.fgestudio.chargelink.ui.screens.SelfTestStepStatus
 import my.fgestudio.chargelink.ui.screens.ServerSetupDialog
 import my.fgestudio.chargelink.ui.screens.SettingsScreen
 import my.fgestudio.chargelink.ui.screens.SetupGuideSheet
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 @Composable
@@ -167,9 +174,13 @@ fun ChargeLinkApp(
 
     var monitorRunning by remember { mutableStateOf(MonitorRuntime.running) }
     val syncDiagnostics by MonitorRuntime.diagnostics.collectAsState()
+    val diagnosticTimeline by MonitorRuntime.timeline.collectAsState()
     var batteryOptimizationDisabled by remember { mutableStateOf(isBatteryOptimizationDisabled(context)) }
     var exactAlarmAllowed by remember { mutableStateOf(canScheduleExactAlarms(context)) }
     var aggressiveWakeEnabled by remember { mutableStateOf(preferences.aggressiveWakeEnabled) }
+    var alarmOverrideEnabled by remember { mutableStateOf(preferences.alarmOverrideEnabled) }
+    var selfTestSteps by remember { mutableStateOf<List<SelfTestStep>>(emptyList()) }
+    var selfTestBusy by remember { mutableStateOf(false) }
     val mutedBannerCycles = remember { mutableStateMapOf<String, Boolean>() }
     var chargeNotificationsReady by remember { mutableStateOf(areChargeNotificationsReady(context)) }
     var silentMode by remember { mutableStateOf(isSilentMode(context)) }
@@ -190,10 +201,145 @@ fun ChargeLinkApp(
         }
     }
 
+    /** Serializes every UI upload with BatteryMonitorService so observedAt & sessionId never race. */
+    suspend fun syncDeviceSerialized(snapshot: BatterySnapshot): ApiResult<Unit> =
+        MonitorRuntime.syncMutex.withLock {
+            if (snapshot.charging && preferences.chargeSessionId == null) {
+                preferences.chargeSessionId = UUID.randomUUID().toString()
+            } else if (!snapshot.charging && preferences.chargeSessionId != null) {
+                preferences.endChargingSession()
+            }
+            backend().updateDevice(preferences, battery = snapshot)
+        }
+
     fun showMessage(text: String, error: Boolean = false) {
         message = text
         messageIsError = error
         messageId += 1
+    }
+
+    fun copyDiagnosticReport() {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val importance = chargeChannelImportance(context)
+        val header = buildString {
+            appendLine("ChargeLink v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) Diagnostics")
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Mode: ${if (BuildConfig.FIREBASE_CONFIGURED) "FCM" else "Direct-Poll"} · Worker v${syncDiagnostics.lastProtocolVersion}")
+            appendLine("Monitor: enabled=$monitoring running=$monitorRunning wake=${syncDiagnostics.wakeEngineMode} keepAlive=${syncDiagnostics.chargingKeepAliveActive}")
+            appendLine("Perms: notifReady=$chargeNotificationsReady chImp=$importance silent=$silentMode alarmOverride=$alarmOverrideEnabled exactAlarm=$exactAlarmAllowed batteryOptOff=$batteryOptimizationDisabled")
+            appendLine("LastUpload: ${syncDiagnostics.lastUploadLevel}% chg=${syncDiagnostics.lastUploadCharging} err=${syncDiagnostics.lastUploadError ?: "none"}")
+            appendLine("LastPoll: alerts=${syncDiagnostics.lastActiveAlertCount} err=${syncDiagnostics.lastPollError ?: "none"} lastOutcome=${syncDiagnostics.lastAlertOutcome ?: "none"}")
+            appendLine("--- Event Timeline (${diagnosticTimeline.size}) ---")
+            diagnosticTimeline.forEach { ev ->
+                appendLine("${fmt.format(Date(ev.timestampMs))} [${ev.level}] [${ev.category}] ${ev.summary}")
+            }
+        }
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("ChargeLink Diagnostics", header))
+        showMessage(context.getString(R.string.msg_diag_copied))
+    }
+
+    fun runEndToEndSelfTest() {
+        if (selfTestBusy || !paired || !serverConfigured) return
+        selfTestBusy = true
+        val t1 = context.getString(R.string.selftest_step_worker)
+        val t2 = context.getString(R.string.selftest_step_upload)
+        val t3 = context.getString(R.string.selftest_step_alert)
+        val t4 = context.getString(R.string.selftest_step_channel)
+        selfTestSteps = listOf(
+            SelfTestStep(t1, "...", SelfTestStepStatus.RUNNING),
+            SelfTestStep(t2, "", SelfTestStepStatus.RUNNING),
+            SelfTestStep(t3, "", SelfTestStepStatus.RUNNING),
+            SelfTestStep(t4, "", SelfTestStepStatus.RUNNING),
+        )
+        scope.launch {
+            try {
+                // Step 1: Worker Health & Protocol
+                val start1 = System.currentTimeMillis()
+                val health = backend().checkHealth()
+                val ms1 = (System.currentTimeMillis() - start1).coerceAtLeast(1L)
+                val step1 = when (health) {
+                    is ApiResult.Success -> if (health.value.protocolVersion >= 4) {
+                        SelfTestStep(t1, context.getString(R.string.selftest_pass_worker, health.value.protocolVersion, ms1), SelfTestStepStatus.PASS)
+                    } else {
+                        SelfTestStep(t1, context.getString(R.string.selftest_warn_worker_legacy, health.value.protocolVersion), SelfTestStepStatus.WARN)
+                    }
+                    is ApiResult.Error -> SelfTestStep(t1, localizeApiError(context, health), SelfTestStepStatus.FAIL)
+                }
+                selfTestSteps = listOf(step1, selfTestSteps[1], selfTestSteps[2], selfTestSteps[3])
+                MonitorRuntime.recordEvent("SELFTEST", if (step1.status == SelfTestStepStatus.FAIL) DiagnosticLevel.ERROR else DiagnosticLevel.OK, "Worker: ${step1.detail}")
+
+                // Step 2: Auth & KV Battery Upload
+                val start2 = System.currentTimeMillis()
+                val snap = liveSafeBattery()
+                val up = syncDeviceSerialized(snap)
+                val ms2 = (System.currentTimeMillis() - start2).coerceAtLeast(1L)
+                val step2 = when (up) {
+                    is ApiResult.Success -> {
+                        MonitorRuntime.recordUploadSuccess(snap.level, snap.charging)
+                        SelfTestStep(t2, context.getString(R.string.selftest_pass_upload, snap.level, ms2), SelfTestStepStatus.PASS)
+                    }
+                    is ApiResult.Error -> SelfTestStep(t2, localizeApiError(context, up), SelfTestStepStatus.FAIL)
+                }
+                selfTestSteps = listOf(step1, step2, selfTestSteps[2], selfTestSteps[3])
+
+                // Step 3: Cloud Alert Dispatch & Poll Round-Trip
+                val alertRes = MonitorRuntime.syncMutex.withLock {
+                    backend().sendThresholdAlert(preferences, snap, "test-selftest-${UUID.randomUUID()}")
+                }
+                val pollRes = backend().roomStatus(preferences)
+                val step3 = when {
+                    alertRes is ApiResult.Error -> SelfTestStep(t3, localizeApiError(context, alertRes), SelfTestStepStatus.FAIL)
+                    pollRes is ApiResult.Error -> SelfTestStep(t3, localizeApiError(context, pollRes), SelfTestStepStatus.FAIL)
+                    alertRes is ApiResult.Success && pollRes is ApiResult.Success -> {
+                        MonitorRuntime.recordPollSuccess(pollRes.value)
+                        when {
+                            alertRes.value.sent > 0 -> SelfTestStep(
+                                t3,
+                                context.getString(R.string.selftest_pass_alert_fcm, alertRes.value.sent),
+                                SelfTestStepStatus.PASS,
+                            )
+                            alertRes.value.queuedForPoll > 0 -> SelfTestStep(
+                                t3,
+                                context.getString(R.string.selftest_pass_alert_direct, alertRes.value.queuedForPoll),
+                                SelfTestStepStatus.PASS,
+                            )
+                            else -> SelfTestStep(
+                                t3,
+                                context.getString(R.string.selftest_warn_alert_no_peers),
+                                SelfTestStepStatus.WARN,
+                            )
+                        }
+                    }
+                    else -> SelfTestStep(t3, "Unexpected state", SelfTestStepStatus.FAIL)
+                }
+                selfTestSteps = listOf(step1, step2, step3, selfTestSteps[3])
+
+                // Step 4: Local Alert Channel v2 & Audible/Vibration Verification
+                val ready = areChargeNotificationsReady(context)
+                chargeNotificationsReady = ready
+                val step4 = if (ready) {
+                    ChargeAlertNotifier.show(
+                        context = context,
+                        title = context.getString(R.string.local_test_notif_title),
+                        body = context.getString(R.string.local_test_notif_body),
+                        notificationId = "local-selftest-notification".hashCode(),
+                        playAlarmCue = true,
+                    )
+                    SelfTestStep(t4, context.getString(R.string.selftest_pass_channel), SelfTestStepStatus.PASS)
+                } else {
+                    SelfTestStep(t4, context.getString(R.string.selftest_fail_channel), SelfTestStepStatus.FAIL)
+                }
+                selfTestSteps = listOf(step1, step2, step3, step4)
+                MonitorRuntime.recordEvent(
+                    "SELFTEST",
+                    if (listOf(step1, step2, step3, step4).any { it.status == SelfTestStepStatus.FAIL }) DiagnosticLevel.ERROR else DiagnosticLevel.OK,
+                    "Completed: ${step1.status}/${step2.status}/${step3.status}/${step4.status}",
+                )
+            } finally {
+                selfTestBusy = false
+            }
+        }
     }
 
     fun applyRemoteDevices(nextList: List<RemoteDevice>) {
@@ -383,8 +529,10 @@ fun ChargeLinkApp(
                     if (!preferences.isPaired || preferences.roomCode != currentRoom) return@launch
                     MonitorRuntime.recordPollSuccess(result.value)
                     val peers = applyRoomStatus(result.value)
-                    RoomAlertReconciler.reconcile(context, preferences, result.value)
-                    if (!silent && BuildConfig.FIREBASE_CONFIGURED && peers.isNotEmpty() && peers.none { it.pushReady }) {
+                    val reconciled = RoomAlertReconciler.reconcile(context, preferences, result.value)
+                    if (reconciled.shownTestAlert) {
+                        showMessage(context.getString(R.string.msg_test_alert_received))
+                    } else if (!silent && BuildConfig.FIREBASE_CONFIGURED && peers.isNotEmpty() && peers.none { it.pushReady }) {
                         showMessage(context.getString(R.string.msg_peer_push_not_ready), true)
                     }
                 }
@@ -413,7 +561,7 @@ fun ChargeLinkApp(
                 val previousIds = remoteDevices.map { it.id }.toSet()
                 val previousLastSeen = remoteDevices.associate { it.id to it.lastSeen }
                 val snap = liveSafeBattery()
-                when (val localUpdate = backend().updateDevice(preferences, battery = snap)) {
+                when (val localUpdate = syncDeviceSerialized(snap)) {
                     is ApiResult.Error -> {
                         MonitorRuntime.recordUploadError(localUpdate.code ?: localUpdate.message)
                         if (preferences.isPaired && preferences.roomCode == startRoom) {
@@ -457,7 +605,10 @@ fun ChargeLinkApp(
                             if (!preferences.isPaired || preferences.roomCode != startRoom) return@launch
                             MonitorRuntime.recordPollSuccess(status.value)
                             latestDevices = applyRoomStatus(status.value)
-                            RoomAlertReconciler.reconcile(context, preferences, status.value)
+                            val reconciled = RoomAlertReconciler.reconcile(context, preferences, status.value)
+                            if (reconciled.shownTestAlert) {
+                                showMessage(context.getString(R.string.msg_test_alert_received))
+                            }
                             remoteResponded = latestDevices.any { device ->
                                 device.id !in previousIds || device.lastSeen > (previousLastSeen[device.id] ?: 0L)
                             }
@@ -519,7 +670,7 @@ fun ChargeLinkApp(
                     runCatching { MonitorController.start(context, refreshConfig = true) }
                 }
                 val resumeBattery = liveSafeBattery()
-                when (val up = backend().updateDevice(preferences, battery = resumeBattery)) {
+                when (val up = syncDeviceSerialized(resumeBattery)) {
                     is ApiResult.Success -> MonitorRuntime.recordUploadSuccess(resumeBattery.level, resumeBattery.charging)
                     is ApiResult.Error -> MonitorRuntime.recordUploadError(up.code ?: up.message)
                 }
@@ -561,7 +712,10 @@ fun ChargeLinkApp(
                                 if (preferences.isPaired && preferences.roomCode == activeRoom) {
                                     MonitorRuntime.recordPollSuccess(result.value)
                                     applyRoomStatus(result.value)
-                                    RoomAlertReconciler.reconcile(context, preferences, result.value)
+                                    val reconciled = RoomAlertReconciler.reconcile(context, preferences, result.value)
+                                    if (reconciled.shownTestAlert) {
+                                        showMessage(context.getString(R.string.msg_test_alert_received))
+                                    }
                                 }
                             }
                             is ApiResult.Error -> {
@@ -819,10 +973,7 @@ fun ChargeLinkApp(
                                         MonitorController.stop(context)
                                         if (paired && serverConfigured) {
                                             scope.launch {
-                                                backend().updateDevice(
-                                                    preferences = preferences,
-                                                    battery = liveSafeBattery().copy(charging = false),
-                                                )
+                                                syncDeviceSerialized(liveSafeBattery().copy(charging = false))
                                             }
                                         }
                                     }
@@ -834,7 +985,7 @@ fun ChargeLinkApp(
                                 if (monitoring && paired && serverConfigured) {
                                     runCatching { MonitorController.start(context, refreshConfig = true) }
                                 } else if (paired && serverConfigured) {
-                                    scope.launch { backend().updateDevice(preferences, battery = liveSafeBattery()) }
+                                    scope.launch { syncDeviceSerialized(liveSafeBattery()) }
                                 }
                             },
                             onReminderIntervalChange = { minutes ->
@@ -944,11 +1095,13 @@ fun ChargeLinkApp(
                             scope.launch {
                                 try {
                                     when (
-                                        val result = backend().sendThresholdAlert(
-                                            preferences,
-                                            liveSafeBattery(),
-                                            "test-${UUID.randomUUID()}",
-                                        )
+                                        val result = MonitorRuntime.syncMutex.withLock {
+                                            backend().sendThresholdAlert(
+                                                preferences,
+                                                liveSafeBattery(),
+                                                "test-${UUID.randomUUID()}",
+                                            )
+                                        }
                                     ) {
                                         is ApiResult.Success -> {
                                             when {
@@ -988,10 +1141,14 @@ fun ChargeLinkApp(
                         batteryOptimizationDisabled = batteryOptimizationDisabled,
                         exactAlarmAllowed = exactAlarmAllowed,
                         aggressiveWakeEnabled = aggressiveWakeEnabled,
+                        alarmOverrideEnabled = alarmOverrideEnabled,
                         chargeNotificationsReady = chargeNotificationsReady,
                         silentMode = silentMode,
                         restrictiveOem = restrictiveOem,
                         syncDiagnostics = syncDiagnostics,
+                        diagnosticTimeline = diagnosticTimeline,
+                        selfTestSteps = selfTestSteps,
+                        selfTestBusy = selfTestBusy,
                         syncBusy = refreshing,
                         nowMs = nowMs,
                         animateEntrance = shouldAnimateEntrance,
@@ -1011,7 +1168,7 @@ fun ChargeLinkApp(
                                 deviceNameDraft = cleaned
                                 if (paired && serverConfigured) {
                                     scope.launch {
-                                        when (val res = backend().updateDevice(preferences, battery = liveSafeBattery())) {
+                                        when (val res = syncDeviceSerialized(liveSafeBattery())) {
                                             is ApiResult.Error -> showMessage(
                                                 context.getString(
                                                     R.string.msg_name_saved_sync_failed,
@@ -1031,7 +1188,7 @@ fun ChargeLinkApp(
                             deviceIcon = nextIcon
                             preferences.deviceIcon = nextIcon
                             if (paired && serverConfigured) {
-                                scope.launch { backend().updateDevice(preferences, battery = liveSafeBattery()) }
+                                scope.launch { syncDeviceSerialized(liveSafeBattery()) }
                             }
                         },
                         onThemeModeChange = onThemeModeChange,
@@ -1043,7 +1200,14 @@ fun ChargeLinkApp(
                                 runCatching { MonitorController.start(context, refreshConfig = true) }
                             }
                         },
+                        onAlarmOverrideChange = { enabled ->
+                            alarmOverrideEnabled = enabled
+                            preferences.alarmOverrideEnabled = enabled
+                        },
                         onSyncCheckNow = { refreshConnectedDevices() },
+                        onRunSelfTest = { runEndToEndSelfTest() },
+                        onCopyDiagnostics = { copyDiagnosticReport() },
+                        onClearTimeline = { MonitorRuntime.clearTimeline() },
                         onRestartMonitor = {
                             runCatching { MonitorController.start(context, refreshConfig = true) }
                                 .onSuccess { showMessage(context.getString(R.string.msg_monitor_restarting)) }
@@ -1064,6 +1228,7 @@ fun ChargeLinkApp(
                                 title = context.getString(R.string.local_test_notif_title),
                                 body = context.getString(R.string.local_test_notif_body),
                                 notificationId = "local-notification-test".hashCode(),
+                                playAlarmCue = true,
                             )
                             showMessage(context.getString(R.string.msg_local_test_sent))
                         },

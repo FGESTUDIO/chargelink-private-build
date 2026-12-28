@@ -7,7 +7,9 @@ const MAX_DEVICES = 5;
 const MAX_BODY_BYTES = 16_384;
 const MAX_RECENT_EVENTS = 12;
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-const PROTOCOL_VERSION = 3;
+const PROTOCOL_VERSION = 4;
+const ALERT_TTL_SECONDS = 15 * 60;
+const TEST_ALERT_TTL_SECONDS = 2 * 60;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_ROOM_CREATE = 15;
@@ -305,11 +307,13 @@ async function getRoom(request, env, rawCode) {
 
   const entries = await Promise.all(
     Object.values(room.devices).map(async (device) => {
-      const [state, push] = await Promise.all([
+      const [state, push, thresholdAlert, testAlert] = await Promise.all([
         loadDeviceState(env, code, device),
         loadPushRegistration(env, code, device),
+        loadAlertRecord(env, alertKey(code, device.id)),
+        loadAlertRecord(env, testAlertKey(code, device.id)),
       ]);
-      return { device, state, push };
+      return { device, state, push, thresholdAlert, testAlert };
     }),
   );
 
@@ -318,30 +322,54 @@ async function getRoom(request, env, rawCode) {
   );
 
   // Direct-poll alert feed for clients without Firebase FCM (e.g. open-source public APK).
-  // Do NOT drop activeAlert just because a later charging update bumped state.observedAt (e.g. 95% -> 96%)!
+  // Threshold alerts and test alerts live in dedicated KV keys so updateDevice() can never clobber them.
   const activeAlerts = [];
-  for (const { device, state } of entries) {
+  for (const { device, state, thresholdAlert, testAlert } of entries) {
     if (device.id === caller.id) continue;
-    const alert = state.activeAlert;
-    if (!alert || typeof alert.eventId !== "string") continue;
-    const maxAgeMs = alert.testAlert ? 2 * 60 * 1000 : 15 * 60 * 1000;
-    if (now - (alert.createdAt || 0) > maxAgeMs) continue;
-    if (!alert.testAlert) {
-      if (!state.charging) continue;
-      if ((state.batteryLevel ?? 0) < (state.threshold ?? 95)) continue;
-      if (alert.sessionId && state.sessionId && alert.sessionId !== state.sessionId) continue;
+
+    // 1. Threshold charging alert (prefer dedicated alertKey, fall back to legacy state.activeAlert during hot upgrade)
+    const liveThresholdAlert = thresholdAlert || (!state.activeAlert?.testAlert ? state.activeAlert : null);
+    if (liveThresholdAlert && typeof liveThresholdAlert.eventId === "string") {
+      const ageMs = now - (liveThresholdAlert.createdAt || 0);
+      const sessionMatches = !liveThresholdAlert.sessionId || !state.sessionId || liveThresholdAlert.sessionId === state.sessionId;
+      if (
+        ageMs <= ALERT_TTL_SECONDS * 1000 &&
+        state.charging &&
+        (state.batteryLevel ?? 0) >= (state.threshold ?? 95) &&
+        sessionMatches
+      ) {
+        activeAlerts.push({
+          eventId: liveThresholdAlert.eventId,
+          sourceDeviceId: device.id,
+          sourceDeviceName: liveThresholdAlert.sourceDeviceName || state.name,
+          batteryLevel: Math.max(liveThresholdAlert.batteryLevel ?? 0, state.batteryLevel ?? 0),
+          threshold: state.threshold ?? liveThresholdAlert.threshold ?? 95,
+          sessionId: liveThresholdAlert.sessionId || state.sessionId || "",
+          observedAt: Math.max(liveThresholdAlert.observedAt || 0, state.observedAt || 0),
+          testAlert: false,
+          createdAt: liveThresholdAlert.createdAt || 0,
+        });
+      }
     }
-    activeAlerts.push({
-      eventId: alert.eventId,
-      sourceDeviceId: device.id,
-      sourceDeviceName: alert.sourceDeviceName || state.name,
-      batteryLevel: Math.max(alert.batteryLevel ?? 0, state.batteryLevel ?? 0),
-      threshold: state.threshold ?? alert.threshold ?? 95,
-      sessionId: alert.sessionId || state.sessionId || "",
-      observedAt: Math.max(alert.observedAt || 0, state.observedAt || 0),
-      testAlert: Boolean(alert.testAlert),
-      createdAt: alert.createdAt || 0,
-    });
+
+    // 2. Test alert (dedicated testAlertKey so it can coexist with charging alerts and never be clobbered by idle updates)
+    const liveTestAlert = testAlert || (state.activeAlert?.testAlert ? state.activeAlert : null);
+    if (liveTestAlert && typeof liveTestAlert.eventId === "string") {
+      const ageMs = now - (liveTestAlert.createdAt || 0);
+      if (ageMs <= TEST_ALERT_TTL_SECONDS * 1000) {
+        activeAlerts.push({
+          eventId: liveTestAlert.eventId,
+          sourceDeviceId: device.id,
+          sourceDeviceName: liveTestAlert.sourceDeviceName || state.name,
+          batteryLevel: liveTestAlert.batteryLevel ?? state.batteryLevel ?? 0,
+          threshold: liveTestAlert.threshold ?? state.threshold ?? 95,
+          sessionId: liveTestAlert.sessionId || "",
+          observedAt: liveTestAlert.observedAt || 0,
+          testAlert: true,
+          createdAt: liveTestAlert.createdAt || 0,
+        });
+      }
+    }
   }
 
   return json({
@@ -399,6 +427,7 @@ async function updateDevice(request, env) {
     await savePushToken(env, room.code, device.id, fcmToken, platform);
   }
 
+  let shouldDeleteThresholdAlert = false;
   let nextState = null;
   if (observedAt >= (previous.observedAt || 0)) {
     nextState = {
@@ -420,23 +449,33 @@ async function updateDevice(request, env) {
     if (sessionId !== undefined) nextState.sessionId = sessionId;
     if (ending || !nextState.charging) {
       nextState.sessionId = null;
-      if (!previous.activeAlert?.testAlert) {
-        nextState.activeAlert = null;
-      }
+      nextState.activeAlert = null;
+      shouldDeleteThresholdAlert = true;
+    } else if (nextState.batteryLevel < nextState.threshold) {
+      nextState.activeAlert = null;
+      shouldDeleteThresholdAlert = true;
     } else if (
-      nextState.activeAlert &&
-      !nextState.activeAlert.testAlert &&
-      (nextState.batteryLevel < nextState.threshold ||
-        (nextState.sessionId && nextState.activeAlert.sessionId && nextState.sessionId !== nextState.activeAlert.sessionId))
+      nextState.sessionId &&
+      previous.sessionId &&
+      nextState.sessionId !== previous.sessionId
     ) {
       nextState.activeAlert = null;
+      shouldDeleteThresholdAlert = true;
     }
     if (typeof body.protocolVersion === "number" && body.protocolVersion >= 2) {
       nextState.protocolVersion = Math.min(PROTOCOL_VERSION, Math.floor(body.protocolVersion));
     }
   }
 
-  // Deliver stop pushes before finalizing charging=false state so a transient 502 retry still sees currentStop.
+  // Persist state & clear threshold alert key BEFORE best-effort FCM stop pushes so an FCM 502 never leaves
+  // Direct-Poll peers seeing charging=true or stale activeAlerts.
+  if (nextState) {
+    await saveDeviceState(env, room.code, nextState);
+  }
+  if (shouldDeleteThresholdAlert) {
+    await env.CHARGE_ROOMS.delete(alertKey(room.code, device.id));
+  }
+
   if (stopped.size > 0 || currentStop) {
     const stopList = stopped.size ? [...stopped] : [""];
     const stopResults = await Promise.allSettled(
@@ -454,9 +493,6 @@ async function updateDevice(request, env) {
     }
   }
 
-  if (nextState) {
-    await saveDeviceState(env, room.code, nextState);
-  }
   await touchRoomIfAging(env, room);
   return json({ ok: true });
 }
@@ -511,18 +547,21 @@ async function handleShortcutBattery(request, env) {
         observedAt: String(observedAt),
       });
     }
-    await saveDeviceState(env, code, {
-      ...previous,
-      name,
-      platform: previous.platform || "ios",
-      batteryLevel: level,
-      threshold,
-      charging: false,
-      sessionId: null,
-      activeAlert: null,
-      observedAt,
-      lastSeen: now,
-    });
+    await Promise.all([
+      saveDeviceState(env, code, {
+        ...previous,
+        name,
+        platform: previous.platform || "ios",
+        batteryLevel: level,
+        threshold,
+        charging: false,
+        sessionId: null,
+        activeAlert: null,
+        observedAt,
+        lastSeen: now,
+      }),
+      env.CHARGE_ROOMS.delete(alertKey(code, device.id)),
+    ]);
     return json({ ok: true, action: "stopped", sent: stopSent });
   }
 
@@ -544,10 +583,11 @@ async function handleShortcutBattery(request, env) {
   };
 
   if (level < threshold) {
-    if (updatedState.activeAlert && !updatedState.activeAlert.testAlert) {
-      updatedState.activeAlert = null;
-    }
-    await saveDeviceState(env, code, updatedState);
+    updatedState.activeAlert = null;
+    await Promise.all([
+      saveDeviceState(env, code, updatedState),
+      env.CHARGE_ROOMS.delete(alertKey(code, device.id)),
+    ]);
     return json({ ok: true, action: "updated", sent: 0 });
   }
 
@@ -613,6 +653,8 @@ async function leaveRoom(request, env) {
   await Promise.all([
     env.CHARGE_ROOMS.delete(pushTokenKey(code, device.id)),
     env.CHARGE_ROOMS.delete(stateKey(code, device.id)),
+    env.CHARGE_ROOMS.delete(alertKey(code, device.id)),
+    env.CHARGE_ROOMS.delete(testAlertKey(code, device.id)),
   ]);
 
   // Best-effort cancel any active alert on remaining peers if this device left while charging.
@@ -659,6 +701,8 @@ async function removeDevice(request, env) {
   await Promise.all([
     env.CHARGE_ROOMS.delete(pushTokenKey(code, targetId)),
     env.CHARGE_ROOMS.delete(stateKey(code, targetId)),
+    env.CHARGE_ROOMS.delete(alertKey(code, targetId)),
+    env.CHARGE_ROOMS.delete(testAlertKey(code, targetId)),
   ]);
 
   if (targetState.charging) {
@@ -865,11 +909,16 @@ async function mergeChargingAlertState(env, code, source, patch) {
     : recent;
 
   if (patch.testAlert) {
-    await saveDeviceState(env, code, {
-      ...latest,
-      recentEventIds: nextEvents,
-      activeAlert: patch.activeAlert ?? latest.activeAlert ?? null,
-    });
+    const writes = [
+      saveDeviceState(env, code, {
+        ...latest,
+        recentEventIds: nextEvents,
+      }),
+    ];
+    if (patch.activeAlert) {
+      writes.push(saveAlertRecord(env, testAlertKey(code, source.id), patch.activeAlert, TEST_ALERT_TTL_SECONDS));
+    }
+    await Promise.all(writes);
     return;
   }
 
@@ -883,32 +932,30 @@ async function mergeChargingAlertState(env, code, source, patch) {
     ? (patch.observedAt >= latestObserved || sameActiveSession)
     : patch.observedAt > latestObserved;
   if (cycleStopped || !isNewer) {
-    // Only persist dedup eventId; preserve a newer active session's alert if present.
-    const preserveNewerAlert = Boolean(
-      latest.charging &&
-      latest.activeAlert &&
-      (!patch.sessionId || latest.activeAlert.sessionId !== patch.sessionId),
-    );
     await saveDeviceState(env, code, {
       ...latest,
       recentEventIds: nextEvents,
-      activeAlert: preserveNewerAlert ? latest.activeAlert : null,
     });
     return;
   }
 
-  await saveDeviceState(env, code, {
-    ...latest,
-    name: patch.name,
-    batteryLevel: sameActiveSession ? Math.max(latest.batteryLevel ?? 0, patch.batteryLevel) : patch.batteryLevel,
-    threshold: patch.threshold,
-    charging: true,
-    observedAt: Math.max(latestObserved, patch.observedAt),
-    sessionId: patch.sessionId,
-    lastSeen: Date.now(),
-    recentEventIds: nextEvents,
-    activeAlert: patch.activeAlert ?? latest.activeAlert ?? null,
-  });
+  const writes = [
+    saveDeviceState(env, code, {
+      ...latest,
+      name: patch.name,
+      batteryLevel: sameActiveSession ? Math.max(latest.batteryLevel ?? 0, patch.batteryLevel) : patch.batteryLevel,
+      threshold: patch.threshold,
+      charging: true,
+      observedAt: Math.max(latestObserved, patch.observedAt),
+      sessionId: patch.sessionId,
+      lastSeen: Date.now(),
+      recentEventIds: nextEvents,
+    }),
+  ];
+  if (patch.activeAlert) {
+    writes.push(saveAlertRecord(env, alertKey(code, source.id), patch.activeAlert, ALERT_TTL_SECONDS));
+  }
+  await Promise.all(writes);
 }
 
 async function requestStatusRefresh(request, env) {
@@ -1420,7 +1467,24 @@ function stoppedSessions(value) {
 
 function stateKey(code, deviceId) { return `state:${code}:${deviceId}`; }
 function stopKey(code, deviceId, sessionId) { return `stop:${code}:${deviceId}:${sessionId}`; }
+function alertKey(code, deviceId) { return `alert:${code}:${deviceId}`; }
+function testAlertKey(code, deviceId) { return `testalert:${code}:${deviceId}`; }
 function inviteKey(code) { return `invite:${code}`; }
+
+async function loadAlertRecord(env, key) {
+  const raw = await env.CHARGE_ROOMS.get(key);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveAlertRecord(env, key, record, ttlSeconds) {
+  await env.CHARGE_ROOMS.put(key, JSON.stringify(record), { expirationTtl: ttlSeconds });
+}
 
 async function savePushToken(env, code, deviceId, token, platform = "android") {
   await env.CHARGE_ROOMS.put(

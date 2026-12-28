@@ -1,6 +1,5 @@
 package my.fgestudio.chargelink.data
 
-import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -11,22 +10,43 @@ import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.coroutines.resume
 
-class BackendClient(
+class BackendClient internal constructor(
     baseUrl: String,
     private val accessKey: String = "",
     private val requestTimeoutMs: Int = 8_000,
+    private val allowLoopbackForTest: Boolean = false,
 ) {
-    private val normalizedBaseUrl: String = AppPreferences.normalizeBackendUrl(baseUrl)
+    constructor(
+        baseUrl: String,
+        accessKey: String = "",
+        requestTimeoutMs: Int = 8_000,
+    ) : this(baseUrl, accessKey, requestTimeoutMs, allowLoopbackForTest = false)
+
+    private val normalizedBaseUrl: String = if (allowLoopbackForTest) {
+        baseUrl.trim().trimEnd('/')
+    } else {
+        AppPreferences.normalizeBackendUrl(baseUrl)
+    }
 
     val isConfigured: Boolean
-        get() = AppPreferences.isValidBackendUrl(normalizedBaseUrl)
+        get() = if (allowLoopbackForTest) {
+            normalizedBaseUrl.startsWith("http://127.0.0.1:")
+        } else {
+            AppPreferences.isValidBackendUrl(normalizedBaseUrl)
+        }
 
     suspend fun checkHealth(): ApiResult<HealthStatus> = executeRequest(
         method = "GET",
         path = "/health",
+        requireJsonObject = true,
     ) { json ->
         HealthStatus(
             ok = json.optBoolean("ok", false),
@@ -50,6 +70,7 @@ class BackendClient(
             .put("deviceIcon", deviceIcon)
             .put("platform", "android"),
         includeAccessKey = true,
+        requireJsonObject = true,
     ) { json ->
         PairingResult(
             roomCode = json.getString("roomCode"),
@@ -74,6 +95,7 @@ class BackendClient(
             .put("deviceIcon", deviceIcon)
             .put("platform", "android"),
         includeAccessKey = true,
+        requireJsonObject = true,
     ) { json ->
         PairingResult(
             roomCode = json.getString("roomCode"),
@@ -82,13 +104,14 @@ class BackendClient(
         )
     }
 
-    suspend fun createInvite(preferences: AppPreferences): ApiResult<InviteCodeResult> = executeRequest(
+    suspend fun createInvite(preferences: DeviceSessionStore): ApiResult<InviteCodeResult> = executeRequest(
         method = "POST",
         path = "/v1/rooms/invite",
         body = JSONObject()
             .put("roomCode", preferences.roomCode)
             .put("deviceId", preferences.deviceId),
         token = preferences.authToken,
+        requireJsonObject = true,
     ) { json ->
         InviteCodeResult(
             inviteCode = json.getString("inviteCode"),
@@ -99,7 +122,7 @@ class BackendClient(
     }
 
     suspend fun updateDevice(
-        preferences: AppPreferences,
+        preferences: DeviceSessionStore,
         fcmToken: String? = null,
         battery: BatterySnapshot? = null,
         stoppedSessions: Set<String>? = null,
@@ -117,7 +140,7 @@ class BackendClient(
             .put("platform", "android")
             .put("threshold", preferences.threshold)
             .put("reminderIntervalMinutes", preferences.reminderIntervalMinutes)
-            .put("protocolVersion", 3)
+            .put("protocolVersion", 4)
             .put("monitorEnabled", preferences.monitorEnabled)
             .put("observedAt", preferences.nextStatusRevision())
         fcmToken?.let { body.put("fcmToken", it) }
@@ -140,7 +163,7 @@ class BackendClient(
     }
 
     suspend fun registerPushToken(
-        preferences: AppPreferences,
+        preferences: DeviceSessionStore,
         fcmToken: String,
     ): ApiResult<Unit> = executeRequest(
         method = "POST",
@@ -154,7 +177,7 @@ class BackendClient(
     ) { Unit }
 
     suspend fun sendThresholdAlert(
-        preferences: AppPreferences,
+        preferences: DeviceSessionStore,
         battery: BatterySnapshot,
         eventId: String,
     ): ApiResult<AlertResult> = executeRequest(
@@ -170,9 +193,10 @@ class BackendClient(
             .put("charging", battery.charging)
             .put("sessionId", preferences.chargeSessionId ?: JSONObject.NULL)
             .put("observedAt", preferences.nextStatusRevision())
-            .put("protocolVersion", 3)
+            .put("protocolVersion", 4)
             .put("testAlert", eventId.startsWith("test-")),
         token = preferences.authToken,
+        requireJsonObject = true,
     ) { json ->
         AlertResult(
             sent = json.optInt("sent", 0),
@@ -183,7 +207,7 @@ class BackendClient(
     }
 
     suspend fun requestStatusRefresh(
-        preferences: AppPreferences,
+        preferences: DeviceSessionStore,
         requestId: String,
     ): ApiResult<StatusRefreshResult> = executeRequest(
         method = "POST",
@@ -193,17 +217,20 @@ class BackendClient(
             .put("deviceId", preferences.deviceId)
             .put("requestId", requestId),
         token = preferences.authToken,
+        requireJsonObject = true,
     ) { json ->
         StatusRefreshResult(requested = json.optInt("requested", 0))
     }
 
-    suspend fun roomStatus(preferences: AppPreferences): ApiResult<RoomStatus> {
+    suspend fun roomStatus(preferences: DeviceSessionStore): ApiResult<RoomStatus> {
         val room = preferences.roomCode ?: return ApiResult.Error("Device is not paired", code = "NOT_PAIRED")
         val token = preferences.authToken ?: return ApiResult.Error("Device is not paired", code = "NOT_PAIRED")
+        val encodedRoom = URLEncoder.encode(room, "UTF-8").replace("+", "%20")
         return executeRequest(
             method = "GET",
-            path = "/v1/rooms/${Uri.encode(room)}",
+            path = "/v1/rooms/$encodedRoom",
             token = token,
+            requireJsonObject = true,
         ) { json ->
             val devicesJson = json.optJSONArray("devices") ?: JSONArray()
             val devices = buildList {
@@ -244,7 +271,8 @@ class BackendClient(
                             sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
                             observedAt = item.optLong("observedAt", 0L),
                             testAlert = item.optBoolean("testAlert", false),
-                            createdAt = item.optLong("createdAt", System.currentTimeMillis()),
+                            // Default to 0L (never local wall clock) so missing createdAt cannot trigger false EXPIRED under clock skew.
+                            createdAt = item.optLong("createdAt", 0L),
                         ),
                     )
                 }
@@ -256,12 +284,13 @@ class BackendClient(
                 protocolVersion = json.optInt("protocolVersion", 1),
                 pairingExpiresAt = json.optLong("pairingExpiresAt", 0L),
                 pairLocked = json.optBoolean("pairLocked", false),
-                serverNow = json.optLong("serverNow", System.currentTimeMillis()),
+                // Default to 0L so legacy Workers omitting serverNow do not compare local clock against server lastSeen.
+                serverNow = json.optLong("serverNow", 0L),
             )
         }
     }
 
-    suspend fun leaveRoom(preferences: AppPreferences): ApiResult<Unit> = executeRequest(
+    suspend fun leaveRoom(preferences: DeviceSessionStore): ApiResult<Unit> = executeRequest(
         method = "POST",
         path = "/v1/devices/leave",
         body = JSONObject()
@@ -270,7 +299,7 @@ class BackendClient(
         token = preferences.authToken,
     ) { Unit }
 
-    suspend fun removeDevice(preferences: AppPreferences, targetDeviceId: String): ApiResult<Unit> = executeRequest(
+    suspend fun removeDevice(preferences: DeviceSessionStore, targetDeviceId: String): ApiResult<Unit> = executeRequest(
         method = "POST",
         path = "/v1/devices/remove",
         body = JSONObject()
@@ -286,6 +315,7 @@ class BackendClient(
         body: JSONObject? = null,
         token: String? = null,
         includeAccessKey: Boolean = false,
+        requireJsonObject: Boolean = false,
         transform: (JSONObject) -> T,
     ): ApiResult<T> = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext ApiResult.Error("Server URL is not configured", code = "NOT_CONFIGURED")
@@ -294,7 +324,7 @@ class BackendClient(
             suspendCancellableCoroutine<ApiResult<T>> { cont ->
                 val result: ApiResult<T> = runCatching {
                     val targetUrl = URL("$normalizedBaseUrl$path")
-                    if (!resolvesToPublicIp(targetUrl.host)) {
+                    if (!allowLoopbackForTest && !resolvesToPublicIp(targetUrl.host, requestTimeoutMs.toLong())) {
                         return@runCatching ApiResult.Error("Blocked private/loopback server host", code = "UNSAFE_SERVER_URL")
                     }
                     val safeToken = token?.let(::sanitizeHeaderToken)?.takeIf { it.isNotEmpty() }
@@ -320,7 +350,7 @@ class BackendClient(
                     if (body != null) {
                         conn.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
                     }
-                    readResponse(conn, transform)
+                    readResponse(conn, requireJsonObject, transform)
                 }.getOrElse { err ->
                     if (err is CancellationException) throw err
                     ApiResult.Error(err.userMessage(), code = "NETWORK_ERROR")
@@ -336,18 +366,21 @@ class BackendClient(
 
     private fun <T> readResponse(
         connection: HttpURLConnection,
+        requireJsonObject: Boolean,
         transform: (JSONObject) -> T,
     ): ApiResult<T> {
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        val json = if (text.isBlank()) {
-            JSONObject()
-        } else {
-            runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+        val parsedJson = if (text.isBlank()) null else runCatching { JSONObject(text) }.getOrNull()
+        if (code in 200..299 && requireJsonObject && parsedJson == null) {
+            return ApiResult.Error("Invalid server response (expected JSON)", code = "INVALID_RESPONSE", httpStatus = code)
         }
+        val json = parsedJson ?: JSONObject()
         return if (code in 200..299) {
-            ApiResult.Success(transform(json))
+            runCatching { ApiResult.Success(transform(json)) }.getOrElse {
+                ApiResult.Error("Malformed server payload", code = "INVALID_RESPONSE", httpStatus = code)
+            }
         } else {
             ApiResult.Error(
                 message = json.optString("error").ifBlank { "Request failed (HTTP $code)" },
@@ -358,7 +391,7 @@ class BackendClient(
     }
 
     private fun Throwable.userMessage(): String = when (this) {
-        is java.net.SocketTimeoutException -> "Connection timed out"
+        is SocketTimeoutException, is TimeoutException -> "Connection timed out"
         is java.net.UnknownHostException -> "Cannot reach server"
         is IllegalArgumentException -> "Invalid request configuration"
         else -> "Network request failed"
@@ -367,13 +400,33 @@ class BackendClient(
     private fun sanitizeHeaderToken(raw: String): String =
         raw.trim().filter { ch -> ch.code in 0x20..0x7E }
 
-    private fun resolvesToPublicIp(host: String): Boolean {
-        val addresses = InetAddress.getAllByName(host)
+    private fun resolvesToPublicIp(host: String, timeoutMs: Long): Boolean {
+        val future = dnsExecutor.submit<Array<InetAddress>> { InetAddress.getAllByName(host) }
+        val addresses = try {
+            future.get(timeoutMs.coerceIn(2_000L, 6_000L), TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            throw SocketTimeoutException("DNS lookup timed out")
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw (e.cause ?: e)
+        }
         if (addresses.isEmpty()) return false
-        return addresses.all { addr -> !isPrivateOrNonPublicAddress(addr) }
+        val hasIpv4FakeIp = addresses.any { isIpv4FakeIp(it) }
+        return addresses.all { addr ->
+            !isPrivateOrNonPublicAddress(addr, allowIpv6FakeIpUla = hasIpv4FakeIp)
+        }
     }
 
-    private fun isPrivateOrNonPublicAddress(addr: InetAddress): Boolean {
+    private fun isIpv4FakeIp(addr: InetAddress): Boolean {
+        if (addr !is Inet4Address) return false
+        val bytes = addr.address
+        if (bytes.size != 4) return false
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        return b0 == 198 && (b1 == 18 || b1 == 19)
+    }
+
+    private fun isPrivateOrNonPublicAddress(addr: InetAddress, allowIpv6FakeIpUla: Boolean = false): Boolean {
         if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
             addr.isSiteLocalAddress || addr.isMulticastAddress
         ) {
@@ -392,7 +445,10 @@ class BackendClient(
         }
         if (addr is Inet6Address && bytes.size == 16) {
             val first = bytes[0].toInt() and 0xFF
-            if ((first and 0xFE) == 0xFC) return true // ULA fc00::/7
+            val second = bytes[1].toInt() and 0xFF
+            // Allow Clash/Mihomo/sing-box IPv6 Fake-IP ranges (fc00::/18, fdfe::/16) when paired with 198.18/15 or standard Fake-IP prefix.
+            val isFakeIpV6 = (first == 0xFC && (second and 0xC0) == 0) || (first == 0xFD && second == 0xFE)
+            if ((first and 0xFE) == 0xFC && !(allowIpv6FakeIpUla || isFakeIpV6)) return true
             // IPv4-mapped ::ffff:0:0/96
             val isV4Mapped = (0..9).all { bytes[it].toInt() == 0 } &&
                 (bytes[10].toInt() and 0xFF) == 0xFF && (bytes[11].toInt() and 0xFF) == 0xFF
@@ -405,6 +461,10 @@ class BackendClient(
     }
 
     companion object {
+        private val dnsExecutor = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "ChargeLink-DNS").apply { isDaemon = true }
+        }
+
         fun from(preferences: AppPreferences, requestTimeoutMs: Int = 8_000): BackendClient = BackendClient(
             baseUrl = preferences.backendUrl,
             accessKey = preferences.serverAccessKey,

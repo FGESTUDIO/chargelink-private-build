@@ -53,35 +53,41 @@ object RemoteAlertTracker {
         )
         if (decision != AlertDecision.ALLOW) {
             if (decision != AlertDecision.DUPLICATE_EVENT && decision != AlertDecision.REMINDER_GAP) {
-                MonitorRuntime.recordAlertOutcome(decision.name)
+                MonitorRuntime.recordAlertOutcome(decision.name, sourceName)
             }
             return false
         }
         write(context, sourceId, state)
+        NotificationChannels.create(context)
         val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
         val channelImportance = context.getSystemService(NotificationManager::class.java)
             ?.getNotificationChannel(NotificationChannels.ALERTS)?.importance
-        val channelBlocked = channelImportance == NotificationManager.IMPORTANCE_NONE
-        MonitorRuntime.recordAlertOutcome(
-            if (!notificationsEnabled || channelBlocked) "NOTIF_BLOCKED" else "SHOWN",
-        )
-        ChargeAlertNotifier.show(
-            context = context,
-            title = if (test) {
-                context.getString(R.string.alert_test_title, sourceName)
-            } else {
-                context.getString(R.string.alert_threshold_title, sourceName, level)
-            },
-            body = if (test) {
-                context.getString(R.string.alert_test_body)
-            } else {
-                context.getString(R.string.alert_threshold_body, threshold)
-            },
-            notificationId = ChargeAlertNotifier.cloudFallbackId(sourceId),
-            sourceId = sourceId,
-            sessionId = sessionId,
-            includeSilenceActions = !test,
-        )
+        val outcome = when {
+            !notificationsEnabled || channelImportance == NotificationManager.IMPORTANCE_NONE -> "NOTIF_BLOCKED"
+            channelImportance != null && channelImportance < NotificationManager.IMPORTANCE_HIGH -> "CHANNEL_NO_BANNER"
+            else -> "SHOWN"
+        }
+        MonitorRuntime.recordAlertOutcome(outcome, if (test) "test:$sourceName" else "$sourceName $level%")
+        if (test) {
+            ChargeAlertNotifier.show(
+                context = context,
+                title = context.getString(R.string.alert_test_title, sourceName),
+                body = context.getString(R.string.alert_test_body),
+                notificationId = ChargeAlertNotifier.testAlertId(sourceId),
+                sourceId = sourceId,
+                sessionId = sessionId,
+                includeSilenceActions = false,
+                playAlarmCue = true,
+            )
+        } else {
+            ChargeAlertNotifier.showChargingAlert(
+                context = context,
+                title = context.getString(R.string.alert_threshold_title, sourceName, level),
+                body = context.getString(R.string.alert_threshold_body, threshold),
+                sourceId = sourceId,
+                sessionId = sessionId,
+            )
+        }
         return true
     }
 
@@ -90,7 +96,9 @@ object RemoteAlertTracker {
         val state = read(context, sourceId)
         val cancel = AlertDeliveryPolicy.stopped(state, sessionId, revision, System.currentTimeMillis())
         write(context, sourceId, state)
-        if (cancel) ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.cloudFallbackId(sourceId))
+        if (cancel) {
+            ChargeAlertNotifier.cancelAllForSource(context, sourceId)
+        }
     }
 
     @Synchronized
@@ -98,7 +106,7 @@ object RemoteAlertTracker {
         val state = read(context, sourceId)
         AlertDeliveryPolicy.snooze(state, System.currentTimeMillis() + durationMs)
         write(context, sourceId, state)
-        ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.cloudFallbackId(sourceId))
+        ChargeAlertNotifier.cancelAllForSource(context, sourceId)
     }
 
     @Synchronized
@@ -111,51 +119,74 @@ object RemoteAlertTracker {
             fallbackUntilMs = System.currentTimeMillis() + 60 * 60_000L,
         )
         write(context, sourceId, state)
-        ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.cloudFallbackId(sourceId))
+        ChargeAlertNotifier.cancelAllForSource(context, sourceId)
     }
 
     @Synchronized
     fun clear(context: Context) {
         lastThresholdPushAtBySource.clear()
         val values = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        values.all.keys.forEach { ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.cloudFallbackId(it)) }
+        values.all.keys.forEach {
+            ChargeAlertNotifier.cancelAllForSource(context, it)
+            ChargeAlertNotifier.cancel(context, ChargeAlertNotifier.testAlertId(it))
+        }
         values.edit().clear().apply()
     }
 
+    internal fun readState(context: Context, sourceId: String): AlertDeliveryState = read(context, sourceId)
+
+    internal fun writeState(context: Context, sourceId: String, state: AlertDeliveryState) = write(context, sourceId, state)
+
     private fun read(context: Context, sourceId: String): AlertDeliveryState {
         val values = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val json = runCatching { JSONObject(values.getString(sourceId, "{}")!!) }.getOrElse { JSONObject() }
-        val closed = json.optJSONArray("closed") ?: JSONArray()
-        val muted = json.optJSONArray("muted") ?: JSONArray()
-        return AlertDeliveryState(
-            revision = json.optLong("revision"),
-            sessionId = json.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
-            lastEventId = json.optString("eventId").takeIf { it.isNotBlank() },
-            lastShownAt = json.optLong("shownAt"),
-            closedSessions = (0 until closed.length()).map { closed.getString(it) }.toSet(),
-            stoppedRevision = json.optLong("stoppedRevision"),
-            stoppedAtMs = json.optLong("stoppedAtMs"),
-            mutedUntil = json.optLong("mutedUntil"),
-            mutedSessions = (0 until muted.length()).map { muted.getString(it) }.toSet(),
-        )
+        return deserializeState(values.getString(sourceId, "{}") ?: "{}")
     }
 
     private fun write(context: Context, sourceId: String, state: AlertDeliveryState) {
-        val json = JSONObject()
-            .put("revision", state.revision)
-            .put("sessionId", state.sessionId ?: JSONObject.NULL)
-            .put("eventId", state.lastEventId)
-            .put("shownAt", state.lastShownAt)
-            .put("closed", JSONArray(state.closedSessions.toList()))
-            .put("stoppedRevision", state.stoppedRevision)
-            .put("stoppedAtMs", state.stoppedAtMs)
-            .put("mutedUntil", state.mutedUntil)
-            .put("muted", JSONArray(state.mutedSessions.toList()))
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(sourceId, json.toString())
+            .putString(sourceId, serializeState(state))
             .apply()
     }
+
+    internal fun deserializeState(raw: String): AlertDeliveryState {
+        val json = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+        val closed = json.optJSONArray("closed") ?: JSONArray()
+        val muted = json.optJSONArray("muted") ?: JSONArray()
+        val recentArr = json.optJSONArray("recentEvents") ?: JSONArray()
+        val lastEventId = json.optString("eventId").takeIf { it.isNotBlank() }
+        val recentSet = buildSet {
+            for (i in 0 until recentArr.length()) {
+                recentArr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+            }
+            lastEventId?.let(::add)
+        }
+        return AlertDeliveryState(
+            revision = json.optLong("revision"),
+            sessionId = json.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
+            lastEventId = lastEventId,
+            recentEventIds = recentSet,
+            lastShownAt = json.optLong("shownAt"),
+            closedSessions = (0 until closed.length()).mapNotNull { closed.optString(it).takeIf { s -> s.isNotBlank() } }.toSet(),
+            stoppedRevision = json.optLong("stoppedRevision"),
+            stoppedAtMs = json.optLong("stoppedAtMs"),
+            mutedUntil = json.optLong("mutedUntil"),
+            mutedSessions = (0 until muted.length()).mapNotNull { muted.optString(it).takeIf { s -> s.isNotBlank() } }.toSet(),
+        )
+    }
+
+    internal fun serializeState(state: AlertDeliveryState): String = JSONObject()
+        .put("revision", state.revision)
+        .put("sessionId", state.sessionId ?: JSONObject.NULL)
+        .put("eventId", state.lastEventId ?: "")
+        .put("recentEvents", JSONArray(state.recentEventIds.toList()))
+        .put("shownAt", state.lastShownAt)
+        .put("closed", JSONArray(state.closedSessions.toList()))
+        .put("stoppedRevision", state.stoppedRevision)
+        .put("stoppedAtMs", state.stoppedAtMs)
+        .put("mutedUntil", state.mutedUntil)
+        .put("muted", JSONArray(state.mutedSessions.toList()))
+        .toString()
 
     private const val PREFS_NAME = "charge_alert_delivery"
 }
