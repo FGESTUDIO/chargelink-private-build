@@ -62,7 +62,8 @@ struct BackendClient: Sendable {
     func updateDevice(
         prefs: AppPreferences,
         battery: BatterySnapshot? = nil,
-        stoppedSessions: [String]? = nil
+        stoppedSessions: [String]? = nil,
+        etaMinutes: Int? = nil
     ) async throws {
         guard let roomCode = prefs.roomCode, let token = prefs.authToken else { throw BackendError.notPaired }
         var payload: [String: Any] = [
@@ -78,10 +79,18 @@ struct BackendClient: Sendable {
             "observedAt": prefs.nextStatusRevision(),
         ]
         if let battery {
+            let effectiveCharging = battery.charging && prefs.monitorEnabled
             payload["batteryLevel"] = battery.level
-            payload["charging"] = battery.charging && prefs.monitorEnabled
+            payload["charging"] = effectiveCharging
             payload["sessionId"] = prefs.chargeSessionId ?? NSNull()
             payload["stoppedSessionIds"] = stoppedSessions ?? prefs.pendingStoppedSessions
+            if effectiveCharging {
+                if let etaMinutes, (0...1440).contains(etaMinutes) {
+                    payload["etaMinutes"] = etaMinutes
+                }
+            } else {
+                payload["etaMinutes"] = NSNull()
+            }
         }
         let _: EmptyOk = try await request(path: "/v1/devices/update", method: "POST", body: payload, token: token, includeAccessKey: false)
     }

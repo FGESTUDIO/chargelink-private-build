@@ -20,6 +20,7 @@ data class HealthStatus(
     val protocolVersion: Int,
     val firebaseConfigured: Boolean,
     val accessKeyRequired: Boolean,
+    val webhookConfigured: Boolean = false,
 )
 
 data class RemoteDevice(
@@ -37,6 +38,7 @@ data class RemoteDevice(
     val reminderIntervalMinutes: Int = 1,
     val temperatureC: Float? = null,
     val etaMinutes: Int? = null,
+    val powerWatts: Float? = null,
 )
 
 data class DirectAlert(
@@ -75,6 +77,7 @@ data class BatterySnapshot(
     val charging: Boolean,
     val chargeSource: ChargeSource = if (charging) ChargeSource.AC else ChargeSource.NONE,
     val temperatureC: Float? = null,
+    val powerWatts: Float? = null,
     val plugged: Int = 0,
     val status: Int = 0,
 )

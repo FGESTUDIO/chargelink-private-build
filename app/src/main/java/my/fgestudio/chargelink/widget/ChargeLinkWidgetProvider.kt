@@ -39,6 +39,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
         val localThreshold: Int,
         val localEtaMinutes: Int?,
         val localTempC: Float?,
+        val localPowerW: Float?,
         val paired: Boolean,
         val peerName: String?,
         val peerLevel: Int?,
@@ -46,6 +47,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
         val peerThreshold: Int,
         val peerEtaMinutes: Int?,
         val peerTempC: Float?,
+        val peerPowerW: Float?,
         val peerCount: Int,
     )
 
@@ -86,6 +88,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 localThreshold = prefs.threshold,
                 localEtaMinutes = MonitorRuntime.localEtaMinutes.value,
                 localTempC = battery.temperatureC,
+                localPowerW = battery.powerWatts,
                 paired = prefs.isPaired,
                 peerName = primaryPeer?.name,
                 peerLevel = primaryPeer?.batteryLevel,
@@ -93,6 +96,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 peerThreshold = primaryPeer?.threshold ?: 95,
                 peerEtaMinutes = primaryPeer?.etaMinutes,
                 peerTempC = primaryPeer?.temperatureC,
+                peerPowerW = primaryPeer?.powerWatts,
                 peerCount = peers.size,
             )
         }
@@ -134,6 +138,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 threshold = s.localThreshold,
                 etaMinutes = s.localEtaMinutes,
                 tempC = s.localTempC,
+                powerW = s.localPowerW,
             )
             views.setTextViewText(R.id.widget_local_meta, localMeta)
             views.setTextColor(
@@ -156,6 +161,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                     threshold = s.peerThreshold,
                     etaMinutes = s.peerEtaMinutes,
                     tempC = s.peerTempC,
+                    powerW = s.peerPowerW,
                 )
                 views.setTextViewText(R.id.widget_peer_meta, peerMeta)
                 views.setTextColor(
@@ -186,6 +192,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
             threshold: Int,
             etaMinutes: Int?,
             tempC: Float?,
+            powerW: Float?,
         ): String {
             val parts = mutableListOf<String>()
             when {
@@ -194,7 +201,11 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 charging -> parts += context.getString(R.string.widget_charging_target, threshold)
                 else -> parts += context.getString(R.string.widget_target_short, threshold)
             }
-            if (tempC != null && tempC in 10f..90f) {
+            if (tempC != null && tempC >= 42f && tempC <= 90f) {
+                parts += String.format(Locale.US, "%.0f°C", tempC)
+            } else if (charging && powerW != null && powerW >= 1.0f) {
+                parts += String.format(Locale.US, "%.0fW", powerW)
+            } else if (tempC != null && tempC in 10f..90f) {
                 parts += String.format(Locale.US, "%.0f°C", tempC)
             }
             return parts.joinToString(" · ")
@@ -208,6 +219,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 .put("lt", s.localThreshold)
                 .put("le", s.localEtaMinutes ?: JSONObject.NULL)
                 .put("ltemp", s.localTempC?.toDouble() ?: JSONObject.NULL)
+                .put("lpw", s.localPowerW?.toDouble() ?: JSONObject.NULL)
                 .put("paired", s.paired)
                 .put("pn", s.peerName ?: JSONObject.NULL)
                 .put("pl", s.peerLevel ?: JSONObject.NULL)
@@ -215,6 +227,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 .put("pt", s.peerThreshold)
                 .put("pe", s.peerEtaMinutes ?: JSONObject.NULL)
                 .put("ptemp", s.peerTempC?.toDouble() ?: JSONObject.NULL)
+                .put("ppw", s.peerPowerW?.toDouble() ?: JSONObject.NULL)
                 .put("pcnt", s.peerCount)
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -234,6 +247,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                     localThreshold = obj.optInt("lt", 95),
                     localEtaMinutes = if (!obj.isNull("le")) obj.optInt("le") else null,
                     localTempC = if (!obj.isNull("ltemp")) obj.optDouble("ltemp").toFloat() else null,
+                    localPowerW = if (!obj.isNull("lpw")) obj.optDouble("lpw").toFloat() else null,
                     paired = obj.optBoolean("paired", false),
                     peerName = if (!obj.isNull("pn")) obj.optString("pn") else null,
                     peerLevel = if (!obj.isNull("pl")) obj.optInt("pl") else null,
@@ -241,6 +255,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                     peerThreshold = obj.optInt("pt", 95),
                     peerEtaMinutes = if (!obj.isNull("pe")) obj.optInt("pe") else null,
                     peerTempC = if (!obj.isNull("ptemp")) obj.optDouble("ptemp").toFloat() else null,
+                    peerPowerW = if (!obj.isNull("ppw")) obj.optDouble("ppw").toFloat() else null,
                     peerCount = obj.optInt("pcnt", 0),
                 )
             }.getOrNull()

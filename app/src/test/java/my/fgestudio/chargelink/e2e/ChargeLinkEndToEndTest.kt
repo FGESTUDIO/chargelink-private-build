@@ -338,9 +338,23 @@ class ChargeLinkEndToEndTest {
         val tabletStore = MemoryAlertStore()
         val tabletSink = RecordingSink()
 
-        // 1. Phone uploads charging status with temperatureC=43.6C and etaMinutes=18 while at 72% (< 95%)
+        // 0. Health check exposes protocolVersion 4 & webhookConfigured
+        val health = (client.checkHealth() as ApiResult.Success).value
+        assertEquals(4, health.protocolVersion)
+        assertTrue(health.webhookConfigured)
+
+        // 1. Phone uploads charging status with temperatureC=43.6C, powerWatts=32.5W and etaMinutes=18 while at 72% (< 95%)
         phone.chargeSessionId = "s-hot"
-        val hotBattery = BatteryReader.parse(72, 100, BatteryReader.PLUGGED_AC, BatteryReader.STATUS_CHARGING, tempTenths = 436)
+        val hotBattery = BatteryReader.parse(
+            level = 72,
+            scale = 100,
+            plugged = BatteryReader.PLUGGED_AC,
+            status = BatteryReader.STATUS_CHARGING,
+            tempTenths = 436,
+            voltageMv = 8_600,
+            currentRaw = 3_780_000, // 32.5W
+        )
+        assertEquals(32.5f, hotBattery.powerWatts!!, 0.1f)
         assertTrue(client.updateDevice(phone, battery = hotBattery, etaMinutes = 18) is ApiResult.Success)
         assertTrue(client.sendOverheatAlert(phone, hotBattery, "overheat:s-hot:1") is ApiResult.Success)
 
@@ -349,6 +363,7 @@ class ChargeLinkEndToEndTest {
         val remotePhone = poll1.devices.first { it.id == phone.deviceId }
         assertEquals(43.6f, remotePhone.temperatureC!!, 0.05f)
         assertEquals(18, remotePhone.etaMinutes)
+        assertEquals(32.5f, remotePhone.powerWatts!!, 0.1f)
 
         RoomAlertReconciler.reconcileCore(poll1, tablet.deviceId, false, now, tabletStore, tabletSink)
         assertEquals(1, tabletSink.overheats.size)
@@ -370,13 +385,15 @@ class ChargeLinkEndToEndTest {
         assertEquals(1, tabletSink.shown.size)
         assertEquals(96, tabletSink.shown[0].level)
 
-        // 4. Unplug clears etaMinutes and cancels all alerts (threshold + overheat)
+        // 4. Unplug clears etaMinutes & powerWatts and cancels all alerts (threshold + overheat)
         now += 5_000L; server.serverNowMs = now
         phone.endChargingSession()
         val unplugged = BatteryReader.parse(96, 100, 0, BatteryReader.STATUS_DISCHARGING, tempTenths = 420)
         assertTrue(client.updateDevice(phone, battery = unplugged, etaMinutes = null) is ApiResult.Success)
         val poll4 = (client.roomStatus(tablet) as ApiResult.Success).value
-        assertEquals(null, poll4.devices.first { it.id == phone.deviceId }.etaMinutes)
+        val remoteAfterUnplug = poll4.devices.first { it.id == phone.deviceId }
+        assertEquals(null, remoteAfterUnplug.etaMinutes)
+        assertEquals(null, remoteAfterUnplug.powerWatts)
         assertTrue(poll4.activeAlerts.isEmpty())
         RoomAlertReconciler.reconcileCore(poll4, tablet.deviceId, false, now, tabletStore, tabletSink)
         assertEquals(listOf("honor-phone"), tabletSink.cancelledSources)

@@ -754,6 +754,51 @@ struct PeerDeviceRowView: View {
                     .foregroundStyle(p.inkSecondary)
             }
 
+            let showPower = device.charging && (device.powerWatts ?? 0) >= 1.0
+            let showEta = device.charging && !reached && (device.etaMinutes ?? 0) > 0
+            let tempValue = device.temperatureC.flatMap { (10.0...90.0).contains($0) ? $0 : nil }
+            let isHot = (tempValue ?? 0) >= 42.0
+
+            if showPower || showEta || tempValue != nil {
+                HStack(spacing: 6) {
+                    if showPower, let w = device.powerWatts {
+                        Text(String(format: "%.1fW", w))
+                            .font(.system(size: 11, weight: .bold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .foregroundStyle(p.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(p.accentContainer, in: Capsule())
+                    }
+                    if showEta, let eta = device.etaMinutes {
+                        Text(String(format: NSLocalizedString("peer_eta_short", comment: ""), eta, device.threshold))
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .foregroundStyle(p.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(p.accentContainer, in: Capsule())
+                    }
+                    if let t = tempValue {
+                        let tempStr = String(format: "%.1f°C", t)
+                        Text(isHot ? String(format: NSLocalizedString("peer_temp_hot", comment: ""), tempStr) : tempStr)
+                            .font(.system(size: 11, weight: isHot ? .bold : .medium))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .foregroundStyle(isHot ? p.danger : p.inkSecondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(isHot ? p.dangerSurface : p.chipFill, in: Capsule())
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+
             Text(pushText)
                 .font(.system(size: 11.5))
                 .foregroundStyle((stale && !device.pushReady) ? p.warning : p.inkSecondary)

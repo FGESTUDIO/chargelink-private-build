@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -69,6 +72,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     localDeviceName: String,
@@ -117,11 +121,28 @@ fun HomeScreen(
                     onTapRing = { onToggleMonitoring(!monitoring) },
                 )
                 val showEtaPill = battery.charging && !reached && localEtaMinutes != null && localEtaMinutes > 0
-                if (showEtaPill || localHot) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                val showPowerPill = battery.charging && battery.powerWatts != null && battery.powerWatts >= 1.0f
+                if (showPowerPill || showEtaPill || localHot) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (showPowerPill) {
+                            val watts = battery.powerWatts!!
+                            val wattsStr = String.format(Locale.US, "%.1fW", watts)
+                            val label = if (watts >= 18.0f) {
+                                stringResource(R.string.home_power_fast_pill, wattsStr)
+                            } else {
+                                wattsStr
+                            }
+                            LiquidGlassPill(
+                                label = label,
+                                icon = Icons.Rounded.Bolt,
+                                accent = glass.accent,
+                                container = glass.accentContainer,
+                            )
+                        }
                         if (showEtaPill) {
                             LiquidGlassPill(
                                 label = stringResource(R.string.home_eta_pill, localEtaMinutes!!, threshold),
@@ -560,6 +581,10 @@ fun HomeScreen(
                                         )
                                         val meta = buildString {
                                             append(dateFmt.format(Date(entry.endedAtMs)))
+                                            entry.peakPowerWatts?.takeIf { it >= 1.0f }?.let { w ->
+                                                append(" · ")
+                                                append(String.format(Locale.US, "%.1fW", w))
+                                            }
                                             entry.peakTempC?.let { t ->
                                                 append(" · ")
                                                 append(String.format(Locale.US, "%.1f°C", t))

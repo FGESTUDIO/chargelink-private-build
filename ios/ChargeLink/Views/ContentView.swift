@@ -34,6 +34,47 @@ struct ContentView: View {
                 VStack(spacing: 16) {
                     headerBar(palette: p)
 
+                    // Glowing in-app reached-threshold alert banner for paired peers (mirrors Android)
+                    let reachedPeers = vm.remoteDevices.filter { peer in
+                        peer.charging && peer.batteryLevel >= peer.threshold &&
+                            !vm.mutedBannerCycles.contains(vm.bannerCycleKey(for: peer))
+                    }
+                    if !reachedPeers.isEmpty {
+                        ForEach(reachedPeers) { peer in
+                            HStack(spacing: 10) {
+                                Image(systemName: "bell.badge.fill")
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundStyle(p.warning)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(String(format: NSLocalizedString("banner_peer_reached_title", comment: ""), peer.name, peer.batteryLevel))
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(p.ink)
+                                    Text(String(format: NSLocalizedString("banner_peer_reached_body", comment: ""), peer.threshold))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(p.inkSecondary)
+                                }
+                                Spacer(minLength: 6)
+                                Button {
+                                    CraftMotion.impactLight()
+                                    vm.silencePeerBanner(peer)
+                                } label: {
+                                    Text(NSLocalizedString("banner_btn_mute_cycle", comment: ""))
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundStyle(p.warning)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(p.warningSurface, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(p.warning.opacity(0.45), lineWidth: 0.8))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(14)
+                            .background(p.warningSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.warning.opacity(0.50), lineWidth: 1.0))
+                            .magicBorderBeam(cornerRadius: 18, beamColor: p.warning, lineWidth: 1.6, duration: 2.6, active: true)
+                        }
+                    }
+
                     let animateEntrance = !visitedTabs.contains(selectedTab)
                     if selectedTab == 0 {
                         homeTab(palette: p, animateEntrance: animateEntrance)
@@ -221,14 +262,23 @@ struct ContentView: View {
     private func homeTab(palette p: GlassPalette, animateEntrance: Bool) -> some View {
         let reached = vm.monitor.battery.charging && vm.monitor.battery.level >= vm.threshold
 
-        EnergyRingHeroView(
-            battery: vm.monitor.battery,
-            threshold: vm.threshold,
-            reminderIntervalMinutes: vm.reminderIntervalMinutes,
-            monitoring: vm.monitorEnabled,
-            peerCount: vm.remoteDevices.count,
-            onTap: { vm.toggleMonitoring(!vm.monitorEnabled) }
-        )
+        VStack(spacing: 8) {
+            EnergyRingHeroView(
+                battery: vm.monitor.battery,
+                threshold: vm.threshold,
+                reminderIntervalMinutes: vm.reminderIntervalMinutes,
+                monitoring: vm.monitorEnabled,
+                peerCount: vm.remoteDevices.count,
+                onTap: { vm.toggleMonitoring(!vm.monitorEnabled) }
+            )
+            if vm.monitor.battery.charging, !reached, let eta = vm.monitor.localEtaMinutes, eta > 0 {
+                LiquidGlassPill(
+                    label: String(format: NSLocalizedString("home_eta_pill", comment: ""), eta, vm.threshold),
+                    accent: p.accent,
+                    systemImage: "clock"
+                )
+            }
+        }
         .staggeredCraft(index: 0, animate: animateEntrance)
 
         // Live Magic UI AnimatedBeam visualizer bridging This Device -> Paired Peer(s)
@@ -796,6 +846,57 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(notifications.authorizationGranted ? p.accentContainer : p.dangerSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
+            Divider().overlay(p.divider)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(NSLocalizedString("quiet_hours_title", comment: ""))
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(p.ink)
+                            if QuietHoursPolicy.isQuietNow(
+                                enabled: vm.quietHoursEnabled,
+                                startHour: vm.quietStartHour,
+                                endHour: vm.quietEndHour
+                            ) {
+                                LiquidGlassPill(
+                                    label: NSLocalizedString("quiet_hours_active_pill", comment: ""),
+                                    accent: p.accent
+                                )
+                                .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        Text(NSLocalizedString("quiet_hours_desc", comment: ""))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(p.inkSecondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(get: { vm.quietHoursEnabled }, set: { vm.updateQuietHours(enabled: $0) }))
+                        .labelsHidden()
+                        .tint(p.accent)
+                }
+
+                if vm.quietHoursEnabled {
+                    let quietKey = "\(vm.quietStartHour)-\(vm.quietEndHour)"
+                    LiquidSegmentedBar(
+                        options: [
+                            ("22-7", "22:00–07:00"),
+                            ("23-7", "23:00–07:00"),
+                            ("0-8", "00:00–08:00"),
+                        ],
+                        selected: ["22-7", "23-7", "0-8"].contains(quietKey) ? quietKey : "23-7",
+                        onSelect: { picked in
+                            switch picked {
+                            case "22-7": vm.updateQuietWindow(startHour: 22, endHour: 7)
+                            case "0-8": vm.updateQuietWindow(startHour: 0, endHour: 8)
+                            default: vm.updateQuietWindow(startHour: 23, endHour: 7)
+                            }
+                        }
+                    )
+                }
+            }
+
             HStack(spacing: 10) {
                 CraftGlassButton(
                     title: NSLocalizedString("health_btn_local_test", comment: ""),
@@ -843,7 +944,7 @@ struct ContentView: View {
                     .frame(height: 18)
                     .accessibilityLabel("FGESTUDIO")
                 Spacer()
-                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.3.0"
+                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.1.0"
                 LiquidGlassPill(
                     label: "v\(appVersion)",
                     accent: p.accent

@@ -238,6 +238,20 @@ final class NotificationManager: NSObject, ObservableObject {
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 
+    func mutePeerCycle(sourceId: String, sessionId: String?) async {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if let sessionId, !sessionId.isEmpty {
+            mutedSessions.insert(sessionId)
+        } else {
+            snoozedUntil[sourceId] = Date().addingTimeInterval(60 * 60)
+        }
+        var state = alertStates[sourceId] ?? AlertDeliveryState()
+        AlertDeliveryPolicy.muteSession(state: &state, sessionId: sessionId, fallbackUntilMs: nowMs + 60 * 60_000)
+        alertStates[sourceId] = state
+        saveSilenceState()
+        await removeDeliveredNotifications(for: sourceId)
+    }
+
     func handleRemoteNotification(_ userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         guard let type = userInfo["type"] as? String else { return .noData }
         let sourceId = userInfo["sourceDeviceId"] as? String ?? ""
@@ -292,12 +306,17 @@ final class NotificationManager: NSObject, ObservableObject {
         threshold: Int,
         sessionId: String?
     ) {
+        let inQuietHours = QuietHoursPolicy.isQuietNow(
+            enabled: prefs.quietHoursEnabled,
+            startHour: prefs.quietStartHour,
+            endHour: prefs.quietEndHour
+        )
         let content = UNMutableNotificationContent()
         content.title = String(format: NSLocalizedString("alert_threshold_title", comment: ""), sourceName, level)
         content.body = String(format: NSLocalizedString("alert_threshold_body", comment: ""), threshold)
-        content.sound = .default
+        content.sound = inQuietHours ? nil : .default
         content.categoryIdentifier = "CHARGE_ALERT"
-        content.interruptionLevel = .timeSensitive
+        content.interruptionLevel = inQuietHours ? .active : .timeSensitive
         content.userInfo = [
             "sourceDeviceId": sourceId,
             "sessionId": sessionId ?? "",
@@ -408,18 +427,32 @@ extension NotificationManager: UNUserNotificationCenterDelegate {
     ) async -> UNNotificationPresentationOptions {
         let userInfo = notification.request.content.userInfo
         let alertKind = userInfo["alertKind"] as? String ?? (userInfo["type"] as? String ?? "")
-        if alertKind == "overheat" || alertKind == "charge_overheat" {
+        let isLocalTest = notification.request.identifier == "chargelink-local-test"
+        let isTest = isLocalTest || alertKind == "test" || (userInfo["testAlert"] as? String) == "true" || (userInfo["testAlert"] as? Bool) == true
+        if alertKind == "overheat" || alertKind == "charge_overheat" || isTest {
             return [.banner, .sound, .list]
         }
         let sourceId = userInfo["sourceDeviceId"] as? String ?? ""
         let sessionId = userInfo["sessionId"] as? String ?? ""
 
-        let shouldSuppress = await MainActor.run { () -> Bool in
-            if !sessionId.isEmpty, mutedSessions.contains(sessionId) { return true }
-            if let until = snoozedUntil[sourceId], until > Date() { return true }
-            return false
+        let (shouldSuppress, inQuietHours) = await MainActor.run { () -> (Bool, Bool) in
+            let suppressed: Bool
+            if !sessionId.isEmpty, mutedSessions.contains(sessionId) {
+                suppressed = true
+            } else if let until = snoozedUntil[sourceId], until > Date() {
+                suppressed = true
+            } else {
+                suppressed = false
+            }
+            let quiet = QuietHoursPolicy.isQuietNow(
+                enabled: prefs.quietHoursEnabled,
+                startHour: prefs.quietStartHour,
+                endHour: prefs.quietEndHour
+            )
+            return (suppressed, quiet)
         }
-        return shouldSuppress ? [] : [.banner, .sound, .list]
+        if shouldSuppress { return [] }
+        return inQuietHours ? [.banner, .list] : [.banner, .sound, .list]
     }
 
     nonisolated func userNotificationCenter(

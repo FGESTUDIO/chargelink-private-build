@@ -16,10 +16,11 @@ struct InviteCodeResult: Codable, Sendable {
 
 struct HealthStatus: Codable, Sendable {
     let ok: Bool
-    let service: String
+    let service: String?
     let protocolVersion: Int
     let firebaseConfigured: Bool
     let accessKeyRequired: Bool
+    let webhookConfigured: Bool?
 }
 
 struct RemoteDevice: Codable, Identifiable, Equatable, Sendable {
@@ -37,6 +38,7 @@ struct RemoteDevice: Codable, Identifiable, Equatable, Sendable {
     let reminderIntervalMinutes: Int?
     let temperatureC: Double?
     let etaMinutes: Int?
+    let powerWatts: Double?
 
     var resolvedIcon: String { icon ?? (platform == "ios" ? "iphone" : "phone") }
     var resolvedPlatform: String { platform ?? "android" }

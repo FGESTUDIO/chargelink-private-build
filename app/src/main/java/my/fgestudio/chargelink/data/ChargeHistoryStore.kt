@@ -13,6 +13,7 @@ data class ChargeHistoryEntry(
     val peakTempC: Float?,
     val reachedTarget: Boolean,
     val unpluggedSafely: Boolean,
+    val peakPowerWatts: Float? = null,
 ) {
     val durationMinutes: Int
         get() = ((endedAtMs - startedAtMs).coerceAtLeast(0L) / 60_000L).toInt()
@@ -24,6 +25,7 @@ data class ChargeHistoryStats(
     val safeStopStreak: Int = 0,
     val avgDurationMinutes: Int = 0,
     val highestPeakTempC: Float? = null,
+    val highestPeakPowerWatts: Float? = null,
 )
 
 interface ChargeHistoryStorage {
@@ -49,6 +51,7 @@ class ChargeHistoryStore(
     private var activeLastLevel: Int = -1
     private var activeTarget: Int = 95
     private var activePeakTempC: Float? = null
+    private var activePeakPowerW: Float? = null
     private var activeReachedTarget: Boolean = false
 
     init {
@@ -64,7 +67,8 @@ class ChargeHistoryStore(
             val startAt = obj.optLong("sAt", 0L)
             val endAt = obj.optLong("eAt", 0L)
             if (startAt <= 0L || endAt < startAt) continue
-            val temp = if (obj.has("pT") && !obj.isNull("pT")) obj.optDouble("pT").toFloat() else null
+            val temp = if (obj.has("pT") && !obj.isNull("pT")) obj.optDouble("pT").takeIf { it.isFinite() }?.toFloat() else null
+            val power = if (obj.has("pW") && !obj.isNull("pW")) obj.optDouble("pW").takeIf { it.isFinite() }?.toFloat() else null
             entries.addLast(
                 ChargeHistoryEntry(
                     startedAtMs = startAt,
@@ -75,6 +79,7 @@ class ChargeHistoryStore(
                     peakTempC = temp,
                     reachedTarget = obj.optBoolean("rch", false),
                     unpluggedSafely = obj.optBoolean("safe", false),
+                    peakPowerWatts = power,
                 ),
             )
         }
@@ -98,12 +103,16 @@ class ChargeHistoryStore(
                 activeLastLevel = snapshot.level
                 activeTarget = targetThreshold
                 activePeakTempC = snapshot.temperatureC
+                activePeakPowerW = snapshot.powerWatts
                 activeReachedTarget = snapshot.level >= targetThreshold
             } else {
                 activeLastLevel = maxOf(activeLastLevel, snapshot.level)
                 activeTarget = targetThreshold
                 snapshot.temperatureC?.let { temp ->
                     activePeakTempC = activePeakTempC?.let { prev -> maxOf(prev, temp) } ?: temp
+                }
+                snapshot.powerWatts?.let { watts ->
+                    activePeakPowerW = activePeakPowerW?.let { prev -> maxOf(prev, watts) } ?: watts
                 }
                 if (snapshot.level >= targetThreshold) {
                     activeReachedTarget = true
@@ -128,6 +137,7 @@ class ChargeHistoryStore(
                 peakTempC = activePeakTempC?.let { (it * 10f).roundToInt() / 10f },
                 reachedTarget = activeReachedTarget || endLevel >= activeTarget,
                 unpluggedSafely = safe,
+                peakPowerWatts = activePeakPowerW?.let { (it * 10f).roundToInt() / 10f },
             ).also { completed ->
                 entries.addLast(completed)
                 while (entries.size > maxEntries) entries.removeFirst()
@@ -152,12 +162,14 @@ class ChargeHistoryStore(
         }
         val avgMin = list.map { it.durationMinutes }.average().roundToInt()
         val maxTemp = list.mapNotNull { it.peakTempC }.maxOrNull()
+        val maxPower = list.mapNotNull { it.peakPowerWatts }.maxOrNull()
         ChargeHistoryStats(
             totalSessions = list.size,
             safeStopCount = safeCount,
             safeStopStreak = streak,
             avgDurationMinutes = avgMin,
             highestPeakTempC = maxTemp,
+            highestPeakPowerWatts = maxPower,
         )
     }
 
@@ -173,6 +185,7 @@ class ChargeHistoryStore(
         activeLastLevel = -1
         activeTarget = 95
         activePeakTempC = null
+        activePeakPowerW = null
         activeReachedTarget = false
     }
 
@@ -188,6 +201,7 @@ class ChargeHistoryStore(
                     .put("eLv", e.endLevel)
                     .put("tgt", e.targetThreshold)
                     .put("pT", e.peakTempC?.toDouble() ?: JSONObject.NULL)
+                    .put("pW", e.peakPowerWatts?.toDouble() ?: JSONObject.NULL)
                     .put("rch", e.reachedTarget)
                     .put("safe", e.unpluggedSafely),
             )

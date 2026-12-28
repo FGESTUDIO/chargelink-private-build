@@ -308,4 +308,87 @@ final class ChargeLinkLogicTests: XCTestCase {
             "Stale stop from old session must never cancel newer active session"
         )
     }
+
+    func testChargeVelocityTrackerEwmaAndReset() {
+        let tracker = ChargeVelocityTracker()
+        let t0: Int64 = 1_700_000_000_000
+
+        // First sample establishes anchor only
+        XCTAssertNil(tracker.record(level: 60, charging: true, targetThreshold: 80, nowMs: t0))
+
+        // +5% in 5 minutes => 1.0%/min => 15% left => ~15 min ETA
+        let eta1 = tracker.record(level: 65, charging: true, targetThreshold: 80, nowMs: t0 + 300_000)
+        XCTAssertEqual(eta1, 15)
+
+        // +2% in 1 minute => instant 2.0%/min, EWMA = 1.0 * 0.65 + 2.0 * 0.35 = 1.35%/min => 13/1.35 = 9.63 -> 10 min
+        let eta2 = tracker.record(level: 67, charging: true, targetThreshold: 80, nowMs: t0 + 360_000)
+        XCTAssertEqual(eta2, 10)
+
+        // Reached threshold => 0 min
+        XCTAssertEqual(tracker.record(level: 80, charging: true, targetThreshold: 80, nowMs: t0 + 900_000), 0)
+
+        // Unplug clears state
+        XCTAssertNil(tracker.record(level: 80, charging: false, targetThreshold: 80, nowMs: t0 + 960_000))
+        XCTAssertNil(tracker.currentSpeedPctPerMin())
+    }
+
+    func testQuietHoursPolicyOvernightDaytimeAndDisabled() {
+        // Overnight 23:00 -> 07:00
+        XCTAssertTrue(QuietHoursPolicy.isQuietHour(enabled: true, startHour: 23, endHour: 7, currentHour: 23))
+        XCTAssertTrue(QuietHoursPolicy.isQuietHour(enabled: true, startHour: 23, endHour: 7, currentHour: 2))
+        XCTAssertFalse(QuietHoursPolicy.isQuietHour(enabled: true, startHour: 23, endHour: 7, currentHour: 7))
+        XCTAssertFalse(QuietHoursPolicy.isQuietHour(enabled: true, startHour: 23, endHour: 7, currentHour: 14))
+
+        // Daytime 13:00 -> 15:00
+        XCTAssertTrue(QuietHoursPolicy.isQuietHour(enabled: true, startHour: 13, endHour: 15, currentHour: 14))
+        XCTAssertFalse(QuietHoursPolicy.isQuietHour(enabled: true, startHour: 13, endHour: 15, currentHour: 15))
+
+        // Disabled or equal bounds
+        XCTAssertFalse(QuietHoursPolicy.isQuietHour(enabled: false, startHour: 23, endHour: 7, currentHour: 1))
+        XCTAssertFalse(QuietHoursPolicy.isQuietHour(enabled: true, startHour: 22, endHour: 22, currentHour: 22))
+    }
+
+    func testPowerWattsAndWebhookHealthDecoding() throws {
+        let healthJson = """
+        {
+          "ok": true,
+          "service": "charge-link-api",
+          "protocolVersion": 4,
+          "firebaseConfigured": true,
+          "accessKeyRequired": false,
+          "webhookConfigured": true
+        }
+        """
+        let health = try JSONDecoder().decode(HealthStatus.self, from: Data(healthJson.utf8))
+        XCTAssertEqual(health.service, "charge-link-api")
+        XCTAssertEqual(health.protocolVersion, 4)
+        XCTAssertEqual(health.webhookConfigured, true)
+
+        let roomJson = """
+        {
+          "roomCode": "A7K9M2P4",
+          "protocolVersion": 4,
+          "devices": [
+            {
+              "id": "android-fast",
+              "name": "Pixel 9 Pro",
+              "icon": "phone",
+              "platform": "android",
+              "threshold": 90,
+              "batteryLevel": 74,
+              "charging": true,
+              "lastSeen": 1700000004000,
+              "pushReady": true,
+              "temperatureC": 36.2,
+              "etaMinutes": 14,
+              "powerWatts": 27.8
+            }
+          ]
+        }
+        """
+        let room = try JSONDecoder().decode(RoomStatus.self, from: Data(roomJson.utf8))
+        XCTAssertEqual(room.devices.first?.powerWatts, 27.8)
+        XCTAssertEqual(room.devices.first?.etaMinutes, 14)
+        XCTAssertEqual(room.devices.first?.temperatureC, 36.2)
+    }
 }
