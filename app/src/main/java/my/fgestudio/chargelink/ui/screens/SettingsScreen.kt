@@ -1,10 +1,12 @@
 package my.fgestudio.chargelink.ui.screens
 
 import android.text.format.DateUtils
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
@@ -25,8 +28,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -38,11 +47,17 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +74,8 @@ import androidx.compose.ui.unit.sp
 import my.fgestudio.chargelink.BuildConfig
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.AppPreferences
+import my.fgestudio.chargelink.monitor.DiagnosticEvent
+import my.fgestudio.chargelink.monitor.DiagnosticLevel
 import my.fgestudio.chargelink.monitor.SyncDiagnostics
 import my.fgestudio.chargelink.ui.components.BentoActionTile
 import my.fgestudio.chargelink.ui.components.CraftGlassButton
@@ -70,7 +87,19 @@ import my.fgestudio.chargelink.ui.components.LiquidSegmentedBar
 import my.fgestudio.chargelink.ui.components.LiquidToggle
 import my.fgestudio.chargelink.ui.components.StaggeredCraftItem
 import my.fgestudio.chargelink.ui.components.glassOutlinedTextFieldColors
+import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class SelfTestStepStatus { RUNNING, PASS, WARN, FAIL }
+
+data class SelfTestStep(
+    val title: String,
+    val detail: String,
+    val status: SelfTestStepStatus,
+)
 
 @Composable
 fun SettingsScreen(
@@ -88,10 +117,14 @@ fun SettingsScreen(
     batteryOptimizationDisabled: Boolean,
     exactAlarmAllowed: Boolean = true,
     aggressiveWakeEnabled: Boolean = true,
+    alarmOverrideEnabled: Boolean = true,
     chargeNotificationsReady: Boolean,
     silentMode: Boolean,
     restrictiveOem: Boolean,
     syncDiagnostics: SyncDiagnostics = SyncDiagnostics(),
+    diagnosticTimeline: List<DiagnosticEvent> = emptyList(),
+    selfTestSteps: List<SelfTestStep> = emptyList(),
+    selfTestBusy: Boolean = false,
     syncBusy: Boolean = false,
     nowMs: Long = System.currentTimeMillis(),
     animateEntrance: Boolean = true,
@@ -107,7 +140,11 @@ fun SettingsScreen(
     onThemeModeChange: (String) -> Unit,
     onScreenShieldChange: (Boolean) -> Unit,
     onAggressiveWakeChange: (Boolean) -> Unit = {},
+    onAlarmOverrideChange: (Boolean) -> Unit = {},
     onSyncCheckNow: () -> Unit = {},
+    onRunSelfTest: () -> Unit = {},
+    onCopyDiagnostics: () -> Unit = {},
+    onClearTimeline: () -> Unit = {},
     onRestartMonitor: () -> Unit,
     onDisableBatteryOptimization: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit = {},
@@ -429,6 +466,34 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                    HorizontalDivider(color = glass.divider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.alarm_override_title),
+                                color = glass.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.alarm_override_desc),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        LiquidToggle(
+                            checked = alarmOverrideEnabled,
+                            onCheckedChange = onAlarmOverrideChange,
+                        )
+                    }
                     CraftGlassButton(
                         text = stringResource(R.string.health_btn_local_test),
                         icon = Icons.Rounded.NotificationsActive,
@@ -546,8 +611,10 @@ fun SettingsScreen(
                 }
 
                 if (paired && serverReady) {
+                    var timelineExpanded by remember { mutableStateOf(false) }
+                    val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
                     val hasSyncError = syncDiagnostics.lastUploadError != null || syncDiagnostics.lastPollError != null
-                    val legacyWorker = !firebaseConfigured && syncDiagnostics.lastProtocolVersion in 1..2
+                    val legacyWorker = syncDiagnostics.lastProtocolVersion in 1..3
                     val diagColor = when {
                         hasSyncError -> glass.danger
                         legacyWorker -> glass.warning
@@ -632,6 +699,24 @@ fun SettingsScreen(
                             fontSize = 12.sp,
                         )
 
+                        val bgTime = if (syncDiagnostics.lastBgSyncAtMs > 0L) {
+                            DateUtils.getRelativeTimeSpanString(
+                                syncDiagnostics.lastBgSyncAtMs,
+                                nowMs,
+                                DateUtils.SECOND_IN_MILLIS,
+                                DateUtils.FORMAT_ABBREV_RELATIVE,
+                            ).toString()
+                        } else null
+                        Text(
+                            text = if (bgTime != null) {
+                                stringResource(R.string.diag_bg_sync_ok, bgTime)
+                            } else {
+                                stringResource(R.string.diag_bg_sync_none)
+                            },
+                            color = if (bgTime != null) glass.accent else glass.inkSecondary,
+                            fontSize = 12.sp,
+                        )
+
                         val engineLabel = when (syncDiagnostics.wakeEngineMode) {
                             "ALARM_CLOCK" -> stringResource(R.string.diag_engine_alarm_clock)
                             "EXACT" -> stringResource(R.string.diag_engine_exact)
@@ -685,15 +770,203 @@ fun SettingsScreen(
                         }
 
                         CraftGlassButton(
+                            text = if (selfTestBusy) {
+                                stringResource(R.string.diag_btn_self_testing)
+                            } else {
+                                stringResource(R.string.diag_btn_self_test)
+                            },
+                            icon = Icons.Rounded.NotificationsActive,
+                            accent = glass.accent,
+                            borderColor = glass.accent.copy(alpha = 0.45f),
+                            enabled = !selfTestBusy && !syncBusy,
+                            loading = selfTestBusy,
+                            onClick = onRunSelfTest,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        AnimatedVisibility(visible = selfTestSteps.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(glass.chipFill.copy(alpha = 0.65f))
+                                    .border(0.8.dp, glass.divider, RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                selfTestSteps.forEach { step ->
+                                    val stepColor = when (step.status) {
+                                        SelfTestStepStatus.PASS -> glass.accent
+                                        SelfTestStepStatus.WARN -> glass.warning
+                                        SelfTestStepStatus.FAIL -> glass.danger
+                                        SelfTestStepStatus.RUNNING -> glass.inkSecondary
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (step.status == SelfTestStepStatus.RUNNING) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 2.dp,
+                                                color = glass.accent,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = when (step.status) {
+                                                    SelfTestStepStatus.PASS -> Icons.Rounded.CheckCircle
+                                                    SelfTestStepStatus.WARN -> Icons.Rounded.WarningAmber
+                                                    else -> Icons.Rounded.ErrorOutline
+                                                },
+                                                contentDescription = null,
+                                                tint = stepColor,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = step.title,
+                                                color = glass.ink,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            if (step.detail.isNotBlank()) {
+                                                Text(
+                                                    text = step.detail,
+                                                    color = stepColor,
+                                                    fontSize = 11.sp,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        CraftGlassButton(
                             text = if (syncBusy) stringResource(R.string.connected_btn_refreshing) else stringResource(R.string.diag_btn_sync_now),
                             icon = Icons.Rounded.Sync,
                             accent = glass.accent,
                             borderColor = glass.accent.copy(alpha = 0.35f),
-                            enabled = !syncBusy,
+                            enabled = !syncBusy && !selfTestBusy,
                             loading = syncBusy,
                             onClick = onSyncCheckNow,
                             modifier = Modifier.fillMaxWidth(),
                         )
+
+                        HorizontalDivider(color = glass.divider)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .liquidPressable(onClick = { timelineExpanded = !timelineExpanded })
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = glass.inkSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.diag_timeline_title),
+                                color = glass.ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            LiquidGlassPill(
+                                label = "${diagnosticTimeline.size}",
+                                accent = glass.accent,
+                                container = glass.accentContainer,
+                            )
+                            Icon(
+                                imageVector = if (timelineExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = glass.inkSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
+                        val visibleEvents = if (timelineExpanded) {
+                            diagnosticTimeline.take(25)
+                        } else {
+                            diagnosticTimeline.take(2)
+                        }
+                        if (visibleEvents.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.diag_timeline_empty),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                visibleEvents.forEach { ev ->
+                                    val dotColor = when (ev.level) {
+                                        DiagnosticLevel.OK -> glass.accent
+                                        DiagnosticLevel.WARN -> glass.warning
+                                        DiagnosticLevel.ERROR -> glass.danger
+                                        DiagnosticLevel.INFO -> glass.inkSecondary
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor),
+                                        )
+                                        Text(
+                                            text = timeFormat.format(Date(ev.timestampMs)),
+                                            color = glass.inkSecondary,
+                                            fontSize = 11.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                        Text(
+                                            text = "[${ev.category}] ${ev.summary}",
+                                            color = glass.ink,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = timelineExpanded) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CraftGlassButton(
+                                    text = stringResource(R.string.diag_timeline_copy),
+                                    icon = Icons.Rounded.ContentCopy,
+                                    accent = glass.accent,
+                                    borderColor = glass.accent.copy(alpha = 0.35f),
+                                    onClick = onCopyDiagnostics,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CraftGlassButton(
+                                    text = stringResource(R.string.diag_timeline_clear),
+                                    icon = Icons.Rounded.DeleteOutline,
+                                    accent = glass.inkSecondary,
+                                    borderColor = glass.divider,
+                                    onClick = onClearTimeline,
+                                    modifier = Modifier.weight(0.6f),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -1,5 +1,7 @@
 package my.fgestudio.chargelink.monitor
 
+import android.content.Context
+import android.os.PowerManager
 import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,7 +10,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import my.fgestudio.chargelink.data.BatterySnapshot
 import my.fgestudio.chargelink.data.RoomStatus
+import org.json.JSONObject
 
 data class PublishedRoomStatus(
     val roomCode: String,
@@ -29,15 +34,30 @@ data class SyncDiagnostics(
     val lastAlertOutcomeAtMs: Long = 0L,
     val chargingKeepAliveActive: Boolean = false,
     val wakeEngineMode: String = "",
+    val lastBgSyncAtMs: Long = 0L,
 )
 
-/** Process-local runtime coordination between service, FCM receiver, and UI. */
+/** Process-local runtime coordination between service, watchdog, FCM receiver, and UI. */
 object MonitorRuntime {
+    private const val DIAG_PREFS = "chargelink_diag_timeline"
+    private const val KEY_TIMELINE = "timeline_json"
+    private const val KEY_DIAG_SNAPSHOT = "diag_snapshot_json"
+
+    /** Process-wide serialization lock so updateDevice & sendThresholdAlert never race across callers. */
+    val syncMutex: Mutex = Mutex()
+
     @Volatile var running: Boolean = false
         internal set
 
     @Volatile var disconnectedGuardUntilMs: Long = 0L
         internal set
+
+    @Volatile var lastKnownBattery: BatterySnapshot? = null
+        internal set
+
+    @Volatile private var handoffWakeLock: PowerManager.WakeLock? = null
+    @Volatile private var appContext: Context? = null
+    @Volatile private var timelineStore: DiagnosticTimeline = DiagnosticTimeline()
 
     private val _latestRoomStatus = MutableStateFlow<PublishedRoomStatus?>(null)
     val latestRoomStatus: StateFlow<PublishedRoomStatus?> = _latestRoomStatus.asStateFlow()
@@ -48,30 +68,118 @@ object MonitorRuntime {
     private val _diagnostics = MutableStateFlow(SyncDiagnostics())
     val diagnostics: StateFlow<SyncDiagnostics> = _diagnostics.asStateFlow()
 
+    private val _timeline = MutableStateFlow<List<DiagnosticEvent>>(emptyList())
+    val timeline: StateFlow<List<DiagnosticEvent>> = _timeline.asStateFlow()
+
+    @Synchronized
+    fun init(context: Context) {
+        val ctx = context.applicationContext
+        if (appContext != null) return
+        appContext = ctx
+        val prefs = ctx.getSharedPreferences(DIAG_PREFS, Context.MODE_PRIVATE)
+        val storage = object : TimelineStorage {
+            override fun loadRaw(): String? = prefs.getString(KEY_TIMELINE, null)
+            override fun saveRaw(json: String) {
+                prefs.edit().putString(KEY_TIMELINE, json).apply()
+            }
+            override fun clear() {
+                prefs.edit().remove(KEY_TIMELINE).apply()
+            }
+        }
+        timelineStore = DiagnosticTimeline(storage = storage)
+        _timeline.value = timelineStore.snapshot()
+
+        val rawDiag = prefs.getString(KEY_DIAG_SNAPSHOT, null)
+        if (!rawDiag.isNullOrBlank()) {
+            runCatching {
+                val obj = JSONObject(rawDiag)
+                _diagnostics.value = SyncDiagnostics(
+                    lastUploadAtMs = obj.optLong("uAt", 0L),
+                    lastUploadLevel = if (obj.has("uLvl") && !obj.isNull("uLvl")) obj.optInt("uLvl") else null,
+                    lastUploadCharging = if (obj.has("uChg") && !obj.isNull("uChg")) obj.optBoolean("uChg") else null,
+                    lastUploadError = obj.optString("uErr").takeIf { it.isNotBlank() },
+                    lastPollAtMs = obj.optLong("pAt", 0L),
+                    lastPollError = obj.optString("pErr").takeIf { it.isNotBlank() },
+                    lastProtocolVersion = obj.optInt("proto", 0),
+                    lastActiveAlertCount = obj.optInt("aCnt", 0),
+                    lastAlertOutcome = obj.optString("aOut").takeIf { it.isNotBlank() },
+                    lastAlertOutcomeAtMs = obj.optLong("aAt", 0L),
+                    chargingKeepAliveActive = false,
+                    wakeEngineMode = obj.optString("wake", ""),
+                    lastBgSyncAtMs = obj.optLong("bgAt", 0L),
+                )
+            }
+        }
+    }
+
+    /**
+     * Acquires a strongly-referenced handoff WakeLock so GC finalization can never release it
+     * while handing off from BroadcastReceiver to BatteryMonitorService.
+     */
+    @Synchronized
+    fun acquireHandoffWakeLock(context: Context, tag: String = "ChargeLink:Handoff", timeoutMs: Long = 10_000L) {
+        val pm = context.applicationContext.getSystemService(PowerManager::class.java) ?: return
+        runCatching {
+            val wl = handoffWakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag).apply {
+                setReferenceCounted(false)
+            }.also { handoffWakeLock = it }
+            wl.acquire(timeoutMs)
+        }
+    }
+
+    @Synchronized
+    fun releaseHandoffWakeLock() {
+        runCatching {
+            val wl = handoffWakeLock
+            if (wl != null && wl.isHeld) wl.release()
+        }
+    }
+
     fun isInDisconnectGuard(): Boolean = SystemClock.elapsedRealtime() < disconnectedGuardUntilMs
 
-    fun publishRoomStatus(roomCode: String, status: RoomStatus) {
+    fun recordEvent(category: String, level: DiagnosticLevel, summary: String) {
+        _timeline.value = timelineStore.record(category, level, summary)
+    }
+
+    fun clearTimeline() {
+        _timeline.value = timelineStore.clear()
+    }
+
+    fun publishRoomStatus(roomCode: String, status: RoomStatus, fromBackground: Boolean = false) {
         val now = System.currentTimeMillis()
         _latestRoomStatus.value = PublishedRoomStatus(
             roomCode = roomCode,
             status = status,
             receivedAtMs = now,
         )
-        recordPollSuccess(status, now)
+        recordPollSuccess(status, now, fromBackground = fromBackground)
     }
 
-    fun recordPollSuccess(status: RoomStatus, now: Long = System.currentTimeMillis()) {
+    fun recordPollSuccess(
+        status: RoomStatus,
+        now: Long = System.currentTimeMillis(),
+        fromBackground: Boolean = false,
+    ) {
         _diagnostics.update {
             it.copy(
                 lastPollAtMs = now,
                 lastPollError = null,
                 lastProtocolVersion = status.protocolVersion,
                 lastActiveAlertCount = status.activeAlerts.size,
+                lastBgSyncAtMs = if (fromBackground) now else it.lastBgSyncAtMs,
+            )
+        }
+        persistDiagnostics()
+        if (fromBackground || status.activeAlerts.isNotEmpty()) {
+            recordEvent(
+                category = if (fromBackground) "BG_POLL" else "POLL",
+                level = DiagnosticLevel.OK,
+                summary = "v${status.protocolVersion} · ${status.devices.size} dev · ${status.activeAlerts.size} alert(s)",
             )
         }
     }
 
-    fun recordUploadSuccess(level: Int, charging: Boolean) {
+    fun recordUploadSuccess(level: Int, charging: Boolean, fromBackground: Boolean = false) {
         val now = System.currentTimeMillis()
         _diagnostics.update {
             it.copy(
@@ -79,23 +187,44 @@ object MonitorRuntime {
                 lastUploadLevel = level,
                 lastUploadCharging = charging,
                 lastUploadError = null,
+                lastBgSyncAtMs = if (fromBackground) now else it.lastBgSyncAtMs,
             )
         }
+        persistDiagnostics()
+        recordEvent(
+            category = if (fromBackground) "BG_UP" else "UPLOAD",
+            level = DiagnosticLevel.OK,
+            summary = "$level% · ${if (charging) "charging" else "idle"}",
+        )
     }
 
-    fun recordUploadError(error: String) {
+    fun recordUploadError(error: String, fromBackground: Boolean = false) {
+        val clipped = error.take(120)
         _diagnostics.update {
-            it.copy(lastUploadError = error.take(120))
+            it.copy(lastUploadError = clipped)
         }
+        persistDiagnostics()
+        recordEvent(
+            category = if (fromBackground) "BG_UP" else "UPLOAD",
+            level = DiagnosticLevel.ERROR,
+            summary = "Upload failed: $clipped",
+        )
     }
 
-    fun recordPollError(error: String) {
+    fun recordPollError(error: String, fromBackground: Boolean = false) {
+        val clipped = error.take(120)
         _diagnostics.update {
-            it.copy(lastPollError = error.take(120))
+            it.copy(lastPollError = clipped)
         }
+        persistDiagnostics()
+        recordEvent(
+            category = if (fromBackground) "BG_POLL" else "POLL",
+            level = DiagnosticLevel.ERROR,
+            summary = "Poll failed: $clipped",
+        )
     }
 
-    fun recordAlertOutcome(outcome: String) {
+    fun recordAlertOutcome(outcome: String, detail: String? = null) {
         val now = System.currentTimeMillis()
         _diagnostics.update {
             it.copy(
@@ -103,6 +232,14 @@ object MonitorRuntime {
                 lastAlertOutcomeAtMs = now,
             )
         }
+        persistDiagnostics()
+        val level = when (outcome) {
+            "SHOWN" -> DiagnosticLevel.OK
+            "NOTIF_BLOCKED", "CHANNEL_NO_BANNER" -> DiagnosticLevel.ERROR
+            else -> DiagnosticLevel.WARN
+        }
+        val text = if (detail.isNullOrBlank()) outcome else "$outcome ($detail)"
+        recordEvent("ALERT", level, text)
     }
 
     fun recordChargingKeepAlive(active: Boolean) {
@@ -111,14 +248,40 @@ object MonitorRuntime {
 
     fun recordWakeEngine(mode: String) {
         _diagnostics.update { it.copy(wakeEngineMode = mode) }
+        persistDiagnostics()
     }
 
     fun clearRoomStatus() {
         _latestRoomStatus.value = null
         _diagnostics.value = SyncDiagnostics()
+        clearTimeline()
+        appContext?.getSharedPreferences(DIAG_PREFS, Context.MODE_PRIVATE)
+            ?.edit()?.remove(KEY_DIAG_SNAPSHOT)?.apply()
     }
 
     fun requestUiRefresh() {
         _uiRefreshRequests.tryEmit(Unit)
+    }
+
+    private fun persistDiagnostics() {
+        val ctx = appContext ?: return
+        val d = _diagnostics.value
+        val obj = JSONObject()
+            .put("uAt", d.lastUploadAtMs)
+            .put("uLvl", d.lastUploadLevel ?: JSONObject.NULL)
+            .put("uChg", d.lastUploadCharging ?: JSONObject.NULL)
+            .put("uErr", d.lastUploadError ?: "")
+            .put("pAt", d.lastPollAtMs)
+            .put("pErr", d.lastPollError ?: "")
+            .put("proto", d.lastProtocolVersion)
+            .put("aCnt", d.lastActiveAlertCount)
+            .put("aOut", d.lastAlertOutcome ?: "")
+            .put("aAt", d.lastAlertOutcomeAtMs)
+            .put("wake", d.wakeEngineMode)
+            .put("bgAt", d.lastBgSyncAtMs)
+        ctx.getSharedPreferences(DIAG_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DIAG_SNAPSHOT, obj.toString())
+            .apply()
     }
 }

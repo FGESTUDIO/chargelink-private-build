@@ -370,8 +370,8 @@
     <string name="diag_poll_none">Last sync: none yet</string>
     <string name="diag_poll_err">Sync failed: %1$s</string>
     <string name="diag_alert_outcome">Last alert check: %1$s (%2$s)</string>
-    <string name="diag_worker_upgrade_needed">Your Worker is on protocol v%1$d (legacy). Direct-mode notifications require upgrading your Worker to v3 in One-Click Deploy.</string>
-    <string name="diag_btn_upgrade_worker">Upgrade Worker to v3</string>
+    <string name="diag_worker_upgrade_needed">Your Worker is on protocol v%1$d (legacy). Upgrade to Worker v4 in One-Click Deploy for isolated KV alert storage and zero race drops.</string>
+    <string name="diag_btn_upgrade_worker">Upgrade Worker to v4</string>
 
     <!-- v2.4.0 One-Tap System Permission Shortcuts -->
     <string name="perm_shortcuts_title">One-Tap System Settings</string>
@@ -402,4 +402,30 @@
     <string name="banner_peer_reached_title">%1$s reached %2$d%%</string>
     <string name="banner_peer_reached_body">Target %1$d%% reached — unplug the charger now to prevent overcharging.</string>
     <string name="banner_btn_mute_cycle">Silence Cycle</string>
+
+    <!-- v2.6.0 Alarm Override, Persistent Event Timeline & E2E Self-Test -->
+    <string name="alarm_override_title">Force Alarm Chime &amp; Vibration</string>
+    <string name="alarm_override_desc">Plays a brief 3.5s alarm-channel chime and strong vibration when threshold is reached — alerts even when phone is on Silent Mode.</string>
+    <string name="diag_bg_sync_ok">Last background wake: %1$s</string>
+    <string name="diag_bg_sync_none">Last background wake: waiting for first screen-off cycle</string>
+    <string name="diag_timeline_title">Persistent Event Timeline</string>
+    <string name="diag_timeline_empty">No background events recorded yet</string>
+    <string name="diag_timeline_copy">Copy Diagnostics</string>
+    <string name="diag_timeline_clear">Clear</string>
+    <string name="msg_diag_copied">Diagnostics &amp; event timeline copied</string>
+    <string name="diag_btn_self_test">Run End-to-End Alert Self-Test</string>
+    <string name="diag_btn_self_testing">Running 4-step self-test…</string>
+    <string name="selftest_step_worker">1. Cloud Worker &amp; Protocol</string>
+    <string name="selftest_step_upload">2. Auth &amp; Battery KV Upload</string>
+    <string name="selftest_step_alert">3. Cloud Alert &amp; Poll Round-Trip</string>
+    <string name="selftest_step_channel">4. Local Alert Channel &amp; Sound</string>
+    <string name="selftest_pass_worker">Worker v%1$d · %2$dms</string>
+    <string name="selftest_warn_worker_legacy">Worker v%1$d (upgrade to v4 recommended)</string>
+    <string name="selftest_pass_upload">Uploaded %1$d%% · %2$dms</string>
+    <string name="selftest_pass_alert_fcm">FCM pushed to %1$d peer(s) · poll OK</string>
+    <string name="selftest_pass_alert_direct">Direct-Link queued for %1$d peer(s) · poll OK</string>
+    <string name="selftest_warn_alert_no_peers">Alert endpoint OK (no paired peer yet)</string>
+    <string name="selftest_pass_channel">Channel v2 active (IMPORTANCE_HIGH) · test fired</string>
+    <string name="selftest_fail_channel">Blocked or banner disabled — tap Alert Channel above</string>
+    <string name="msg_test_alert_received">Received cross-device test alert!</string>
 </resources>

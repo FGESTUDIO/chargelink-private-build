@@ -34,7 +34,7 @@ async function call(path, { method = "POST", token, accessKey, body, rawBody, ip
 const health = await call("/health", { method: "GET" });
 assert.equal(health.status, 200);
 assert.equal(health.body.ok, true);
-assert.equal(health.body.protocolVersion, 3);
+assert.equal(health.body.protocolVersion, 4);
 assert.equal(health.body.firebaseConfigured, false);
 assert.equal(health.body.accessKeyRequired, false);
 assert.equal(health.headers.get("X-Content-Type-Options"), "nosniff");
@@ -90,7 +90,7 @@ const room = await call(`/v1/rooms/${created.body.roomCode}`, {
 });
 assert.equal(room.status, 200);
 assert.equal(room.body.devices.length, 3);
-assert.equal(room.body.protocolVersion, 3);
+assert.equal(room.body.protocolVersion, 4);
 assert.ok(room.body.devices.every((device) => !("authHash" in device)));
 
 // 7. Alert & status-refresh without registered targets (Direct-Poll mode)

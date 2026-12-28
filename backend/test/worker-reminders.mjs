@@ -48,7 +48,7 @@ await Promise.all([
 assert.equal(sent.length, 0, "idle state updates must not wake the other device");
 const room = () => call(`/v1/rooms/${a.roomCode}`, a.authToken, undefined, "GET");
 let status = (await room()).body;
-assert.equal(status.protocolVersion, 3);
+assert.equal(status.protocolVersion, 4);
 assert.equal(status.devices.find(d => d.id === "phone").batteryLevel, 97);
 assert.equal(status.devices.find(d => d.id === "tablet").batteryLevel, 60);
 assert.ok(status.devices.every(d => !("authHash" in d) && !("fcmToken" in d)));
