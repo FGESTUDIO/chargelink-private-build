@@ -13,3 +13,9 @@ FIREBASE_PRIVATE_KEY=
 
 # Optional but strongly recommended private passphrase to protect your Worker quota
 SERVER_ACCESS_KEY=
+
+# Optional public HTTPS Webhook URL for Home Assistant / smart-plug auto power cutoff
+ALERT_WEBHOOK_URL=
+
+# Optional HMAC-SHA256 signing secret (sent as X-ChargeLink-Signature: sha256=<hex>)
+ALERT_WEBHOOK_SECRET=

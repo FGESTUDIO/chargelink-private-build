@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +54,7 @@ fun deviceIconVector(iconKey: String): ImageVector = when (iconKey) {
     else -> Icons.Rounded.PhoneAndroid
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PeerDeviceItem(
     device: RemoteDevice,
@@ -201,6 +204,7 @@ fun PeerDeviceItem(
             else -> stringResource(R.string.device_push_pending)
         }
         val isHot = device.temperatureC != null && device.temperatureC >= 42.0f
+        val showPower = device.charging && device.powerWatts != null && device.powerWatts >= 1.0f
         val showEta = device.charging && !reached && device.etaMinutes != null && device.etaMinutes > 0
         val showTemp = device.temperatureC != null && device.temperatureC in 10f..90f
 
@@ -236,18 +240,32 @@ fun PeerDeviceItem(
             )
         }
 
-        if (showEta || showTemp) {
-            Row(
+        if (showPower || showEta || showTemp) {
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (showPower) {
+                    Text(
+                        text = String.format(java.util.Locale.US, "%.1fW", device.powerWatts!!),
+                        color = glass.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(glass.accentContainer)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
                 if (showEta) {
                     Text(
                         text = stringResource(R.string.peer_eta_short, device.etaMinutes!!, device.threshold),
                         color = glass.accent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(glass.accentContainer)
@@ -261,6 +279,7 @@ fun PeerDeviceItem(
                         color = if (isHot) glass.danger else glass.inkSecondary,
                         fontSize = 11.sp,
                         fontWeight = if (isHot) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(if (isHot) glass.dangerSurface else glass.chipFill)

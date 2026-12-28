@@ -6,8 +6,10 @@ import Combine
 final class BatteryMonitorManager: ObservableObject {
     @Published private(set) var battery: BatterySnapshot = BatterySnapshot(level: 0, charging: false, isFull: false)
     @Published private(set) var isMonitoringActive: Bool = false
+    @Published private(set) var localEtaMinutes: Int? = nil
 
     private let prefs: AppPreferences
+    private let velocityTracker = ChargeVelocityTracker()
     private var lastReportedLevel: Int?
     private var lastReportedCharging: Bool?
     private var lastReportAtMs: Int64 = 0
@@ -59,6 +61,8 @@ final class BatteryMonitorManager: ObservableObject {
         reminderTask = nil
         syncTask?.cancel()
         syncTask = nil
+        velocityTracker.reset()
+        localEtaMinutes = nil
         isMonitoringActive = false
     }
 
@@ -115,6 +119,15 @@ final class BatteryMonitorManager: ObservableObject {
             : raw
 
         battery = guarded
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        if !sensorUnknown {
+            localEtaMinutes = velocityTracker.record(
+                level: guarded.level,
+                charging: guarded.charging && prefs.monitorEnabled,
+                targetThreshold: prefs.threshold,
+                nowMs: nowMs
+            )
+        }
 
         guard prefs.monitorEnabled, prefs.isPaired, prefs.isBackendConfigured else {
             reminderTask?.cancel()
@@ -139,7 +152,6 @@ final class BatteryMonitorManager: ObservableObject {
             }
         }
 
-        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         let shouldSync = BatteryReportPolicy.shouldReport(
             currentLevel: guarded.level,
             currentCharging: guarded.charging,
@@ -167,7 +179,8 @@ final class BatteryMonitorManager: ObservableObject {
                 try await BackendClient.from(self.prefs).updateDevice(
                     prefs: self.prefs,
                     battery: snapshot,
-                    stoppedSessions: stopped
+                    stoppedSessions: stopped,
+                    etaMinutes: self.localEtaMinutes
                 )
                 self.lastReportAtMs = Int64(Date().timeIntervalSince1970 * 1000)
                 self.lastReportedLevel = snapshot.level

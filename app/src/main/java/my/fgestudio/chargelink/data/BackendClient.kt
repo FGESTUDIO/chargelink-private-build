@@ -54,6 +54,7 @@ class BackendClient internal constructor(
             protocolVersion = json.optInt("protocolVersion", 1),
             firebaseConfigured = json.optBoolean("firebaseConfigured", true),
             accessKeyRequired = json.optBoolean("accessKeyRequired", false),
+            webhookConfigured = json.optBoolean("webhookConfigured", false),
         )
     }
 
@@ -158,6 +159,12 @@ class BackendClient internal constructor(
                 body.put("etaMinutes", etaMinutes)
             } else {
                 body.put("etaMinutes", JSONObject.NULL)
+            }
+            val watts = it.powerWatts?.takeIf { w -> effectiveCharging && w in 0f..300f }
+            if (watts != null) {
+                body.put("powerWatts", kotlin.math.round(watts * 10.0) / 10.0)
+            } else {
+                body.put("powerWatts", JSONObject.NULL)
             }
         }
         val result = executeRequest(
@@ -298,6 +305,11 @@ class BackendClient internal constructor(
                     } else {
                         null
                     }
+                    val pwrW = if (item.has("powerWatts") && !item.isNull("powerWatts")) {
+                        item.optDouble("powerWatts", Double.NaN).takeIf { !it.isNaN() && it in 0.0..300.0 }?.toFloat()
+                    } else {
+                        null
+                    }
                     add(
                         RemoteDevice(
                             id = item.getString("id"),
@@ -314,6 +326,7 @@ class BackendClient internal constructor(
                             reminderIntervalMinutes = item.optInt("reminderIntervalMinutes", 1).coerceIn(1, 60),
                             temperatureC = tempC,
                             etaMinutes = etaMin,
+                            powerWatts = pwrW,
                         ),
                     )
                 }

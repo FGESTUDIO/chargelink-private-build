@@ -2,6 +2,23 @@
 
 All notable changes to **ChargeLink** are documented in this file.
 
+## [3.1.0] - 2026-12-28
+
+**Live Power Telemetry, Smart-Plug Auto-Cutoff Webhooks & Full Dual-Platform Craft** — adding real-time charging wattage telemetry, signed Home Assistant / smart-plug auto-cutoff webhooks, a native Android Quick Settings Tile, and complete iOS SwiftUI feature & UX parity.
+
+### Highlights
+- **Real-Time Charging Wattage (`powerWatts`) Telemetry**:
+  - Android `BatteryReader` reads `EXTRA_VOLTAGE` + `BATTERY_PROPERTY_CURRENT_NOW` with automatic µA unit latching, inverted-sign normalization, and guarded legacy OEM mA fallback (`0.5–260W`), preventing false fast-charge spikes during 99–100% trickle float.
+  - Displayed as a live charging pill on Home (`Fast · XX.XW` at `≥ 18W`), synced across Android & iOS paired peer cards via Worker v4 `powerWatts` (auto-cleared on unplug), surfaced on the Android Home-Screen Widget & Quick Settings Tile, and recorded as `peakPowerWatts` in local `ChargeHistoryStore`.
+- **Signed Smart-Plug / Home Assistant Webhooks (`ALERT_WEBHOOK_URL` + `ALERT_WEBHOOK_SECRET`)**:
+  - Cloudflare Worker v4 fires SSRF-hardened (public HTTPS only, blocks private/loopback/link-local hosts, `redirect: "error"`), non-blocking 4s-timeout JSON webhooks with optional HMAC-SHA256 `X-ChargeLink-Signature: sha256=<hex>` on `charge_threshold`, `charge_overheat`, `charge_stopped`, and `charge_test` — enabling automatic smart-plug power cutoff even with 0 paired peer devices.
+  - Surfaced as `webhookConfigured` in `/health` and covered by dedicated backend tests (`worker-v4-power-webhooks.mjs`).
+- **Native Android Quick Settings Tile (`ChargeLinkTileService`)**:
+  - Live system control-center tile displaying current battery %, target, and live wattage (or `Paused`), allowing 1-tap monitoring pause/resume without opening the app (bidirectionally synced with `ChargeLinkApp`, `MonitorRuntime`, and `ChargeLinkWidgetProvider`).
+- **iOS SwiftUI v3.1.0 Telemetry, ETA, Banner & Night Quiet Hours Parity**:
+  - Added pure Swift `ChargeVelocityTracker` (EWMA ETA uploaded to Worker v4 & shown on Home) and `QuietHoursPolicy` with Settings toggle/window selector (visual banners stay active while sounds mute during quiet hours; overheat warnings always ring).
+  - Upgraded `PeerDeviceRowView` to render live `powerWatts`, `etaMinutes`, and `temperatureC` (with red danger highlight when hot), added a glowing in-app reached-threshold peer banner with 1-tap `Silence Cycle`, and expanded `ChargeLinkLogicTests` XCTest coverage.
+
 ## [3.0.0] - 2026-12-28
 
 **Smart Guardian & Full Cross-Platform Parity Edition** — evolving ChargeLink from a threshold alarm into an intelligent, battery-health-first cross-device charging companion across Android, iOS, and Cloudflare Workers.

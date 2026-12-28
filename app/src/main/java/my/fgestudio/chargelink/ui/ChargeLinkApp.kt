@@ -706,9 +706,11 @@ fun ChargeLinkApp(
                         }
                     }
                 }
-                // Refresh immediately whenever an incoming threshold or stop FCM push arrives.
+                // Refresh immediately whenever an incoming threshold/stop FCM push or Quick Settings Tile toggle arrives.
                 val pushRefreshJob = launch {
                     MonitorRuntime.uiRefreshRequests.collect {
+                        monitoring = preferences.monitorEnabled
+                        monitorRunning = MonitorRuntime.running
                         if (preferences.isPaired && preferences.roomCode == activeRoom) {
                             refreshRoom(silent = true)
                         }
@@ -769,6 +771,7 @@ fun ChargeLinkApp(
     LaunchedEffect(monitoring, selectedTab, paired, activeInvite, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
+                monitoring = preferences.monitorEnabled
                 monitorRunning = MonitorRuntime.running
                 batteryOptimizationDisabled = isBatteryOptimizationDisabled(context)
                 exactAlarmAllowed = canScheduleExactAlarms(context)
@@ -975,6 +978,7 @@ fun ChargeLinkApp(
                             onToggleMonitoring = { enabled ->
                                 monitoring = enabled
                                 preferences.monitorEnabled = enabled
+                                my.fgestudio.chargelink.widget.ChargeLinkTileService.requestSync(context)
                                 if (enabled) {
                                     if (paired && serverConfigured) {
                                         runCatching { MonitorController.start(context, refreshConfig = true) }

@@ -12,6 +12,10 @@ final class ChargeLinkViewModel: ObservableObject {
     @Published var reminderIntervalMinutes: Int
     @Published var themeMode: String
     @Published var monitorEnabled: Bool
+    @Published var quietHoursEnabled: Bool
+    @Published var quietStartHour: Int
+    @Published var quietEndHour: Int
+    @Published var mutedBannerCycles: Set<String> = []
     @Published var paired: Bool
     @Published var roomCode: String
     @Published var pairingExpiresAt: Int64 = 0
@@ -40,11 +44,38 @@ final class ChargeLinkViewModel: ObservableObject {
         self.reminderIntervalMinutes = prefs.reminderIntervalMinutes
         self.themeMode = prefs.themeMode
         self.monitorEnabled = prefs.monitorEnabled
+        self.quietHoursEnabled = prefs.quietHoursEnabled
+        self.quietStartHour = prefs.quietStartHour
+        self.quietEndHour = prefs.quietEndHour
         self.paired = prefs.isPaired
         self.roomCode = prefs.roomCode ?? ""
 
         self.monitorCancellable = resolvedMonitor.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
+        }
+    }
+
+    func updateQuietHours(enabled: Bool) {
+        quietHoursEnabled = enabled
+        prefs.quietHoursEnabled = enabled
+    }
+
+    func updateQuietWindow(startHour: Int, endHour: Int) {
+        quietStartHour = startHour
+        quietEndHour = endHour
+        prefs.quietStartHour = startHour
+        prefs.quietEndHour = endHour
+    }
+
+    func bannerCycleKey(for device: RemoteDevice) -> String {
+        let cycle = (device.sessionId?.isEmpty == false) ? device.sessionId! : "reached-\(device.threshold)"
+        return "\(device.id):\(cycle)"
+    }
+
+    func silencePeerBanner(_ device: RemoteDevice) {
+        mutedBannerCycles.insert(bannerCycleKey(for: device))
+        Task {
+            await NotificationManager.shared.mutePeerCycle(sourceId: device.id, sessionId: device.sessionId)
         }
     }
 
@@ -174,7 +205,11 @@ final class ChargeLinkViewModel: ObservableObject {
         if paired && isServerConfigured {
             Task {
                 do {
-                    try await BackendClient.from(prefs).updateDevice(prefs: prefs, battery: monitor.battery)
+                    try await BackendClient.from(prefs).updateDevice(
+                        prefs: prefs,
+                        battery: monitor.battery,
+                        etaMinutes: monitor.localEtaMinutes
+                    )
                     showBanner(NSLocalizedString("msg_name_saved", comment: ""))
                 } catch {
                     showBanner(error.localizedDescription, error: true)
@@ -229,7 +264,11 @@ final class ChargeLinkViewModel: ObservableObject {
         defer { refreshing = false }
         showBanner(NSLocalizedString("msg_refreshing_peers", comment: ""))
         do {
-            try await BackendClient.from(prefs).updateDevice(prefs: prefs, battery: monitor.battery)
+            try await BackendClient.from(prefs).updateDevice(
+                prefs: prefs,
+                battery: monitor.battery,
+                etaMinutes: monitor.localEtaMinutes
+            )
             _ = try? await BackendClient.from(prefs).requestStatusRefresh(
                 prefs: prefs,
                 requestId: "status-\(UUID().uuidString.lowercased())"
@@ -396,6 +435,7 @@ final class ChargeLinkViewModel: ObservableObject {
         pairLocked = false
         activeInvite = nil
         remoteDevices = []
+        mutedBannerCycles.removeAll()
         showBanner(notice)
     }
 }

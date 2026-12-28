@@ -62,6 +62,7 @@ class BatteryMonitorService : Service() {
     private var plugDebounceUntilElapsedMs = 0L
     private var reminderJob: Job? = null
     private var plugDebounceSyncJob: Job? = null
+    private var stopFlushJob: Job? = null
     private var reminderIntervalSnapshotMin = 1
     private var fastFallback = false
     private var modernBackend = false
@@ -213,6 +214,8 @@ class BatteryMonitorService : Service() {
             flushStopAndShutdown()
             return START_NOT_STICKY
         }
+        stopFlushJob?.cancel()
+        stopFlushJob = null
         if (!preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
             releaseChargingKeepAlive()
             WatchdogAlarmReceiver.cancel(this)
@@ -312,6 +315,7 @@ class BatteryMonitorService : Service() {
             runCatching { unregisterReceiver(batteryReceiver) }
             runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
         }
+        stopFlushJob?.cancel()
         plugDebounceSyncJob?.cancel()
         reminderJob?.cancel()
         updates.close()
@@ -327,19 +331,23 @@ class BatteryMonitorService : Service() {
         ChargeLinkRecoveryWorker.cancelAll(this)
         plugDebounceSyncJob?.cancel()
         reminderJob?.cancel()
+        stopFlushJob?.cancel()
         if (!initialized || !preferences.isPaired || !preferences.isBackendConfigured) {
             stopSelf()
             return
         }
-        scope.launch {
+        stopFlushJob = scope.launch {
             withBoundedWakeLock(active = true, tag = "ChargeLink:StopFlush", holdWifi = true) {
+                if (preferences.monitorEnabled) return@withBoundedWakeLock
                 if (preferences.chargeSessionId != null) {
                     preferences.endChargingSession()
                 }
-                val snapshot = BatteryReader.read(this@BatteryMonitorService).copy(charging = false)
+                val snapshot = BatteryReader.read(this@BatteryMonitorService).copy(charging = false, powerWatts = null)
                 val stopped = preferences.pendingStoppedSessions
                 for (attempt in 0..1) {
+                    if (preferences.monitorEnabled) return@withBoundedWakeLock
                     val res = MonitorRuntime.syncMutex.withLock {
+                        if (preferences.monitorEnabled) return@withLock ApiResult.Success(Unit)
                         BackendClient.from(preferences, requestTimeoutMs = 6_000).updateDevice(
                             preferences = preferences,
                             battery = snapshot,
@@ -350,7 +358,9 @@ class BatteryMonitorService : Service() {
                     if (attempt == 0) delay(1_500L)
                 }
             }
-            stopSelf()
+            if (!preferences.monitorEnabled) {
+                stopSelf()
+            }
         }
     }
 

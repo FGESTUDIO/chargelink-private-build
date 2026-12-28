@@ -471,4 +471,12 @@
     <string name="widget_eta_short">约 %1$d 分达标</string>
     <string name="widget_charging_target">充至 %1$d%%</string>
     <string name="widget_target_short">目标 %1$d%%</string>
+
+    <!-- v3.1.0 实时充电功率与系统快捷开关 -->
+    <string name="home_power_fast_pill">快充 · %1$s</string>
+    <string name="qs_tile_label">充电互联</string>
+    <string name="qs_tile_setup_needed">点击配置</string>
+    <string name="qs_tile_paused">已暂停守护</string>
+    <string name="qs_tile_active_sub">%1$d%% · 目标 %2$d%%</string>
+    <string name="qs_tile_charging_watts">%1$d%%→%2$d%% · %3$s</string>
 </resources>

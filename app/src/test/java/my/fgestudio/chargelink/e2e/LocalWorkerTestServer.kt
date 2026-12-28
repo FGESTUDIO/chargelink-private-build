@@ -41,6 +41,7 @@ class LocalWorkerTestServer : AutoCloseable {
         var reminderIntervalMinutes: Int = 1,
         var temperatureC: Double? = null,
         var etaMinutes: Int? = null,
+        var powerWatts: Double? = null,
         val stoppedSessions: MutableSet<String> = mutableSetOf(),
         val recentEventIds: MutableSet<String> = mutableSetOf(),
     )
@@ -168,6 +169,7 @@ class LocalWorkerTestServer : AutoCloseable {
                         .put("protocolVersion", legacyProtocolVersion ?: 4)
                         .put("firebaseConfigured", false)
                         .put("accessKeyRequired", false)
+                        .put("webhookConfigured", true)
                 }
                 method == "POST" && path == "/v1/rooms" -> {
                     val code = "TEST${(1000..9999).random()}"
@@ -224,9 +226,13 @@ class LocalWorkerTestServer : AutoCloseable {
                         if (body.has("etaMinutes")) {
                             dev.etaMinutes = if (body.isNull("etaMinutes")) null else body.optInt("etaMinutes")
                         }
+                        if (body.has("powerWatts")) {
+                            dev.powerWatts = if (body.isNull("powerWatts")) null else body.optDouble("powerWatts")
+                        }
                         if (!dev.charging) {
                             dev.sessionId = null
                             dev.etaMinutes = null
+                            dev.powerWatts = null
                             room.thresholdAlerts.remove(dev.id)
                             room.overheatAlerts.remove(dev.id)
                         } else if (dev.batteryLevel < dev.threshold) {
@@ -331,6 +337,7 @@ class LocalWorkerTestServer : AutoCloseable {
                             obj.put("reminderIntervalMinutes", d.reminderIntervalMinutes)
                             obj.put("temperatureC", d.temperatureC ?: JSONObject.NULL)
                             obj.put("etaMinutes", d.etaMinutes ?: JSONObject.NULL)
+                            obj.put("powerWatts", d.powerWatts ?: JSONObject.NULL)
                         }
                         devicesArr.put(obj)
                     }

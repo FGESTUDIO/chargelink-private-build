@@ -21,6 +21,7 @@ const RATE_LIMIT_MAX_WRITES = 60;
 const RATE_LIMIT_MAX_READS = 120;
 const MAX_RATE_BUCKETS = 1000;
 const FETCH_TIMEOUT_MS = 10_000;
+const WEBHOOK_TIMEOUT_MS = 4_000;
 
 let cachedGoogleToken = null;
 const rateBuckets = new Map();
@@ -44,6 +45,7 @@ export default {
           platforms: ["android", "ios"],
           firebaseConfigured: isFirebaseConfigured(env),
           accessKeyRequired: Boolean(env.SERVER_ACCESS_KEY),
+          webhookConfigured: Boolean(resolveWebhookUrl(env)),
         });
       }
       if (request.method === "POST" && url.pathname === "/v1/rooms") {
@@ -430,6 +432,7 @@ async function updateDevice(request, env) {
     : undefined;
   const temperatureC = body.temperatureC !== undefined ? optionalTemperatureC(body.temperatureC) : undefined;
   const etaMinutes = body.etaMinutes !== undefined ? optionalEtaMinutes(body.etaMinutes) : undefined;
+  const powerWatts = body.powerWatts !== undefined ? optionalPowerWatts(body.powerWatts) : undefined;
   if (body.charging !== undefined && typeof body.charging !== "boolean") {
     throw httpError(400, "Invalid charging state format", "INVALID_INPUT");
   }
@@ -473,6 +476,7 @@ async function updateDevice(request, env) {
     if (reminderIntervalMinutes !== undefined) nextState.reminderIntervalMinutes = reminderIntervalMinutes;
     if (temperatureC !== undefined) nextState.temperatureC = temperatureC;
     if (etaMinutes !== undefined) nextState.etaMinutes = etaMinutes;
+    if (powerWatts !== undefined) nextState.powerWatts = powerWatts;
     if (body.charging !== undefined) {
       nextState.charging = body.charging && body.monitorEnabled !== false;
     } else if (body.monitorEnabled === false) {
@@ -482,6 +486,7 @@ async function updateDevice(request, env) {
     if (ending || !nextState.charging) {
       nextState.sessionId = null;
       nextState.etaMinutes = null;
+      nextState.powerWatts = null;
       nextState.activeAlert = null;
       shouldDeleteThresholdAlert = true;
       shouldDeleteOverheatAlert = true;
@@ -514,15 +519,37 @@ async function updateDevice(request, env) {
 
   if (stopped.size > 0 || currentStop) {
     const stopList = stopped.size ? [...stopped] : [""];
-    const stopResults = await Promise.allSettled(
-      stopList.map((sid) => notifyPeers(env, room, device.id, {
-        type: "charge_stopped",
-        roomCode: room.code,
-        sourceDeviceId: device.id,
-        sessionId: sid,
-        observedAt: String(observedAt),
-      })),
-    );
+    const shouldFireStopWebhook = !nextState?.charging;
+    const tasks = [
+      Promise.allSettled(
+        stopList.map((sid) => notifyPeers(env, room, device.id, {
+          type: "charge_stopped",
+          roomCode: room.code,
+          sourceDeviceId: device.id,
+          sessionId: sid,
+          observedAt: String(observedAt),
+        })),
+      ),
+    ];
+    if (shouldFireStopWebhook) {
+      tasks.push(
+        dispatchAlertWebhook(env, {
+          event: "charge_stopped",
+          roomCode: room.code,
+          deviceId: device.id,
+          deviceName,
+          platform,
+          batteryLevel: nextState?.batteryLevel ?? previous.batteryLevel ?? 0,
+          threshold: nextState?.threshold ?? previous.threshold ?? 95,
+          charging: false,
+          temperatureC: nextState?.temperatureC ?? previous.temperatureC ?? null,
+          powerWatts: null,
+          sessionId: stopList[0] || null,
+          eventId: `stop-${device.id}-${observedAt}`,
+        }),
+      );
+    }
+    const [stopResults] = await Promise.all(tasks);
     const allFailed = stopResults.every((r) => r.status === "rejected");
     if (allFailed) {
       throw stopResults[0].reason;
@@ -575,13 +602,29 @@ async function handleShortcutBattery(request, env) {
     }
     let stopSent = 0;
     if (shouldNotify) {
-      stopSent = await notifyPeers(env, room, device.id, {
-        type: "charge_stopped",
-        roomCode: code,
-        sourceDeviceId: device.id,
-        sessionId: stoppedId || "",
-        observedAt: String(observedAt),
-      });
+      [stopSent] = await Promise.all([
+        notifyPeers(env, room, device.id, {
+          type: "charge_stopped",
+          roomCode: code,
+          sourceDeviceId: device.id,
+          sessionId: stoppedId || "",
+          observedAt: String(observedAt),
+        }),
+        dispatchAlertWebhook(env, {
+          event: "charge_stopped",
+          roomCode: code,
+          deviceId: device.id,
+          deviceName: name,
+          platform: previous.platform || "ios",
+          batteryLevel: level,
+          threshold,
+          charging: false,
+          temperatureC: previous.temperatureC ?? null,
+          powerWatts: null,
+          sessionId: stoppedId || null,
+          eventId: `stop-shortcut-${device.id}-${observedAt}`,
+        }),
+      ]);
     }
     await Promise.all([
       saveDeviceState(env, code, {
@@ -593,6 +636,7 @@ async function handleShortcutBattery(request, env) {
         charging: false,
         sessionId: null,
         etaMinutes: null,
+        powerWatts: null,
         activeAlert: null,
         observedAt,
         lastSeen: now,
@@ -864,21 +908,44 @@ async function dispatchThresholdAlert({
     createdAt: Date.now(),
   };
 
+  const webhookPayload = {
+    event: alertKind === "overheat" ? "charge_overheat" : (testAlert ? "charge_test" : "charge_threshold"),
+    roomCode: code,
+    deviceId: source.id,
+    deviceName: sourceName,
+    platform: state.platform || source.platform || "android",
+    batteryLevel: level,
+    threshold,
+    charging: !testAlert,
+    temperatureC: typeof temperatureC === "number" ? temperatureC : (state.temperatureC ?? null),
+    powerWatts: typeof state.powerWatts === "number" ? state.powerWatts : null,
+    sessionId: sessionId || null,
+    eventId,
+  };
+
   if (targets.length === 0) {
-    await mergeChargingAlertState(env, code, source, {
-      name: sourceName,
-      batteryLevel: level,
-      threshold,
-      observedAt,
-      sessionId,
-      eventId,
-      testAlert,
-      alertKind,
-      temperatureC,
-      activeAlert: candidates.length > 0 ? activeAlert : null,
-    });
+    const [, webhookResult] = await Promise.all([
+      mergeChargingAlertState(env, code, source, {
+        name: sourceName,
+        batteryLevel: level,
+        threshold,
+        observedAt,
+        sessionId,
+        eventId,
+        testAlert,
+        alertKind,
+        temperatureC,
+        activeAlert: candidates.length > 0 ? activeAlert : null,
+      }),
+      dispatchAlertWebhook(env, webhookPayload),
+    ]);
     console.warn({ event: "charge_alert_no_targets", candidateCount: candidates.length, firebaseReady, alertKind });
-    return { sent: 0, queuedForPoll: candidates.length, reason: "no_registered_targets" };
+    return {
+      sent: 0,
+      queuedForPoll: candidates.length,
+      webhookDelivered: webhookResult.delivered,
+      reason: "no_registered_targets",
+    };
   }
 
   // Persist activeAlert BEFORE Google OAuth / FCM so direct-polling peers always receive alerts even if OAuth/FCM fails.
@@ -894,6 +961,9 @@ async function dispatchThresholdAlert({
     temperatureC,
     activeAlert: candidates.length > 0 ? activeAlert : null,
   });
+
+  // Launch optional webhook concurrently with FCM delivery so slow/unreachable webhooks never delay push alerts.
+  const webhookPromise = dispatchAlertWebhook(env, webhookPayload);
 
   const collapseKey = await safeCollapseKey(alertKind === "overheat" ? "overheat" : "charging", source.id);
   const accessToken = await getGoogleAccessToken(env);
@@ -936,6 +1006,7 @@ async function dispatchThresholdAlert({
   }
 
   const sent = results.filter((result) => result.ok).length;
+  const webhookResult = await webhookPromise;
   if (sent === 0) {
     console.error({
       event: "charge_alert_failed",
@@ -959,7 +1030,7 @@ async function dispatchThresholdAlert({
   });
 
   console.log({ event: "charge_alert_sent", targetCount: targets.length, sent, alertKind });
-  return { sent, queuedForPoll: Math.max(0, candidates.length - sent) };
+  return { sent, queuedForPoll: Math.max(0, candidates.length - sent), webhookDelivered: webhookResult.delivered };
 }
 
 async function mergeChargingAlertState(env, code, source, patch) {
@@ -1482,6 +1553,7 @@ function publicDevice(device, pushReady = false) {
     reminderIntervalMinutes: Number(device.reminderIntervalMinutes || 1),
     temperatureC: typeof device.temperatureC === "number" ? device.temperatureC : null,
     etaMinutes: typeof device.etaMinutes === "number" ? device.etaMinutes : null,
+    powerWatts: typeof device.powerWatts === "number" ? device.powerWatts : null,
   };
 }
 
@@ -1555,7 +1627,7 @@ function stoppedSessions(value) {
 
 function optionalTemperatureC(value) {
   if (value === null || value === "") return null;
-  if (typeof value === "boolean" || (typeof value === "string" && value.trim() === "")) {
+  if ((typeof value !== "number" && typeof value !== "string") || (typeof value === "string" && value.trim() === "")) {
     throw httpError(400, "Invalid battery temperature", "INVALID_INPUT");
   }
   const num = Number(value);
@@ -1567,7 +1639,7 @@ function optionalTemperatureC(value) {
 
 function optionalEtaMinutes(value) {
   if (value === null || value === "") return null;
-  if (typeof value === "boolean" || (typeof value === "string" && value.trim() === "")) {
+  if ((typeof value !== "number" && typeof value !== "string") || (typeof value === "string" && value.trim() === "")) {
     throw httpError(400, "Invalid ETA minutes", "INVALID_INPUT");
   }
   const num = Math.round(Number(value));
@@ -1575,6 +1647,121 @@ function optionalEtaMinutes(value) {
     throw httpError(400, "Invalid ETA minutes", "INVALID_INPUT");
   }
   return num;
+}
+
+function optionalPowerWatts(value) {
+  if (value === null || value === "") return null;
+  if ((typeof value !== "number" && typeof value !== "string") || (typeof value === "string" && value.trim() === "")) {
+    throw httpError(400, "Invalid charging wattage", "INVALID_INPUT");
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0 || num > 300) {
+    throw httpError(400, "Invalid charging wattage", "INVALID_INPUT");
+  }
+  return Math.round(num * 10) / 10;
+}
+
+function isPrivateWebhookHost(hostname) {
+  const bare = String(hostname || "").replace(/^\[|\]$/g, "").toLowerCase();
+  if (!bare || bare.includes("..") || bare.startsWith(".") || bare.endsWith(".")) return true;
+  if (bare === "localhost" || bare.endsWith(".localhost") || bare.endsWith(".local") || bare.endsWith(".internal")) {
+    return true;
+  }
+  if (bare.includes(":")) return true;
+  const labels = bare.split(".");
+  if (labels.length < 2) return true;
+  const allNumericLike = labels.every((label) => (
+    label.length > 0 && (/^0x[0-9a-f]+$/.test(label) || /^\d+$/.test(label))
+  ));
+  if (allNumericLike) {
+    if (labels.length !== 4) return true;
+    if (labels.some((l) => l.startsWith("0x") || (l.length > 1 && l.startsWith("0")))) return true;
+    const parts = labels.map((l) => Number(l));
+    if (parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+  }
+  return false;
+}
+
+function resolveWebhookUrl(env) {
+  const raw = String(env?.ALERT_WEBHOOK_URL || "").trim();
+  if (!raw || /\s/.test(raw)) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  if (isPrivateWebhookHost(parsed.hostname)) return null;
+  return parsed.toString();
+}
+
+async function signWebhookPayload(secret, timestampSec, bodyString) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(`${timestampSec}.${bodyString}`));
+  const hex = Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `sha256=${hex}`;
+}
+
+async function dispatchAlertWebhook(env, payload) {
+  const webhookUrl = resolveWebhookUrl(env);
+  if (!webhookUrl) return { configured: false, delivered: false };
+  const timestampSec = String(Math.floor(Date.now() / 1000));
+  const bodyString = JSON.stringify({
+    ...payload,
+    timestamp: Number(timestampSec),
+    source: "chargelink-worker-v4",
+  });
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    "User-Agent": "ChargeLink-Worker/4",
+    "X-ChargeLink-Event": String(payload.event || "charge_threshold"),
+    "X-ChargeLink-Timestamp": timestampSec,
+  };
+  const secret = String(env?.ALERT_WEBHOOK_SECRET || "").trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);
+  try {
+    if (secret) {
+      headers["X-ChargeLink-Signature"] = await signWebhookPayload(secret, timestampSec, bodyString);
+    }
+    const response = await fetch(webhookUrl, {
+      method: "POST",
+      headers,
+      body: bodyString,
+      redirect: "error",
+      signal: controller.signal,
+    });
+    const ok = response.ok;
+    const status = response.status;
+    await response.body?.cancel().catch(() => {});
+    if (ok) {
+      console.log({ event: "webhook_sent", kind: payload.event, status });
+      return { configured: true, delivered: true, status };
+    }
+    console.warn({ event: "webhook_failed", kind: payload.event, status });
+    return { configured: true, delivered: false, status };
+  } catch (err) {
+    console.warn({ event: "webhook_error", kind: payload.event, message: err?.name || "fetch_failed" });
+    return { configured: true, delivered: false };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function stateKey(code, deviceId) { return `state:${code}:${deviceId}`; }

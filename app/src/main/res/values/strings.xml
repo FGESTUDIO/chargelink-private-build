@@ -471,4 +471,12 @@
     <string name="widget_eta_short">~%1$dm left</string>
     <string name="widget_charging_target">Charging · %1$d%%</string>
     <string name="widget_target_short">Target %1$d%%</string>
+
+    <!-- v3.1.0 Live Power Telemetry & Quick Settings Tile -->
+    <string name="home_power_fast_pill">Fast · %1$s</string>
+    <string name="qs_tile_label">ChargeLink</string>
+    <string name="qs_tile_setup_needed">Open to set up</string>
+    <string name="qs_tile_paused">Paused</string>
+    <string name="qs_tile_active_sub">%1$d%% · target %2$d%%</string>
+    <string name="qs_tile_charging_watts">%1$d%%→%2$d%% · %3$s</string>
 </resources>

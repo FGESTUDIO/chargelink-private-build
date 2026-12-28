@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "node --check src/worker.js && node --check scripts/deploy-existing.mjs && node --check scripts/setup.mjs",
-    "test": "node test/worker-smoke.mjs && node test/worker-reminders.mjs && node test/worker-e2e-edge-cases.mjs && node test/worker-v4-telemetry-overheat.mjs && node test/deploy-existing.mjs",
+    "test": "node test/worker-smoke.mjs && node test/worker-reminders.mjs && node test/worker-e2e-edge-cases.mjs && node test/worker-v4-telemetry-overheat.mjs && node test/worker-v4-power-webhooks.mjs && node test/deploy-existing.mjs",
     "setup": "node scripts/setup.mjs",
     "deploy:check": "wrangler deploy --dry-run",
     "deploy": "npx wrangler deploy",
@@ -27,6 +27,12 @@
       },
       "SERVER_ACCESS_KEY": {
         "description": "Recommended: choose any private passphrase (e.g. 16+ characters) so only your own phones can use this Worker. Leave blank to allow open access."
+      },
+      "ALERT_WEBHOOK_URL": {
+        "description": "Optional: public HTTPS webhook URL (e.g. Home Assistant smart plug auto-cutoff, Bark, Gotify, ntfy) notified on threshold, overheat, and unplug events."
+      },
+      "ALERT_WEBHOOK_SECRET": {
+        "description": "Optional: HMAC-SHA256 signing secret sent via `X-ChargeLink-Signature` header on outgoing webhooks."
       }
     }
   },

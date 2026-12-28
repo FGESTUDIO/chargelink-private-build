@@ -91,7 +91,7 @@
 "health_notif_blocked" = "Notifications are disabled in iOS Settings";
 "health_btn_local_test" = "Local Test";
 "about_title" = "About ChargeLink";
-"about_version_ios" = "Version 3.0.0 · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT";
+"about_version_ios" = "Version 3.1.0 · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT";
 "about_desc_1" = "Works across Android and Apple devices over Wi-Fi or cellular — no shared LAN needed.";
 "about_desc_2" = "ChargeLink alerts you to unplug manually to prevent overcharging.";
 
@@ -200,3 +200,12 @@
 "alert_test_title" = "Test alert from %@";
 "alert_test_body" = "Cross-device charge alerts are connected and ready.";
 "msg_test_alert_received" = "Received cross-device test alert!";
+"peer_eta_short" = "~%dm to %d%%";
+"peer_temp_hot" = "Hot %@";
+"home_eta_pill" = "~%d min to %d%%";
+"banner_peer_reached_title" = "%@ reached %d%%";
+"banner_peer_reached_body" = "Target %d%% reached — unplug the charger now to prevent overcharging.";
+"banner_btn_mute_cycle" = "Silence Cycle";
+"quiet_hours_title" = "Night Quiet Hours (Soft Alert)";
+"quiet_hours_desc" = "Visual banners still appear while alert sounds are muted during this window (overheat alerts always ring).";
+"quiet_hours_active_pill" = "Active now";

@@ -169,6 +169,37 @@ final class AppPreferences: @unchecked Sendable {
         set { lock.withLock { defaults.set(newValue, forKey: Keys.monitorEnabled) } }
     }
 
+    var quietHoursEnabled: Bool {
+        get { lock.withLock { defaults.object(forKey: Keys.quietHoursEnabled) as? Bool ?? false } }
+        set { lock.withLock { defaults.set(newValue, forKey: Keys.quietHoursEnabled) } }
+    }
+
+    var quietStartHour: Int {
+        get {
+            lock.withLock {
+                let v = defaults.object(forKey: Keys.quietStartHour) as? Int ?? 23
+                return min(max(v, 0), 23)
+            }
+        }
+        set {
+            let clamped = min(max(newValue, 0), 23)
+            lock.withLock { defaults.set(clamped, forKey: Keys.quietStartHour) }
+        }
+    }
+
+    var quietEndHour: Int {
+        get {
+            lock.withLock {
+                let v = defaults.object(forKey: Keys.quietEndHour) as? Int ?? 7
+                return min(max(v, 0), 23)
+            }
+        }
+        set {
+            let clamped = min(max(newValue, 0), 23)
+            lock.withLock { defaults.set(clamped, forKey: Keys.quietEndHour) }
+        }
+    }
+
     private(set) var roomCode: String? {
         get { lock.withLock { defaults.string(forKey: Keys.roomCode) } }
         set { lock.withLock { defaults.set(newValue, forKey: Keys.roomCode) } }
@@ -343,5 +374,8 @@ final class AppPreferences: @unchecked Sendable {
         static let pendingStopped = "cl_pending_stopped"
         static let statusRevision = "cl_status_revision"
         static let fcmToken = "cl_fcm_token"
+        static let quietHoursEnabled = "cl_quiet_hours_enabled"
+        static let quietStartHour = "cl_quiet_start_hour"
+        static let quietEndHour = "cl_quiet_end_hour"
     }
 }

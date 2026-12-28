@@ -17,6 +17,7 @@ import my.fgestudio.chargelink.data.ChargeHistoryStats
 import my.fgestudio.chargelink.data.ChargeHistoryStorage
 import my.fgestudio.chargelink.data.ChargeHistoryStore
 import my.fgestudio.chargelink.data.RoomStatus
+import my.fgestudio.chargelink.widget.ChargeLinkTileService
 import my.fgestudio.chargelink.widget.ChargeLinkWidgetProvider
 import org.json.JSONObject
 
@@ -147,6 +148,7 @@ object MonitorRuntime {
         targetThreshold: Int,
         nowMs: Long = System.currentTimeMillis(),
     ) {
+        val prev = lastKnownBattery
         lastKnownBattery = snapshot
         _localEtaMinutes.value = velocityTracker.record(
             level = snapshot.level,
@@ -168,7 +170,12 @@ object MonitorRuntime {
                 summary = "${completed.startLevel}%→${completed.endLevel}% (${completed.durationMinutes}m)",
             )
         }
-        appContext?.let { ChargeLinkWidgetProvider.refreshFromRuntime(it) }
+        appContext?.let {
+            ChargeLinkWidgetProvider.refreshFromRuntime(it)
+            if (prev == null || prev.level != snapshot.level || prev.charging != snapshot.charging) {
+                ChargeLinkTileService.requestSync(it)
+            }
+        }
     }
 
     fun clearChargeHistory() {
