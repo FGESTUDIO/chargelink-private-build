@@ -12,7 +12,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import my.fgestudio.chargelink.data.BatterySnapshot
+import my.fgestudio.chargelink.data.ChargeHistoryEntry
+import my.fgestudio.chargelink.data.ChargeHistoryStats
+import my.fgestudio.chargelink.data.ChargeHistoryStorage
+import my.fgestudio.chargelink.data.ChargeHistoryStore
 import my.fgestudio.chargelink.data.RoomStatus
+import my.fgestudio.chargelink.widget.ChargeLinkWidgetProvider
 import org.json.JSONObject
 
 data class PublishedRoomStatus(
@@ -42,6 +47,7 @@ object MonitorRuntime {
     private const val DIAG_PREFS = "chargelink_diag_timeline"
     private const val KEY_TIMELINE = "timeline_json"
     private const val KEY_DIAG_SNAPSHOT = "diag_snapshot_json"
+    private const val KEY_CHARGE_HISTORY = "charge_history_v1"
 
     /** Process-wide serialization lock so updateDevice & sendThresholdAlert never race across callers. */
     val syncMutex: Mutex = Mutex()
@@ -58,6 +64,8 @@ object MonitorRuntime {
     @Volatile private var handoffWakeLock: PowerManager.WakeLock? = null
     @Volatile private var appContext: Context? = null
     @Volatile private var timelineStore: DiagnosticTimeline = DiagnosticTimeline()
+    @Volatile private var historyStore: ChargeHistoryStore = ChargeHistoryStore()
+    private val velocityTracker = ChargeVelocityTracker()
 
     private val _latestRoomStatus = MutableStateFlow<PublishedRoomStatus?>(null)
     val latestRoomStatus: StateFlow<PublishedRoomStatus?> = _latestRoomStatus.asStateFlow()
@@ -70,6 +78,15 @@ object MonitorRuntime {
 
     private val _timeline = MutableStateFlow<List<DiagnosticEvent>>(emptyList())
     val timeline: StateFlow<List<DiagnosticEvent>> = _timeline.asStateFlow()
+
+    private val _localEtaMinutes = MutableStateFlow<Int?>(null)
+    val localEtaMinutes: StateFlow<Int?> = _localEtaMinutes.asStateFlow()
+
+    private val _chargeHistory = MutableStateFlow<List<ChargeHistoryEntry>>(emptyList())
+    val chargeHistory: StateFlow<List<ChargeHistoryEntry>> = _chargeHistory.asStateFlow()
+
+    private val _chargeHistoryStats = MutableStateFlow(ChargeHistoryStats())
+    val chargeHistoryStats: StateFlow<ChargeHistoryStats> = _chargeHistoryStats.asStateFlow()
 
     @Synchronized
     fun init(context: Context) {
@@ -88,6 +105,19 @@ object MonitorRuntime {
         }
         timelineStore = DiagnosticTimeline(storage = storage)
         _timeline.value = timelineStore.snapshot()
+
+        val historyStorage = object : ChargeHistoryStorage {
+            override fun loadRaw(): String? = prefs.getString(KEY_CHARGE_HISTORY, null)
+            override fun saveRaw(json: String) {
+                prefs.edit().putString(KEY_CHARGE_HISTORY, json).apply()
+            }
+            override fun clear() {
+                prefs.edit().remove(KEY_CHARGE_HISTORY).apply()
+            }
+        }
+        historyStore = ChargeHistoryStore(storage = historyStorage)
+        _chargeHistory.value = historyStore.snapshot()
+        _chargeHistoryStats.value = historyStore.stats()
 
         val rawDiag = prefs.getString(KEY_DIAG_SNAPSHOT, null)
         if (!rawDiag.isNullOrBlank()) {
@@ -110,6 +140,41 @@ object MonitorRuntime {
                 )
             }
         }
+    }
+
+    fun onBatteryObservation(
+        snapshot: BatterySnapshot,
+        targetThreshold: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        lastKnownBattery = snapshot
+        _localEtaMinutes.value = velocityTracker.record(
+            level = snapshot.level,
+            charging = snapshot.charging,
+            targetThreshold = targetThreshold,
+            nowMs = nowMs,
+        )
+        val completed = historyStore.onBatterySample(
+            snapshot = snapshot,
+            targetThreshold = targetThreshold,
+            nowMs = nowMs,
+        )
+        if (completed != null) {
+            _chargeHistory.value = historyStore.snapshot()
+            _chargeHistoryStats.value = historyStore.stats()
+            recordEvent(
+                category = "HISTORY",
+                level = DiagnosticLevel.INFO,
+                summary = "${completed.startLevel}%→${completed.endLevel}% (${completed.durationMinutes}m)",
+            )
+        }
+        appContext?.let { ChargeLinkWidgetProvider.refreshFromRuntime(it) }
+    }
+
+    fun clearChargeHistory() {
+        historyStore.clear()
+        _chargeHistory.value = emptyList()
+        _chargeHistoryStats.value = ChargeHistoryStats()
     }
 
     /**
@@ -153,6 +218,7 @@ object MonitorRuntime {
             receivedAtMs = now,
         )
         recordPollSuccess(status, now, fromBackground = fromBackground)
+        appContext?.let { ChargeLinkWidgetProvider.refreshFromRuntime(it) }
     }
 
     fun recordPollSuccess(
@@ -257,6 +323,7 @@ object MonitorRuntime {
         clearTimeline()
         appContext?.getSharedPreferences(DIAG_PREFS, Context.MODE_PRIVATE)
             ?.edit()?.remove(KEY_DIAG_SNAPSHOT)?.apply()
+        appContext?.let { ChargeLinkWidgetProvider.refreshFromRuntime(it) }
     }
 
     fun requestUiRefresh() {

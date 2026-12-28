@@ -428,4 +428,47 @@
     <string name="selftest_pass_channel">v2 通道正常（横幅级）· 已触发本机响铃</string>
     <string name="selftest_fail_channel">通知被拦截或横幅降级，请点上方「提醒通道横幅」</string>
     <string name="msg_test_alert_received">已收到跨设备测试提醒！</string>
+
+    <!-- v3.0.0 智能守护版：预计达标时间、高温预警、夜间免打扰、充电洞察与桌面小组件 -->
+    <string name="monitor_notif_body_eta">%1$d%% · 目标 %2$d%% · 约 %3$d 分钟达标</string>
+    <string name="alert_overheat_title">%1$s 充电电池过热（%2$s）</string>
+    <string name="alert_overheat_body">当前充电电量 %1$d%%，电池温度偏高，请立即拔掉电源以保护电池寿命。</string>
+    <string name="peer_eta_short">约 %1$d 分达 %2$d%%</string>
+    <string name="peer_temp_hot">偏热 %1$s</string>
+    <string name="home_eta_pill">约 %1$d 分钟达 %2$d%%</string>
+    <string name="home_overheat_pill">电池偏热 · %1$s</string>
+    <string name="history_card_title">防过充洞察与记录</string>
+    <string name="history_card_subtitle_empty">纯本地统计，完成一次充电后将自动生成防过充洞察</string>
+    <string name="history_card_subtitle">已本地记录 %1$d 次充电 · 零云端上传</string>
+    <string name="history_stat_streak">连续安全拔电</string>
+    <string name="history_stat_avg">平均充电时长</string>
+    <string name="history_stat_peak_temp">最高温度</string>
+    <string name="history_stat_unit_min">%1$d 分</string>
+    <string name="history_badge_safe">安全拔电</string>
+    <string name="history_badge_over">超过目标</string>
+    <string name="history_btn_clear">清空记录</string>
+    <string name="history_recent_expand">查看最近记录（%1$d）</string>
+    <string name="history_recent_collapse">收起最近记录</string>
+    <string name="overheat_title">充电高温跨设备预警</string>
+    <string name="overheat_desc">充电时电池温度超过设定阈值将立即通知本机与所有配对设备（高温安全告警始终穿透免打扰）。</string>
+    <string name="overheat_threshold_label">过热阈值</string>
+    <string name="quiet_hours_title">夜间免打扰柔音时段</string>
+    <string name="quiet_hours_desc">免打扰时段内仍正常弹出横幅通知，仅关闭 3.5 秒强提醒响铃并改为轻震动，夜间不惊扰睡眠。</string>
+    <string name="quiet_hours_window_label">免打扰时段</string>
+    <string name="quiet_hours_active_pill">生效中</string>
+    <string name="widget_label">充电互联 实时看板</string>
+    <string name="widget_description">零额外耗电的桌面实时电量、预计达标时间与配对设备状态小组件。</string>
+    <string name="widget_status_standby">待机守护</string>
+    <string name="widget_status_charging">充电中</string>
+    <string name="widget_status_unplug">请拔电源</string>
+    <string name="widget_status_linked">已连 %1$d 台</string>
+    <string name="widget_this_device">本机</string>
+    <string name="widget_peer_none">配对设备</string>
+    <string name="widget_tap_to_open">点按打开</string>
+    <string name="widget_not_paired">尚未配对</string>
+    <string name="widget_waiting_sync">等待同步</string>
+    <string name="widget_reached_target">已达 %1$d%%</string>
+    <string name="widget_eta_short">约 %1$d 分达标</string>
+    <string name="widget_charging_target">充至 %1$d%%</string>
+    <string name="widget_target_short">目标 %1$d%%</string>
 </resources>

@@ -175,16 +175,28 @@ fun ChargeLinkApp(
     var monitorRunning by remember { mutableStateOf(MonitorRuntime.running) }
     val syncDiagnostics by MonitorRuntime.diagnostics.collectAsState()
     val diagnosticTimeline by MonitorRuntime.timeline.collectAsState()
+    val localEtaMinutes by MonitorRuntime.localEtaMinutes.collectAsState()
+    val chargeHistory by MonitorRuntime.chargeHistory.collectAsState()
+    val chargeHistoryStats by MonitorRuntime.chargeHistoryStats.collectAsState()
     var batteryOptimizationDisabled by remember { mutableStateOf(isBatteryOptimizationDisabled(context)) }
     var exactAlarmAllowed by remember { mutableStateOf(canScheduleExactAlarms(context)) }
     var aggressiveWakeEnabled by remember { mutableStateOf(preferences.aggressiveWakeEnabled) }
     var alarmOverrideEnabled by remember { mutableStateOf(preferences.alarmOverrideEnabled) }
+    var overheatAlertEnabled by remember { mutableStateOf(preferences.overheatAlertEnabled) }
+    var overheatThresholdC by remember { mutableIntStateOf(preferences.overheatThresholdC) }
+    var quietHoursEnabled by remember { mutableStateOf(preferences.quietHoursEnabled) }
+    var quietStartHour by remember { mutableIntStateOf(preferences.quietStartHour) }
+    var quietEndHour by remember { mutableIntStateOf(preferences.quietEndHour) }
     var selfTestSteps by remember { mutableStateOf<List<SelfTestStep>>(emptyList()) }
     var selfTestBusy by remember { mutableStateOf(false) }
     val mutedBannerCycles = remember { mutableStateMapOf<String, Boolean>() }
     var chargeNotificationsReady by remember { mutableStateOf(areChargeNotificationsReady(context)) }
     var silentMode by remember { mutableStateOf(isSilentMode(context)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(battery, threshold) {
+        MonitorRuntime.onBatteryObservation(battery, threshold)
+    }
 
     val restrictiveOem = remember { isRestrictiveOem() }
     val serverConfigured = AppPreferences.isValidBackendUrl(backendUrl)
@@ -209,7 +221,11 @@ fun ChargeLinkApp(
             } else if (!snapshot.charging && preferences.chargeSessionId != null) {
                 preferences.endChargingSession()
             }
-            backend().updateDevice(preferences, battery = snapshot)
+            backend().updateDevice(
+                preferences = preferences,
+                battery = snapshot,
+                etaMinutes = MonitorRuntime.localEtaMinutes.value,
+            )
         }
 
     fun showMessage(text: String, error: Boolean = false) {
@@ -951,6 +967,10 @@ fun ChargeLinkApp(
                             paired = paired,
                             remoteDevices = remoteDevices,
                             nowMs = nowMs,
+                            localEtaMinutes = localEtaMinutes,
+                            overheatThresholdC = overheatThresholdC,
+                            chargeHistory = chargeHistory,
+                            chargeHistoryStats = chargeHistoryStats,
                             animateEntrance = shouldAnimateEntrance,
                             onToggleMonitoring = { enabled ->
                                 monitoring = enabled
@@ -996,6 +1016,7 @@ fun ChargeLinkApp(
                                 }
                                 showMessage(context.getString(R.string.msg_interval_saved, minutes))
                             },
+                            onClearHistory = { MonitorRuntime.clearChargeHistory() },
                             onOpenServerSetup = { showServerDialog = true },
                             onOpenGuide = { showGuideSheet = true },
                             onOpenDevicesTab = { selectedTab = 1 },
@@ -1142,6 +1163,11 @@ fun ChargeLinkApp(
                         exactAlarmAllowed = exactAlarmAllowed,
                         aggressiveWakeEnabled = aggressiveWakeEnabled,
                         alarmOverrideEnabled = alarmOverrideEnabled,
+                        overheatAlertEnabled = overheatAlertEnabled,
+                        overheatThresholdC = overheatThresholdC,
+                        quietHoursEnabled = quietHoursEnabled,
+                        quietStartHour = quietStartHour,
+                        quietEndHour = quietEndHour,
                         chargeNotificationsReady = chargeNotificationsReady,
                         silentMode = silentMode,
                         restrictiveOem = restrictiveOem,
@@ -1203,6 +1229,24 @@ fun ChargeLinkApp(
                         onAlarmOverrideChange = { enabled ->
                             alarmOverrideEnabled = enabled
                             preferences.alarmOverrideEnabled = enabled
+                        },
+                        onOverheatAlertChange = { enabled ->
+                            overheatAlertEnabled = enabled
+                            preferences.overheatAlertEnabled = enabled
+                        },
+                        onOverheatThresholdChange = { temp ->
+                            overheatThresholdC = temp
+                            preferences.overheatThresholdC = temp
+                        },
+                        onQuietHoursChange = { enabled ->
+                            quietHoursEnabled = enabled
+                            preferences.quietHoursEnabled = enabled
+                        },
+                        onQuietWindowChange = { startH, endH ->
+                            quietStartHour = startH
+                            quietEndHour = endH
+                            preferences.quietStartHour = startH
+                            preferences.quietEndHour = endH
                         },
                         onSyncCheckNow = { refreshConnectedDevices() },
                         onRunSelfTest = { runEndToEndSelfTest() },

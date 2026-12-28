@@ -36,9 +36,11 @@ import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
 import my.fgestudio.chargelink.data.BatterySnapshot
+import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
 import my.fgestudio.chargelink.notifications.NotificationChannels
 import my.fgestudio.chargelink.notifications.RemoteAlertTracker
 import my.fgestudio.chargelink.notifications.RoomAlertReconciler
+import java.util.Locale
 import java.util.UUID
 
 class BatteryMonitorService : Service() {
@@ -56,6 +58,7 @@ class BatteryMonitorService : Service() {
     private var lastNotificationKey = ""
     @Volatile private var lastNetPollElapsedMs = 0L
     @Volatile private var lastReminderSentElapsedMs = 0L
+    @Volatile private var lastOverheatAlertElapsedMs = 0L
     private var plugDebounceUntilElapsedMs = 0L
     private var reminderJob: Job? = null
     private var plugDebounceSyncJob: Job? = null
@@ -378,6 +381,7 @@ class BatteryMonitorService : Service() {
         val newlyConnected = !wasCharging && snapshot.charging
         val nowElapsed = SystemClock.elapsedRealtime()
         lastSnapshot = snapshot
+        MonitorRuntime.onBatteryObservation(snapshot, preferences.threshold)
         syncChargingKeepAlive(snapshot.charging)
         if (snapshot.charging) {
             if (preferences.chargeSessionId == null) {
@@ -386,6 +390,8 @@ class BatteryMonitorService : Service() {
         } else {
             plugDebounceUntilElapsedMs = 0L
             lastReminderSentElapsedMs = 0L
+            lastOverheatAlertElapsedMs = 0L
+            ChargeAlertNotifier.cancel(this, ChargeAlertNotifier.overheatAlertId(preferences.deviceId))
             plugDebounceSyncJob?.cancel()
             plugDebounceSyncJob = null
             reminderJob?.cancel()
@@ -399,11 +405,26 @@ class BatteryMonitorService : Service() {
             scheduleNextWatchdog()
         }
 
-        val notificationKey = "${snapshot.level}:${snapshot.charging}:${preferences.threshold}"
+        val notificationKey = "${snapshot.level}:${snapshot.charging}:${preferences.threshold}:${MonitorRuntime.localEtaMinutes.value ?: -1}"
         if (notificationKey != lastNotificationKey) {
             lastNotificationKey = notificationKey
             getSystemService(NotificationManager::class.java)
                 .notify(MONITOR_NOTIFICATION_ID, monitorNotification(snapshot))
+        }
+
+        // Check battery thermal overheat protection while actively charging.
+        val tempC = snapshot.temperatureC
+        if (
+            preferences.overheatAlertEnabled &&
+            snapshot.charging &&
+            tempC != null &&
+            tempC >= preferences.overheatThresholdC &&
+            !MonitorRuntime.isInDisconnectGuard()
+        ) {
+            if (lastOverheatAlertElapsedMs == 0L || nowElapsed - lastOverheatAlertElapsedMs >= OVERHEAT_COOLDOWN_MS) {
+                lastOverheatAlertElapsedMs = nowElapsed
+                dispatchOverheatAlert(snapshot, tempC)
+            }
         }
 
         // If newly connected while already >= threshold, debounce cloud KV status write by 4s
@@ -449,6 +470,45 @@ class BatteryMonitorService : Service() {
         updateReminderLoop(snapshot, newlyConnected = newlyConnected)
     }
 
+    private fun dispatchOverheatAlert(snapshot: BatterySnapshot, tempC: Float) {
+        val tempLabel = String.format(Locale.US, "%.1f°C", tempC)
+        MonitorRuntime.recordEvent("THERMAL", DiagnosticLevel.WARN, "Overheat ${tempLabel} at ${snapshot.level}%")
+        ChargeAlertNotifier.showOverheatAlert(
+            context = this,
+            title = getString(R.string.alert_overheat_title, preferences.deviceName, tempLabel),
+            body = getString(R.string.alert_overheat_body, snapshot.level),
+            sourceId = preferences.deviceId,
+            sessionId = preferences.chargeSessionId,
+        )
+        if (!preferences.isPaired || !preferences.isBackendConfigured) return
+        scope.launch {
+            withBoundedWakeLock(active = true, tag = "ChargeLink:OverheatAlert", timeoutMs = 15_000L, holdWifi = true) {
+                val res = MonitorRuntime.syncMutex.withLock {
+                    val latest = BatteryReader.read(this@BatteryMonitorService)
+                    if (!latest.charging || lastSnapshot?.charging != true || MonitorRuntime.isInDisconnectGuard()) {
+                        return@withLock null
+                    }
+                    val session = preferences.chargeSessionId ?: UUID.randomUUID().toString().also {
+                        preferences.chargeSessionId = it
+                    }
+                    val eventId = "overheat:$session:${System.currentTimeMillis()}"
+                    BackendClient.from(preferences, requestTimeoutMs = 6_000)
+                        .sendOverheatAlert(preferences, latest, eventId)
+                } ?: return@withBoundedWakeLock
+                if (res is ApiResult.Success) {
+                    MonitorRuntime.recordEvent(
+                        "THERMAL",
+                        DiagnosticLevel.OK,
+                        "Overheat sent (fcm=${res.value.sent}, poll=${res.value.queuedForPoll})",
+                    )
+                } else if (res is ApiResult.Error) {
+                    MonitorRuntime.recordUploadError(res.code ?: res.message, fromBackground = true)
+                    handleUnauthorizedIfNeeded(res)
+                }
+            }
+        }
+    }
+
     private suspend fun reportUpdates() {
         for (ignored in updates) {
             if (!preferences.isPaired || !preferences.isBackendConfigured) continue
@@ -478,6 +538,7 @@ class BatteryMonitorService : Service() {
                     preferences = preferences,
                     battery = snapshot,
                     stoppedSessions = stopped,
+                    etaMinutes = MonitorRuntime.localEtaMinutes.value,
                 )
                 Pair(response, snapshot)
             }
@@ -815,10 +876,16 @@ class BatteryMonitorService : Service() {
         } else {
             getString(R.string.monitor_notif_state_standby)
         }
+        val etaMin = if (snapshot.charging) MonitorRuntime.localEtaMinutes.value else null
+        val bodyText = if (etaMin != null && etaMin > 0) {
+            getString(R.string.monitor_notif_body_eta, snapshot.level, preferences.threshold, etaMin)
+        } else {
+            getString(R.string.monitor_notif_body, snapshot.level, preferences.threshold)
+        }
         return NotificationCompat.Builder(this, NotificationChannels.MONITOR)
             .setSmallIcon(R.drawable.ic_charge_notification)
             .setContentTitle(getString(R.string.monitor_notif_title, stateText))
-            .setContentText(getString(R.string.monitor_notif_body, snapshot.level, preferences.threshold))
+            .setContentText(bodyText)
             .setContentIntent(openApp)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -837,6 +904,7 @@ class BatteryMonitorService : Service() {
         private const val MONITOR_NOTIFICATION_ID = 101
         private const val DISCONNECT_GUARD_MS = 2_500L
         private const val PLUG_IN_DEBOUNCE_MS = 4_000L
+        private const val OVERHEAT_COOLDOWN_MS = 5 * 60_000L
         private const val DIRECT_POLL_INTERVAL_MS = 20_000L
         private const val CHARGING_POLL_INTERVAL_MS = 30_000L
         private const val FALLBACK_POLL_INTERVAL_MS = 60_000L

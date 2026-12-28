@@ -81,6 +81,7 @@ class ChargeLinkEndToEndTest {
 
     private class RecordingSink : AlertNotifierSink {
         val shown = mutableListOf<RecordedNotification>()
+        val overheats = mutableListOf<Pair<String, Float?>>()
         val cancelledSources = mutableListOf<String>()
         val skipped = mutableListOf<String>()
 
@@ -93,6 +94,16 @@ class ChargeLinkEndToEndTest {
             test: Boolean,
         ) {
             shown += RecordedNotification(sourceId, level, threshold, test)
+        }
+
+        override fun onShowOverheatAlert(
+            sourceId: String,
+            sourceName: String,
+            level: Int,
+            temperatureC: Float?,
+            sessionId: String?,
+        ) {
+            overheats += sourceId to temperatureC
         }
 
         override fun onCancelChargingAlert(sourceId: String) {
@@ -317,5 +328,85 @@ class ChargeLinkEndToEndTest {
         assertEquals(401, (res as ApiResult.Error).httpStatus)
         assertEquals("UNAUTHORIZED", res.code)
         assertEquals(setOf("s-unauth"), phone.pendingStoppedSessions)
+    }
+
+    @Test
+    fun e2e_overheatAlertAndTelemetrySyncAcrossDevices() = runTest {
+        var now = 1_700_000_000_000L
+        server.serverNowMs = now
+        val (phone, tablet) = pairDevices({ now }, { now }, threshold = 95, intervalMin = 2)
+        val tabletStore = MemoryAlertStore()
+        val tabletSink = RecordingSink()
+
+        // 1. Phone uploads charging status with temperatureC=43.6C and etaMinutes=18 while at 72% (< 95%)
+        phone.chargeSessionId = "s-hot"
+        val hotBattery = BatteryReader.parse(72, 100, BatteryReader.PLUGGED_AC, BatteryReader.STATUS_CHARGING, tempTenths = 436)
+        assertTrue(client.updateDevice(phone, battery = hotBattery, etaMinutes = 18) is ApiResult.Success)
+        assertTrue(client.sendOverheatAlert(phone, hotBattery, "overheat:s-hot:1") is ApiResult.Success)
+
+        // 2. Tablet polls -> sees exact telemetry on RemoteDevice and triggers overheat alert once (deduped on repeat poll)
+        val poll1 = (client.roomStatus(tablet) as ApiResult.Success).value
+        val remotePhone = poll1.devices.first { it.id == phone.deviceId }
+        assertEquals(43.6f, remotePhone.temperatureC!!, 0.05f)
+        assertEquals(18, remotePhone.etaMinutes)
+
+        RoomAlertReconciler.reconcileCore(poll1, tablet.deviceId, false, now, tabletStore, tabletSink)
+        assertEquals(1, tabletSink.overheats.size)
+        assertEquals(43.6f, tabletSink.overheats[0].second!!, 0.05f)
+        assertEquals(0, tabletSink.shown.size)
+
+        // Repeat poll with same eventId must not duplicate overheat alert
+        now += 15_000L; server.serverNowMs = now
+        val poll2 = (client.roomStatus(tablet) as ApiResult.Success).value
+        RoomAlertReconciler.reconcileCore(poll2, tablet.deviceId, false, now, tabletStore, tabletSink)
+        assertEquals(1, tabletSink.overheats.size)
+
+        // 3. Phone hits 96% -> threshold alert MUST STILL fire immediately (overheat does not throttle threshold alert!)
+        now += 10_000L; server.serverNowMs = now
+        val hotFull = BatteryReader.parse(96, 100, BatteryReader.PLUGGED_AC, BatteryReader.STATUS_CHARGING, tempTenths = 43.8f.times(10).toInt())
+        assertTrue(client.sendThresholdAlert(phone, hotFull, "s-hot:thresh1") is ApiResult.Success)
+        val poll3 = (client.roomStatus(tablet) as ApiResult.Success).value
+        RoomAlertReconciler.reconcileCore(poll3, tablet.deviceId, false, now, tabletStore, tabletSink)
+        assertEquals(1, tabletSink.shown.size)
+        assertEquals(96, tabletSink.shown[0].level)
+
+        // 4. Unplug clears etaMinutes and cancels all alerts (threshold + overheat)
+        now += 5_000L; server.serverNowMs = now
+        phone.endChargingSession()
+        val unplugged = BatteryReader.parse(96, 100, 0, BatteryReader.STATUS_DISCHARGING, tempTenths = 420)
+        assertTrue(client.updateDevice(phone, battery = unplugged, etaMinutes = null) is ApiResult.Success)
+        val poll4 = (client.roomStatus(tablet) as ApiResult.Success).value
+        assertEquals(null, poll4.devices.first { it.id == phone.deviceId }.etaMinutes)
+        assertTrue(poll4.activeAlerts.isEmpty())
+        RoomAlertReconciler.reconcileCore(poll4, tablet.deviceId, false, now, tabletStore, tabletSink)
+        assertEquals(listOf("honor-phone"), tabletSink.cancelledSources)
+    }
+
+    @Test
+    fun e2e_belowThresholdOverheatCancelsOnUnplugWithoutThresholdAlert() = runTest {
+        var now = 1_700_000_000_000L
+        server.serverNowMs = now
+        val (phone, tablet) = pairDevices({ now }, { now }, threshold = 95, intervalMin = 2)
+        val tabletStore = MemoryAlertStore()
+        val tabletSink = RecordingSink()
+
+        // Phone overheats at 65% (never reaches 95% threshold), then user immediately unplugs
+        phone.chargeSessionId = "s-hot-only"
+        val hot65 = BatteryReader.parse(65, 100, BatteryReader.PLUGGED_AC, BatteryReader.STATUS_CHARGING, tempTenths = 442)
+        assertTrue(client.updateDevice(phone, battery = hot65, etaMinutes = 22) is ApiResult.Success)
+        assertTrue(client.sendOverheatAlert(phone, hot65, "overheat:s-hot-only:1") is ApiResult.Success)
+        val p1 = (client.roomStatus(tablet) as ApiResult.Success).value
+        RoomAlertReconciler.reconcileCore(p1, tablet.deviceId, false, now, tabletStore, tabletSink)
+        assertEquals(1, tabletSink.overheats.size)
+        assertEquals(0, tabletSink.shown.size)
+
+        // Unplug -> Tablet MUST cancel the remote overheat notification even though threshold was never reached!
+        now += 5_000L; server.serverNowMs = now
+        phone.endChargingSession()
+        val unplugged = BatteryReader.parse(65, 100, 0, BatteryReader.STATUS_DISCHARGING, tempTenths = 435)
+        assertTrue(client.updateDevice(phone, battery = unplugged, etaMinutes = null) is ApiResult.Success)
+        val p2 = (client.roomStatus(tablet) as ApiResult.Success).value
+        RoomAlertReconciler.reconcileCore(p2, tablet.deviceId, false, now, tabletStore, tabletSink)
+        assertEquals(listOf("honor-phone"), tabletSink.cancelledSources)
     }
 }

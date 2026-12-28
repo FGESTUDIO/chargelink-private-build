@@ -35,6 +35,8 @@ data class RemoteDevice(
     val observedAt: Long = 0L,
     val sessionId: String? = null,
     val reminderIntervalMinutes: Int = 1,
+    val temperatureC: Float? = null,
+    val etaMinutes: Int? = null,
 )
 
 data class DirectAlert(
@@ -47,6 +49,8 @@ data class DirectAlert(
     val observedAt: Long = 0L,
     val testAlert: Boolean = false,
     val createdAt: Long = 0L,
+    val alertKind: String = if (testAlert) "test" else "threshold",
+    val temperatureC: Float? = null,
 )
 
 data class RoomStatus(

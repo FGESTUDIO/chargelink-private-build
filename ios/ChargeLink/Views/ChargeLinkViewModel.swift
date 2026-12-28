@@ -136,6 +136,7 @@ final class ChargeLinkViewModel: ObservableObject {
     func updateInterval(_ minutes: Int) {
         reminderIntervalMinutes = minutes
         prefs.reminderIntervalMinutes = minutes
+        monitor.refreshReminderSchedule()
         showBanner(String(format: NSLocalizedString("msg_interval_saved", comment: ""), minutes))
     }
 
@@ -187,8 +188,10 @@ final class ChargeLinkViewModel: ObservableObject {
     @discardableResult
     func refreshRoom(silent: Bool = false) async -> Bool {
         guard paired, isServerConfigured else { return false }
+        let currentRoom = prefs.roomCode
         do {
             let status = try await BackendClient.from(prefs).roomStatus(prefs: prefs)
+            guard paired, prefs.roomCode == currentRoom else { return false }
             maxDevices = status.maxDevices ?? 5
             if let exp = status.pairingExpiresAt, exp > 0 {
                 pairingExpiresAt = exp
@@ -202,7 +205,16 @@ final class ChargeLinkViewModel: ObservableObject {
                 activeInvite = nil
             }
             remoteDevices = nextPeers
+            let shownTest = await NotificationManager.shared.reconcile(roomStatus: status)
+            if shownTest {
+                showBanner(NSLocalizedString("msg_test_alert_received", comment: ""))
+            }
             return true
+        } catch let err as BackendError where err.httpStatus == 401 && err.errorCode == "UNAUTHORIZED" {
+            if paired, prefs.roomCode == currentRoom {
+                clearLocalPairing(notice: err.localizedDescription)
+            }
+            return false
         } catch {
             if !silent {
                 showBanner(error.localizedDescription, error: true)
@@ -377,6 +389,7 @@ final class ChargeLinkViewModel: ObservableObject {
         prefs.endChargingSession()
         prefs.leaveRoom()
         monitor.stop()
+        NotificationManager.shared.clearAlertState()
         paired = false
         roomCode = ""
         pairingExpiresAt = 0

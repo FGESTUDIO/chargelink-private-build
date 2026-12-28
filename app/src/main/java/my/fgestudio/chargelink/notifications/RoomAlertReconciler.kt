@@ -30,6 +30,14 @@ interface AlertNotifierSink {
         test: Boolean,
     )
 
+    fun onShowOverheatAlert(
+        sourceId: String,
+        sourceName: String,
+        level: Int,
+        temperatureC: Float?,
+        sessionId: String?,
+    ) {}
+
     fun onCancelChargingAlert(sourceId: String)
 
     fun onSkipped(sourceId: String, sourceName: String, reason: String) {}
@@ -44,6 +52,7 @@ interface AlertNotifierSink {
 object RoomAlertReconciler {
     private const val REMOTE_STATUS_MAX_AGE_MS = 15 * 60_000L
     private const val DIRECT_ALERT_MAX_AGE_MS = 15 * 60_000L
+    private const val DIRECT_OVERHEAT_MAX_AGE_MS = 5 * 60_000L
     private const val DIRECT_TEST_ALERT_MAX_AGE_MS = 2 * 60_000L
 
     fun reconcile(
@@ -96,6 +105,28 @@ object RoomAlertReconciler {
                         sessionId = sessionId,
                     )
                 }
+            }
+
+            override fun onShowOverheatAlert(
+                sourceId: String,
+                sourceName: String,
+                level: Int,
+                temperatureC: Float?,
+                sessionId: String?,
+            ) {
+                val tempLabel = if (temperatureC != null) {
+                    String.format(java.util.Locale.US, "%.1f°C", temperatureC)
+                } else {
+                    "42°C+"
+                }
+                MonitorRuntime.recordAlertOutcome("SHOWN", "overheat:$sourceName $tempLabel")
+                ChargeAlertNotifier.showOverheatAlert(
+                    context = context,
+                    title = context.getString(my.fgestudio.chargelink.R.string.alert_overheat_title, sourceName, tempLabel),
+                    body = context.getString(my.fgestudio.chargelink.R.string.alert_overheat_body, level),
+                    sourceId = sourceId,
+                    sessionId = sessionId,
+                )
             }
 
             override fun onCancelChargingAlert(sourceId: String) {
@@ -156,6 +187,43 @@ object RoomAlertReconciler {
                 0L
             }
             val normalizedSentAt = nowMs - relativeAgeMs
+
+            if (alert.alertKind == "overheat") {
+                if (relativeAgeMs > DIRECT_OVERHEAT_MAX_AGE_MS) {
+                    sink.onSkipped(alert.sourceDeviceId, alert.sourceDeviceName, "EXPIRED")
+                    return@forEach
+                }
+                val state = store.read(alert.sourceDeviceId)
+                if (alert.eventId in state.recentEventIds || alert.eventId == state.lastEventId) {
+                    return@forEach
+                }
+                if (alert.sessionId != null && alert.sessionId in state.closedSessions) {
+                    sink.onSkipped(alert.sourceDeviceId, alert.sourceDeviceName, "SESSION_CLOSED")
+                    return@forEach
+                }
+                if (alert.observedAt > 0L && state.stoppedRevision > 0L && alert.observedAt <= state.stoppedRevision) {
+                    sink.onSkipped(alert.sourceDeviceId, alert.sourceDeviceName, "STALE_AFTER_STOP")
+                    return@forEach
+                }
+                if (!alert.sessionId.isNullOrBlank()) {
+                    state.sessionId = alert.sessionId
+                }
+                if (alert.observedAt > state.revision) {
+                    state.revision = alert.observedAt
+                }
+                state.recentEventIds = (state.recentEventIds + alert.eventId).toList().takeLast(24).toSet()
+                store.write(alert.sourceDeviceId, state)
+                sink.onShowOverheatAlert(
+                    sourceId = alert.sourceDeviceId,
+                    sourceName = alert.sourceDeviceName,
+                    level = alert.batteryLevel,
+                    temperatureC = alert.temperatureC,
+                    sessionId = alert.sessionId,
+                )
+                shownCount += 1
+                return@forEach
+            }
+
             val maxAgeMs = if (alert.testAlert) DIRECT_TEST_ALERT_MAX_AGE_MS else DIRECT_ALERT_MAX_AGE_MS
             val peerIntervalMin = deviceById[alert.sourceDeviceId]?.reminderIntervalMinutes?.coerceIn(1, 60) ?: 1
             val minGapMs = maxOf(AlertDeliveryPolicy.MIN_REMINDER_GAP_MS, peerIntervalMin * 60_000L - 5_000L)

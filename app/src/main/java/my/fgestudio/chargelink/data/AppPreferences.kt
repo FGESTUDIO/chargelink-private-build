@@ -81,6 +81,28 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         get() = values.getBoolean(KEY_ALARM_OVERRIDE, true)
         set(value) = values.edit().putBoolean(KEY_ALARM_OVERRIDE, value).apply()
 
+    /** Alerts paired devices when battery temperature exceeds [overheatThresholdC] while charging. */
+    var overheatAlertEnabled: Boolean
+        get() = values.getBoolean(KEY_OVERHEAT_ENABLED, true)
+        set(value) = values.edit().putBoolean(KEY_OVERHEAT_ENABLED, value).apply()
+
+    var overheatThresholdC: Int
+        get() = values.getInt(KEY_OVERHEAT_THRESHOLD_C, 42).coerceIn(38, 50)
+        set(value) = values.edit().putInt(KEY_OVERHEAT_THRESHOLD_C, value.coerceIn(38, 50)).apply()
+
+    /** Suppresses the loud alarm-stream chime during overnight sleep hours (visual banners still appear). */
+    var quietHoursEnabled: Boolean
+        get() = values.getBoolean(KEY_QUIET_HOURS_ENABLED, false)
+        set(value) = values.edit().putBoolean(KEY_QUIET_HOURS_ENABLED, value).apply()
+
+    var quietStartHour: Int
+        get() = values.getInt(KEY_QUIET_START_HOUR, 23).coerceIn(0, 23)
+        set(value) = values.edit().putInt(KEY_QUIET_START_HOUR, value.coerceIn(0, 23)).apply()
+
+    var quietEndHour: Int
+        get() = values.getInt(KEY_QUIET_END_HOUR, 7).coerceIn(0, 23)
+        set(value) = values.edit().putInt(KEY_QUIET_END_HOUR, value.coerceIn(0, 23)).apply()
+
     var lastReminderSentWallMs: Long
         get() = synchronized(revisionLock) { values.getLong(KEY_LAST_REMINDER_WALL_MS, 0L) }
         set(value) = synchronized(revisionLock) { values.edit().putLong(KEY_LAST_REMINDER_WALL_MS, value).apply() }
@@ -259,6 +281,11 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         private const val KEY_SCREEN_SHIELD = "screen_shield_enabled"
         private const val KEY_AGGRESSIVE_WAKE = "aggressive_wake_enabled"
         private const val KEY_ALARM_OVERRIDE = "alarm_override_enabled"
+        private const val KEY_OVERHEAT_ENABLED = "overheat_alert_enabled"
+        private const val KEY_OVERHEAT_THRESHOLD_C = "overheat_threshold_c"
+        private const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
+        private const val KEY_QUIET_START_HOUR = "quiet_start_hour"
+        private const val KEY_QUIET_END_HOUR = "quiet_end_hour"
         private const val KEY_LAST_REMINDER_WALL_MS = "last_reminder_sent_wall_ms"
         private const val KEY_THRESHOLD = "threshold"
         private const val KEY_REMINDER_INTERVAL_MIN = "reminder_interval_min"

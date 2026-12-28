@@ -92,6 +92,48 @@ object RemoteAlertTracker {
     }
 
     @Synchronized
+    fun showOverheat(
+        context: Context,
+        sourceId: String,
+        sourceName: String,
+        level: Int,
+        temperatureC: Float?,
+        sessionId: String?,
+        revision: Long,
+        eventId: String,
+    ): Boolean {
+        val state = read(context, sourceId)
+        if (eventId.isNotBlank() && (eventId == state.lastEventId || eventId in state.recentEventIds)) {
+            return false
+        }
+        if (sessionId != null && sessionId in state.closedSessions) return false
+        if (revision > 0L && state.stoppedRevision > 0L && revision <= state.stoppedRevision) return false
+        if (!sessionId.isNullOrBlank()) {
+            state.sessionId = sessionId
+        }
+        if (revision > state.revision) {
+            state.revision = revision
+        }
+        state.recentEventIds = (state.recentEventIds + eventId).toList().takeLast(24).toSet()
+        write(context, sourceId, state)
+
+        val tempLabel = if (temperatureC != null) {
+            String.format(java.util.Locale.US, "%.1f°C", temperatureC)
+        } else {
+            "42°C+"
+        }
+        MonitorRuntime.recordAlertOutcome("SHOWN", "overheat:$sourceName $tempLabel")
+        ChargeAlertNotifier.showOverheatAlert(
+            context = context,
+            title = context.getString(R.string.alert_overheat_title, sourceName, tempLabel),
+            body = context.getString(R.string.alert_overheat_body, level),
+            sourceId = sourceId,
+            sessionId = sessionId,
+        )
+        return true
+    }
+
+    @Synchronized
     fun stopped(context: Context, sourceId: String, sessionId: String?, revision: Long) {
         val state = read(context, sourceId)
         val cancel = AlertDeliveryPolicy.stopped(state, sessionId, revision, System.currentTimeMillis())

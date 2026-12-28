@@ -428,4 +428,47 @@
     <string name="selftest_pass_channel">Channel v2 active (IMPORTANCE_HIGH) · test fired</string>
     <string name="selftest_fail_channel">Blocked or banner disabled — tap Alert Channel above</string>
     <string name="msg_test_alert_received">Received cross-device test alert!</string>
+
+    <!-- v3.0.0 Smart Guardian: ETA, Overheat Protection, Quiet Hours, Charging Insights & Live Widget -->
+    <string name="monitor_notif_body_eta">%1$d%% · target %2$d%% · ~%3$d min left</string>
+    <string name="alert_overheat_title">%1$s battery overheating (%2$s)</string>
+    <string name="alert_overheat_body">Currently at %1$d%% while charging — unplug now to protect battery health.</string>
+    <string name="peer_eta_short">~%1$dm to %2$d%%</string>
+    <string name="peer_temp_hot">Hot %1$s</string>
+    <string name="home_eta_pill">~%1$d min to %2$d%%</string>
+    <string name="home_overheat_pill">Battery warm · %1$s</string>
+    <string name="history_card_title">Charging Protection Insights</string>
+    <string name="history_card_subtitle_empty">Local-only log — completed charges appear here automatically</string>
+    <string name="history_card_subtitle">%1$d sessions logged locally · zero cloud upload</string>
+    <string name="history_stat_streak">Safe Streak</string>
+    <string name="history_stat_avg">Avg Duration</string>
+    <string name="history_stat_peak_temp">Peak Temp</string>
+    <string name="history_stat_unit_min">%1$dm</string>
+    <string name="history_badge_safe">Safe Stop</string>
+    <string name="history_badge_over">Over Target</string>
+    <string name="history_btn_clear">Clear History</string>
+    <string name="history_recent_expand">Show recent sessions (%1$d)</string>
+    <string name="history_recent_collapse">Hide recent sessions</string>
+    <string name="overheat_title">Battery Overheat Protection</string>
+    <string name="overheat_desc">Alerts this device and all paired peers immediately if charging battery temperature exceeds the threshold (bypasses Quiet Hours).</string>
+    <string name="overheat_threshold_label">Thermal limit</string>
+    <string name="quiet_hours_title">Night Quiet Hours (Soft Alert)</string>
+    <string name="quiet_hours_desc">Visual notifications still appear, while the loud 3.5s alarm chime is muted during the selected window.</string>
+    <string name="quiet_hours_window_label">Quiet window</string>
+    <string name="quiet_hours_active_pill">Active now</string>
+    <string name="widget_label">ChargeLink Live Glance</string>
+    <string name="widget_description">Zero-drain live battery, ETA, and paired device status on your home screen.</string>
+    <string name="widget_status_standby">Standby</string>
+    <string name="widget_status_charging">Charging</string>
+    <string name="widget_status_unplug">Unplug Now</string>
+    <string name="widget_status_linked">%1$d linked</string>
+    <string name="widget_this_device">This Device</string>
+    <string name="widget_peer_none">Paired Device</string>
+    <string name="widget_tap_to_open">Tap to open</string>
+    <string name="widget_not_paired">Not paired</string>
+    <string name="widget_waiting_sync">Waiting sync</string>
+    <string name="widget_reached_target">Reached %1$d%%</string>
+    <string name="widget_eta_short">~%1$dm left</string>
+    <string name="widget_charging_target">Charging · %1$d%%</string>
+    <string name="widget_target_short">Target %1$d%%</string>
 </resources>
