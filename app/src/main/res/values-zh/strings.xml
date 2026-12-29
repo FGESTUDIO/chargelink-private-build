@@ -505,4 +505,32 @@
     <string name="health_btn_enable_notif">立即开启通知权限</string>
     <string name="health_alarm_vol_zero_hint">当前系统「闹钟音量」为 0，请在声音设置中调高闹钟音量，确保强提醒响铃能听见。</string>
     <string name="health_dnd_alarms_blocked_hint">当前处于「完全静音」勿扰模式，会拦截闹钟通道发声，请在声音/勿扰设置中放行闹钟。</string>
+
+    <!-- v3.3.0 通知链路彻底加固、局域网直连提醒与锁屏全屏强弹窗 -->
+    <string name="monitor_notif_peer_reached_title">⚡ %1$s 已充到 %2$d%% · 请拔电源</string>
+    <string name="monitor_notif_peer_reached_body">配对设备已达防过充阈值 · 本机当前 %1$d%%</string>
+    <string name="err_kv_quota_exceeded">Cloudflare KV 今日免费写入配额已满（UTC 0点重置），同 Wi-Fi 局域网直连提醒仍可正常使用。</string>
+    <string name="lockscreen_alert_fallback_title">已达到设定电量</string>
+    <string name="lockscreen_alert_btn_dismiss">知道了 · 停止提醒</string>
+    <string name="lockscreen_alert_toggle_title">息屏 / 锁屏全屏强弹窗</string>
+    <string name="lockscreen_alert_toggle_desc">息屏或锁屏收到提醒时自动点亮屏幕并弹出大字拔电卡片（静音手机与无震动平板强推）。</string>
+    <string name="lockscreen_perm_missing_hint">Android 14+ 需授予「全屏提醒」权限才能在息屏锁屏时弹出大字卡片。</string>
+    <string name="lockscreen_btn_enable_perm">一键开启锁屏全屏提醒权限</string>
+    <string name="lan_relay_title">同 Wi-Fi 局域网毫秒级直连提醒</string>
+    <string name="lan_relay_desc">在同一 Wi-Fi 下与云端并行发送 HMAC-SHA256 加密直连提醒，实测 &lt;100ms 响应，无视云端延迟或 KV 配额限制。</string>
+    <string name="lan_relay_pill_peers">局域网已连 %1$d 台</string>
+    <string name="lan_relay_pill_listening">局域网监听中</string>
+    <string name="home_alert_health_title">检测到可能影响收通知的问题</string>
+    <string name="home_alert_legacy_worker">你的云端 Worker 仍是旧版协议 v%1$d，易导致跨设备漏报。点下方 10 秒无损一键升级。</string>
+    <string name="home_alert_sync_error">最近一次云端同步失败（%1$s），请检查诊断或网络。</string>
+    <string name="home_alert_perms_needed">缺少关键保活或声音就绪项（%1$s），荣耀等机型息屏后可能延迟或静音漏报。</string>
+    <string name="home_alert_issue_exact">精确闹钟</string>
+    <string name="home_alert_issue_battery">电池无限制</string>
+    <string name="home_alert_issue_alarm_vol">闹钟音量为0</string>
+    <string name="home_alert_issue_dnd">勿扰拦截闹钟</string>
+    <string name="home_alert_btn_fix">立即处理</string>
+    <string name="diag_lan_line">局域网直连：%1$s · 已发现 %2$d 台同网设备</string>
+    <string name="diag_lan_on">监听中</string>
+    <string name="diag_lan_off">待机</string>
+    <string name="diag_honor_checklist">荣耀 / 华为必查清单：① 应用启动管理改为手动（全开 3 项）② 通知通道开启「横幅」与「锁屏亮屏」③ 平板无震动请确保「闹钟音量」不为 0。</string>
 </resources>

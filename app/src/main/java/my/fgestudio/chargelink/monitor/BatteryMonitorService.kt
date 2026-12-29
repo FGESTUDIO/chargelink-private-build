@@ -69,14 +69,17 @@ class BatteryMonitorService : Service() {
     @Volatile private var lastNetPollElapsedMs = 0L
     @Volatile private var lastScreenPollElapsedMs = 0L
     @Volatile private var lastReminderSentElapsedMs = 0L
+    @Volatile private var lastCloudReminderSentElapsedMs = 0L
     @Volatile private var lastOverheatAlertElapsedMs = 0L
     @Volatile private var lastOverheatCloudAttemptElapsedMs = 0L
     @Volatile private var lastOverheatCloudSentElapsedMs = 0L
+    @Volatile private var reachedPeerName: String? = null
+    @Volatile private var reachedPeerLevel: Int? = null
     private var plugDebounceUntilElapsedMs = 0L
     private var reminderJob: Job? = null
     private var plugDebounceSyncJob: Job? = null
     private var stopFlushJob: Job? = null
-    private var reminderIntervalSnapshotMin = 1
+    private var reminderIntervalSnapshotMin = 2
     private var lastSeenThreshold = -1
     private var consecutiveAlertFailures = 0
     private var fastFallback = false
@@ -92,6 +95,8 @@ class BatteryMonitorService : Service() {
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            LanAlertRelay.start(this@BatteryMonitorService)
+            LanAlertRelay.announceHello(this@BatteryMonitorService)
             if (preferences.pendingStoppedSessions.isNotEmpty() || lastSnapshot?.charging == true) {
                 acquireShortHandoffWakeLock()
                 updates.trySend(true)
@@ -176,6 +181,9 @@ class BatteryMonitorService : Service() {
         preferences = AppPreferences(this)
         selfPushReady = preferences.lastKnownSelfPushReady
         lastSeenThreshold = preferences.threshold
+        lastReportedLevel = preferences.lastReportedLevel
+        lastReportedCharging = preferences.lastReportedCharging
+        lastReportAt = preferences.lastReportAtMs
         val initialSnapshot = BatteryReader.read(this)
         val startResult = runCatching {
             startInForeground(initialSnapshot)
@@ -197,7 +205,7 @@ class BatteryMonitorService : Service() {
                 DiagnosticLevel.WARN,
                 "FGS start blocked: ${startResult.exceptionOrNull()?.javaClass?.simpleName ?: "unknown"}",
             )
-            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS)
+            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS, useAlarmClock = true)
             ChargeLinkRecoveryWorker.ensureScheduled(this)
             stopSelf()
             return
@@ -206,6 +214,7 @@ class BatteryMonitorService : Service() {
         MonitorRuntime.running = true
         MonitorRuntime.recordEvent("SVC", DiagnosticLevel.OK, "Monitor started (${initialSnapshot.level}%)")
         ChargeLinkRecoveryWorker.ensureScheduled(this)
+        LanAlertRelay.start(this)
         val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -252,6 +261,7 @@ class BatteryMonitorService : Service() {
         stopFlushJob = null
         if (!preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
             releaseChargingKeepAlive()
+            LanAlertRelay.stop()
             WatchdogAlarmReceiver.cancel(this)
             ChargeLinkRecoveryWorker.cancelAll(this)
             stopSelf()
@@ -260,11 +270,14 @@ class BatteryMonitorService : Service() {
         if (!initialized) {
             // Never cancel watchdog if monitoring IS enabled but FGS start failed in onCreate().
             releaseChargingKeepAlive()
-            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS)
+            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS, useAlarmClock = true)
             stopSelf()
             return START_NOT_STICKY
         }
         val forceSync = action == ACTION_REFRESH_CONFIG || intent == null
+        if (forceSync) {
+            LanAlertRelay.start(this)
+        }
         val raw = BatteryReader.read(this)
         val guarded = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
 
@@ -272,6 +285,7 @@ class BatteryMonitorService : Service() {
             // Arm safety-floor next watchdog IMMEDIATELY before any network work so the chain can never die.
             scheduleNextWatchdog()
             handleBattery(guarded, forceSync = false, enqueueSync = false)
+            LanAlertRelay.announceHello(this)
             scope.launch {
                 withBoundedWakeLock(
                     active = true,
@@ -292,8 +306,6 @@ class BatteryMonitorService : Service() {
                                     (lastReminderSentElapsedMs == 0L || nowElapsed - lastReminderSentElapsedMs >= intervalMs - 2_000L)
 
                                 if (reminderDueNow) {
-                                    // Let sendThresholdAlert carry the atomic status+alert update so we don't fire
-                                    // a redundant updateDevice right next to it (avoids KV/observedAt races on older Workers).
                                     maybeDispatchDueReminderOnWake()
                                 } else {
                                     val needsStatusSync = !inPlugDebounce && BatteryReportPolicy.shouldReport(
@@ -335,7 +347,7 @@ class BatteryMonitorService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (preferences.monitorEnabled && preferences.isPaired && preferences.isBackendConfigured) {
             MonitorRuntime.recordEvent("SVC", DiagnosticLevel.WARN, "Task swiped from Recents — re-arming watchdog")
-            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS)
+            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS, useAlarmClock = true)
             ChargeLinkRecoveryWorker.ensureScheduled(this)
         }
         super.onTaskRemoved(rootIntent)
@@ -344,13 +356,14 @@ class BatteryMonitorService : Service() {
     override fun onDestroy() {
         MonitorRuntime.running = false
         releaseChargingKeepAlive()
+        LanAlertRelay.stop()
         MonitorRuntime.releaseHandoffWakeLock()
         if (!preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
             WatchdogAlarmReceiver.cancel(this)
             ChargeLinkRecoveryWorker.cancelAll(this)
         } else {
             MonitorRuntime.recordEvent("SVC", DiagnosticLevel.WARN, "Service destroyed — watchdog & WorkManager armed")
-            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS)
+            WatchdogAlarmReceiver.schedule(this, DIRECT_WATCHDOG_MS, useAlarmClock = true)
             ChargeLinkRecoveryWorker.ensureScheduled(this)
         }
         if (initialized) {
@@ -369,6 +382,7 @@ class BatteryMonitorService : Service() {
 
     private fun flushStopAndShutdown() {
         releaseChargingKeepAlive()
+        LanAlertRelay.stop()
         WatchdogAlarmReceiver.cancel(this)
         ChargeLinkRecoveryWorker.cancelAll(this)
         plugDebounceSyncJob?.cancel()
@@ -381,10 +395,12 @@ class BatteryMonitorService : Service() {
         stopFlushJob = scope.launch {
             withBoundedWakeLock(active = true, tag = "ChargeLink:StopFlush", holdWifi = true) {
                 if (preferences.monitorEnabled) return@withBoundedWakeLock
-                if (preferences.chargeSessionId != null) {
+                val endedSession = preferences.chargeSessionId
+                if (endedSession != null) {
                     preferences.endChargingSession()
                 }
                 val snapshot = BatteryReader.read(this@BatteryMonitorService).copy(charging = false, powerWatts = null)
+                LanAlertRelay.sendStopped(this@BatteryMonitorService, preferences, endedSession, snapshot.level)
                 val stopped = preferences.pendingStoppedSessions
                 for (attempt in 0..1) {
                     if (preferences.monitorEnabled) return@withBoundedWakeLock
@@ -407,8 +423,10 @@ class BatteryMonitorService : Service() {
     }
 
     /**
-     * Schedules a Doze-safe AlarmManager wake-up via [WatchdogAlarmReceiver]
-     * so screen-off Doze/PowerGenie never freezes Direct-Poll alerts or charging status heartbeats.
+     * Schedules an adaptive Doze-safe AlarmManager wake-up via [WatchdogAlarmReceiver]:
+     * - Uses `setAlarmClock()` whenever this device or a paired peer is charging/near-threshold/recovering.
+     * - Drops to `setExactAndAllowWhileIdle()` when ALL devices are idle so Honor PowerGenie never flags
+     *   24/7 lock-screen alarm spam, while same-LAN instant UDP alerts still arrive in <100ms.
      */
     private fun scheduleNextWatchdog() {
         if (!initialized || !preferences.monitorEnabled || !preferences.isPaired || !preferences.isBackendConfigured) {
@@ -416,15 +434,25 @@ class BatteryMonitorService : Service() {
             return
         }
         val effectiveFcmReady = BuildConfig.FIREBASE_CONFIGURED && selfPushReady
-        val intervalMs = when {
-            !effectiveFcmReady -> DIRECT_WATCHDOG_MS
-            lastSnapshot?.charging == true || fastFallback -> CHARGING_WATCHDOG_MS
-            lastPollFailed -> ERROR_RETRY_WATCHDOG_MS
-            hasNearThresholdPeer -> NEAR_THRESHOLD_WATCHDOG_MS
-            hasChargingPeer -> PEER_CHARGING_WATCHDOG_MS
-            else -> IDLE_WATCHDOG_MS
+        val selfCharging = lastSnapshot?.charging == true
+        val useAlarmClock = selfCharging || fastFallback || hasNearThresholdPeer || hasChargingPeer || lastPollFailed
+        val intervalMs = if (!effectiveFcmReady) {
+            when {
+                selfCharging || fastFallback || hasNearThresholdPeer -> DIRECT_WATCHDOG_MS
+                lastPollFailed -> ERROR_RETRY_WATCHDOG_MS
+                hasChargingPeer -> DIRECT_PEER_CHARGING_WATCHDOG_MS
+                else -> DIRECT_IDLE_WATCHDOG_MS
+            }
+        } else {
+            when {
+                selfCharging || fastFallback -> CHARGING_WATCHDOG_MS
+                lastPollFailed -> ERROR_RETRY_WATCHDOG_MS
+                hasNearThresholdPeer -> NEAR_THRESHOLD_WATCHDOG_MS
+                hasChargingPeer -> PEER_CHARGING_WATCHDOG_MS
+                else -> IDLE_WATCHDOG_MS
+            }
         }
-        WatchdogAlarmReceiver.schedule(this, intervalMs)
+        WatchdogAlarmReceiver.schedule(this, intervalMs, useAlarmClock = useAlarmClock)
     }
 
     private fun computeLoopPollDelayMs(): Long {
@@ -455,6 +483,7 @@ class BatteryMonitorService : Service() {
             // User raised the threshold above the current battery level while charging; reset reminder cooldown
             // so reaching the newly raised threshold fires immediately without waiting for the old interval.
             lastReminderSentElapsedMs = 0L
+            lastCloudReminderSentElapsedMs = 0L
             preferences.lastReminderSentWallMs = 0L
         }
         lastSeenThreshold = currentThreshold
@@ -468,6 +497,7 @@ class BatteryMonitorService : Service() {
         } else {
             plugDebounceUntilElapsedMs = 0L
             lastReminderSentElapsedMs = 0L
+            lastCloudReminderSentElapsedMs = 0L
             lastOverheatAlertElapsedMs = 0L
             lastOverheatCloudAttemptElapsedMs = 0L
             lastOverheatCloudSentElapsedMs = 0L
@@ -477,8 +507,12 @@ class BatteryMonitorService : Service() {
             plugDebounceSyncJob = null
             reminderJob?.cancel()
             reminderJob = null
-            if (preferences.chargeSessionId != null) {
+            val endedSession = preferences.chargeSessionId
+            if (endedSession != null) {
                 preferences.endChargingSession()
+                LanAlertRelay.sendStopped(this, preferences, endedSession, snapshot.level)
+            } else if (wasCharging) {
+                LanAlertRelay.sendStopped(this, preferences, null, snapshot.level)
             }
         }
 
@@ -486,12 +520,7 @@ class BatteryMonitorService : Service() {
             scheduleNextWatchdog()
         }
 
-        val notificationKey = "${snapshot.level}:${snapshot.charging}:$currentThreshold:${MonitorRuntime.localEtaMinutes.value ?: -1}"
-        if (notificationKey != lastNotificationKey) {
-            lastNotificationKey = notificationKey
-            getSystemService(NotificationManager::class.java)
-                .notify(MONITOR_NOTIFICATION_ID, monitorNotification(snapshot))
-        }
+        refreshMonitorNotification(snapshot, currentThreshold)
 
         // Check battery thermal overheat protection while actively charging.
         val tempC = snapshot.temperatureC
@@ -567,6 +596,10 @@ class BatteryMonitorService : Service() {
 
     private fun dispatchOverheatAlert(snapshot: BatterySnapshot, tempC: Float, showLocal: Boolean = true) {
         val tempLabel = String.format(Locale.US, "%.1f°C", tempC)
+        val sessionForLan = preferences.chargeSessionId ?: UUID.randomUUID().toString().also {
+            preferences.chargeSessionId = it
+        }
+        val lanEventId = "overheat:$sessionForLan:${System.currentTimeMillis()}"
         if (showLocal) {
             MonitorRuntime.recordEvent("THERMAL", DiagnosticLevel.WARN, "Overheat $tempLabel at ${snapshot.level}%")
             ChargeAlertNotifier.showOverheatAlert(
@@ -574,28 +607,33 @@ class BatteryMonitorService : Service() {
                 title = getString(R.string.alert_overheat_title, preferences.deviceName, tempLabel),
                 body = getString(R.string.alert_overheat_body, snapshot.level),
                 sourceId = preferences.deviceId,
-                sessionId = preferences.chargeSessionId,
+                sessionId = sessionForLan,
             )
+            LanAlertRelay.sendOverheatAlert(this, preferences, snapshot, lanEventId)
         }
         if (!preferences.isPaired || !preferences.isBackendConfigured) return
         scope.launch {
             withBoundedWakeLock(active = true, tag = "ChargeLink:OverheatAlert", timeoutMs = 18_000L, holdWifi = true) {
+                awaitActiveNetwork(maxWaitMs = 2_000L)
                 for (attempt in 0..1) {
                     val res = MonitorRuntime.syncMutex.withLock {
                         val latest = BatteryReader.read(this@BatteryMonitorService)
                         if (!latest.charging || lastSnapshot?.charging != true || MonitorRuntime.isInDisconnectGuard()) {
                             return@withLock null
                         }
-                        val session = preferences.chargeSessionId ?: UUID.randomUUID().toString().also {
-                            preferences.chargeSessionId = it
-                        }
-                        val eventId = "overheat:$session:${System.currentTimeMillis()}"
+                        val session = preferences.chargeSessionId ?: sessionForLan
+                        val eventId = if (attempt == 0) lanEventId else "overheat:$session:${System.currentTimeMillis()}"
                         BackendClient.from(preferences, requestTimeoutMs = 6_000)
                             .sendOverheatAlert(preferences, latest, eventId)
                     } ?: return@withBoundedWakeLock
                     if (res is ApiResult.Success) {
                         lastOverheatCloudSentElapsedMs = SystemClock.elapsedRealtime()
                         preferences.lastOverheatWallMs = System.currentTimeMillis()
+                        MonitorRuntime.recordUploadSuccess(
+                            lastSnapshot?.level ?: BatteryReader.read(this@BatteryMonitorService).level,
+                            true,
+                            fromBackground = true,
+                        )
                         MonitorRuntime.recordEvent(
                             "THERMAL",
                             DiagnosticLevel.OK,
@@ -631,6 +669,10 @@ class BatteryMonitorService : Service() {
 
     private suspend fun uploadLatestStatusNow() {
         if (!preferences.isPaired || !preferences.isBackendConfigured) return
+        if (lastSnapshot?.charging == true) {
+            syncChargingKeepAlive(true)
+        }
+        awaitActiveNetwork(maxWaitMs = 2_000L)
         for (attempt in 0..2) {
             val (result, sentSnapshot) = MonitorRuntime.syncMutex.withLock {
                 val snapshot = lastSnapshot ?: BatteryReader.read(this@BatteryMonitorService)
@@ -647,9 +689,11 @@ class BatteryMonitorService : Service() {
                 Pair(response, snapshot)
             }
             if (result is ApiResult.Success) {
-                lastReportAt = System.currentTimeMillis()
+                val nowWall = System.currentTimeMillis()
+                lastReportAt = nowWall
                 lastReportedLevel = sentSnapshot.level
                 lastReportedCharging = sentSnapshot.charging
+                preferences.recordReportedState(sentSnapshot.level, sentSnapshot.charging, nowWall)
                 MonitorRuntime.recordUploadSuccess(sentSnapshot.level, sentSnapshot.charging, fromBackground = true)
                 val current = lastSnapshot
                 val stateChanged = current != null && (
@@ -768,6 +812,7 @@ class BatteryMonitorService : Service() {
         ) {
             return@withLock AlertSendOutcome.STOPPED
         }
+        syncChargingKeepAlive(true)
         var activeSession = preferences.chargeSessionId ?: initialSession
         val intervalMs = preferences.reminderIntervalMinutes * 60_000L
         val nowElapsedInsideLock = SystemClock.elapsedRealtime()
@@ -782,6 +827,27 @@ class BatteryMonitorService : Service() {
             holdWifi = true,
         ) {
             var eventId = "$activeSession:${System.currentTimeMillis()}"
+            // Always fire authenticated same-LAN instant UDP burst immediately (0 KV writes, <100ms delivery).
+            LanAlertRelay.sendThresholdAlert(this@BatteryMonitorService, preferences, current, eventId, isTest = false)
+
+            // Only space cloud /v1/alerts repeats when NO paired peer relies on cloud FCM/APNs push
+            // (so an Android sender paired with an iPhone or FCM peer ALWAYS honors the exact 1-4 min interval).
+            val peersNeedCloudPush = preferences.lastKnownPeerPushReady
+            val cloudRepeatGapMs = maxOf(intervalMs, DIRECT_CLOUD_ALERT_HEARTBEAT_MIN * 60_000L)
+            val skipRedundantCloudRepeat = !peersNeedCloudPush &&
+                modernBackend &&
+                lastCloudReminderSentElapsedMs > 0L &&
+                lastReportedLevel == current.level &&
+                lastReportedCharging == true &&
+                nowElapsedInsideLock - lastCloudReminderSentElapsedMs < cloudRepeatGapMs - 2_000L
+            if (skipRedundantCloudRepeat) {
+                val nowWall = System.currentTimeMillis()
+                lastReminderSentElapsedMs = SystemClock.elapsedRealtime()
+                preferences.lastReminderSentWallMs = nowWall
+                return@withBoundedWakeLock AlertSendOutcome.SENT
+            }
+
+            awaitActiveNetwork(maxWaitMs = 2_000L)
             for (attempt in 0..2) {
                 val latest = BatteryReader.read(this@BatteryMonitorService)
                 if (!latest.charging || lastSnapshot?.charging != true || MonitorRuntime.isInDisconnectGuard() ||
@@ -796,8 +862,6 @@ class BatteryMonitorService : Service() {
                 if (res is ApiResult.Success) {
                     val reason = res.value.reason
                     if (reason == "charging_cycle_stopped" || reason == "not_charging_at_threshold") {
-                        // Worker had a stale stop marker for this sessionId while the cable is still genuinely plugged in!
-                        // Rotate to a brand-new sessionId and retry immediately instead of treating rejection as success.
                         MonitorRuntime.recordEvent(
                             "ALERT_TX",
                             DiagnosticLevel.WARN,
@@ -813,11 +877,15 @@ class BatteryMonitorService : Service() {
                         return@withBoundedWakeLock AlertSendOutcome.RETRY_SOON
                     }
                     val nowWall = System.currentTimeMillis()
+                    val nowElapsedDone = SystemClock.elapsedRealtime()
                     lastReportAt = nowWall
                     lastReportedLevel = latest.level
                     lastReportedCharging = latest.charging
-                    lastReminderSentElapsedMs = SystemClock.elapsedRealtime()
+                    lastReminderSentElapsedMs = nowElapsedDone
+                    lastCloudReminderSentElapsedMs = nowElapsedDone
                     preferences.lastReminderSentWallMs = nowWall
+                    preferences.lastCloudReminderSentWallMs = nowWall
+                    preferences.recordReportedState(latest.level, latest.charging, nowWall)
                     MonitorRuntime.recordUploadSuccess(latest.level, latest.charging, fromBackground = true)
                     MonitorRuntime.recordEvent(
                         "ALERT_TX",
@@ -836,6 +904,12 @@ class BatteryMonitorService : Service() {
                     delay(if (attempt == 0) 2_500L else 5_000L)
                 }
             }
+            // If POST /v1/alerts failed (e.g. broken FCM credentials returning 502) and level wasn't yet reported,
+            // fall back to updateDevice() so Receiver Step-2 fallback STILL detects level >= threshold!
+            val fallbackSnap = BatteryReader.read(this@BatteryMonitorService)
+            if (fallbackSnap.charging && fallbackSnap.level != lastReportedLevel) {
+                uploadLatestStatusNow()
+            }
             AlertSendOutcome.RETRY_SOON
         }
     }
@@ -847,12 +921,12 @@ class BatteryMonitorService : Service() {
             hasNearThresholdPeer = false
             hasChargingPeer = false
             lastPollFailed = false
+            reachedPeerName = null
+            reachedPeerLevel = null
             return@withLock
         }
         // On sleeping Honor/OEM devices waking from AlarmClock, Wi-Fi/DNS may take 1–2s to re-associate.
-        if (connectivity?.activeNetwork == null) {
-            delay(1_800L)
-        }
+        awaitActiveNetwork(maxWaitMs = 2_000L)
         var result = BackendClient.from(preferences, requestTimeoutMs = 6_000).roomStatus(preferences)
         if (result is ApiResult.Error && result.code == "NETWORK_ERROR") {
             delay(1_800L)
@@ -866,19 +940,41 @@ class BatteryMonitorService : Service() {
         }
         if (result !is ApiResult.Success) return@withLock
         lastPollFailed = false
-        preferences.roomCode?.let { MonitorRuntime.publishRoomStatus(it, result.value, fromBackground = true) }
-        val reconciled = RoomAlertReconciler.reconcile(this, preferences, result.value)
+        val status = result.value
+        LanAlertRelay.onRoomStatusSynced(this, preferences, status, allowStartListener = true)
+        preferences.lastKnownPeerPushReady = status.devices.any {
+            it.id != preferences.deviceId && it.pushReady
+        }
+        preferences.roomCode?.let { MonitorRuntime.publishRoomStatus(it, status, fromBackground = true) }
+        val reconciled = RoomAlertReconciler.reconcile(this, preferences, status)
         modernBackend = reconciled.modernBackend
         fastFallback = reconciled.hasActiveThresholdPeer
         hasNearThresholdPeer = reconciled.hasNearThresholdPeer
         hasChargingPeer = reconciled.hasChargingPeer
         selfPushReady = reconciled.selfPushReady
         preferences.lastKnownSelfPushReady = reconciled.selfPushReady
+        val peerChanged = reachedPeerName != reconciled.reachedPeerName || reachedPeerLevel != reconciled.reachedPeerLevel
+        reachedPeerName = reconciled.reachedPeerName
+        reachedPeerLevel = reconciled.reachedPeerLevel
+        if (peerChanged) {
+            lastSnapshot?.let { refreshMonitorNotification(it, preferences.threshold) }
+        }
+    }
+
+    private suspend fun awaitActiveNetwork(maxWaitMs: Long) {
+        val cm = connectivity ?: return
+        if (cm.activeNetwork != null || maxWaitMs <= 0L) return
+        val deadline = SystemClock.elapsedRealtime() + maxWaitMs
+        while (cm.activeNetwork == null && SystemClock.elapsedRealtime() < deadline) {
+            delay(200L)
+        }
     }
 
     private fun handleUnauthorizedIfNeeded(error: ApiResult.Error): Boolean {
         if (error.httpStatus == 401 && error.code == "UNAUTHORIZED") {
             preferences.leaveRoom()
+            LanAlertRelay.stop()
+            LanAlertRelay.clearPeers()
             MonitorRuntime.clearRoomStatus()
             RemoteAlertTracker.clear(this)
             WatchdogAlarmReceiver.cancel(this)
@@ -989,6 +1085,16 @@ class BatteryMonitorService : Service() {
         }
     }
 
+    private fun refreshMonitorNotification(snapshot: BatterySnapshot, currentThreshold: Int) {
+        val peerKey = "${reachedPeerName.orEmpty()}:${reachedPeerLevel ?: -1}"
+        val notificationKey = "${snapshot.level}:${snapshot.charging}:$currentThreshold:${MonitorRuntime.localEtaMinutes.value ?: -1}:$peerKey"
+        if (notificationKey != lastNotificationKey) {
+            lastNotificationKey = notificationKey
+            getSystemService(NotificationManager::class.java)
+                ?.notify(MONITOR_NOTIFICATION_ID, monitorNotification(snapshot))
+        }
+    }
+
     private fun monitorNotification(snapshot: BatterySnapshot): Notification {
         val openApp = PendingIntent.getActivity(
             this,
@@ -998,20 +1104,29 @@ class BatteryMonitorService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val stateText = if (snapshot.charging) {
-            getString(R.string.monitor_notif_state_charging)
+        val activePeerName = reachedPeerName
+        val activePeerLevel = reachedPeerLevel
+        val titleText = if (activePeerName != null && activePeerLevel != null) {
+            getString(R.string.monitor_notif_peer_reached_title, activePeerName, activePeerLevel)
         } else {
-            getString(R.string.monitor_notif_state_standby)
+            val stateText = if (snapshot.charging) {
+                getString(R.string.monitor_notif_state_charging)
+            } else {
+                getString(R.string.monitor_notif_state_standby)
+            }
+            getString(R.string.monitor_notif_title, stateText)
         }
         val etaMin = if (snapshot.charging) MonitorRuntime.localEtaMinutes.value else null
-        val bodyText = if (etaMin != null && etaMin > 0) {
+        val bodyText = if (activePeerName != null && activePeerLevel != null) {
+            getString(R.string.monitor_notif_peer_reached_body, snapshot.level)
+        } else if (etaMin != null && etaMin > 0) {
             getString(R.string.monitor_notif_body_eta, snapshot.level, preferences.threshold, etaMin)
         } else {
             getString(R.string.monitor_notif_body, snapshot.level, preferences.threshold)
         }
         return NotificationCompat.Builder(this, NotificationChannels.MONITOR)
             .setSmallIcon(R.drawable.ic_charge_notification)
-            .setContentTitle(getString(R.string.monitor_notif_title, stateText))
+            .setContentTitle(titleText)
             .setContentText(bodyText)
             .setContentIntent(openApp)
             .setOngoing(true)
@@ -1026,11 +1141,14 @@ class BatteryMonitorService : Service() {
         const val ACTION_WAKE_POLL = "my.fgestudio.chargelink.ACTION_WAKE_POLL"
         const val ACTION_STOP_MONITOR = "my.fgestudio.chargelink.ACTION_STOP_MONITOR"
         const val DIRECT_WATCHDOG_MS = 45_000L
+        const val DIRECT_PEER_CHARGING_WATCHDOG_MS = 90_000L
+        const val DIRECT_IDLE_WATCHDOG_MS = 3 * 60_000L
         const val CHARGING_WATCHDOG_MS = 45_000L
         const val ERROR_RETRY_WATCHDOG_MS = 60_000L
         const val NEAR_THRESHOLD_WATCHDOG_MS = 90_000L
         const val PEER_CHARGING_WATCHDOG_MS = 3 * 60_000L
         const val IDLE_WATCHDOG_MS = 15 * 60_000L
+        private const val DIRECT_CLOUD_ALERT_HEARTBEAT_MIN = 5
         private const val MONITOR_NOTIFICATION_ID = 101
         private const val DISCONNECT_GUARD_MS = 2_500L
         private const val PLUG_IN_DEBOUNCE_MS = 4_000L
@@ -1043,6 +1161,6 @@ class BatteryMonitorService : Service() {
         private const val IDLE_POLL_INTERVAL_MS = 15 * 60_000L
         private const val LEGACY_IDLE_POLL_INTERVAL_MS = 5 * 60_000L
         private const val WAKELOCK_TIMEOUT_MS = 45_000L
-        private const val CHARGING_KEEPALIVE_LEASE_MS = 12 * 60_000L
+        private const val CHARGING_KEEPALIVE_LEASE_MS = 20 * 60_000L
     }
 }

@@ -5,6 +5,7 @@ data class PairingResult(
     val authToken: String,
     val maxDevices: Int = 5,
     val expiresAt: Long = 0L,
+    val lanKey: String? = null,
 )
 
 data class InviteCodeResult(
@@ -21,6 +22,7 @@ data class HealthStatus(
     val firebaseConfigured: Boolean,
     val accessKeyRequired: Boolean,
     val webhookConfigured: Boolean = false,
+    val workerVersion: String = "",
 )
 
 data class RemoteDevice(
@@ -64,6 +66,8 @@ data class RoomStatus(
     val pairLocked: Boolean = false,
     val serverNow: Long = 0L,
     val webhookConfigured: Boolean = false,
+    val workerVersion: String = "",
+    val lanKey: String? = null,
 )
 
 enum class ChargeSource {

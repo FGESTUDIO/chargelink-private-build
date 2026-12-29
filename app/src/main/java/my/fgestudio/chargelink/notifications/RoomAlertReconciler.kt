@@ -15,6 +15,8 @@ data class ReconcileResult(
     val selfPushReady: Boolean = false,
     val hasNearThresholdPeer: Boolean = false,
     val hasChargingPeer: Boolean = false,
+    val reachedPeerName: String? = null,
+    val reachedPeerLevel: Int? = null,
 )
 
 interface AlertStateStore {
@@ -264,6 +266,8 @@ object RoomAlertReconciler {
         var hasActiveThresholdPeer = false
         var hasNearThresholdPeer = false
         var hasChargingPeer = false
+        var reachedPeerName: String? = null
+        var reachedPeerLevel: Int? = null
         status.devices.filter { it.id != selfDeviceId }.forEach { device ->
             if (!device.charging) {
                 val state = store.read(device.id)
@@ -279,17 +283,21 @@ object RoomAlertReconciler {
                 }
                 if (device.batteryLevel >= device.threshold) {
                     hasActiveThresholdPeer = true
-                    val intervalMin = device.reminderIntervalMinutes.coerceIn(1, 60)
-                    val intervalMs = intervalMin * 60_000L
-                    val recentPushWindowMs = maxOf(90_000L, intervalMs + 30_000L)
-                    if (device.id in shownInStep1 || store.hasRecentThresholdPush(device.id, recentPushWindowMs)) {
-                        return@forEach
-                    }
                     // Only compute server-side status age when serverNow is explicitly provided (prevents client clock skew on legacy Workers).
                     val age = if (serverNow > 0L && device.lastSeen > 0L) {
                         (serverNow - device.lastSeen).coerceAtLeast(0L)
                     } else {
                         0L
+                    }
+                    if (age <= REMOTE_STATUS_MAX_AGE_MS && reachedPeerName == null) {
+                        reachedPeerName = device.name
+                        reachedPeerLevel = device.batteryLevel
+                    }
+                    val intervalMin = device.reminderIntervalMinutes.coerceIn(1, 60)
+                    val intervalMs = intervalMin * 60_000L
+                    val recentPushWindowMs = maxOf(90_000L, intervalMs + 30_000L)
+                    if (device.id in shownInStep1 || store.hasRecentThresholdPush(device.id, recentPushWindowMs)) {
+                        return@forEach
                     }
                     if (age <= REMOTE_STATUS_MAX_AGE_MS) {
                         val bucket = nowMs / intervalMs
@@ -335,6 +343,8 @@ object RoomAlertReconciler {
             selfPushReady = selfPushReady,
             hasNearThresholdPeer = hasNearThresholdPeer,
             hasChargingPeer = hasChargingPeer,
+            reachedPeerName = reachedPeerName,
+            reachedPeerLevel = reachedPeerLevel,
         )
     }
 }

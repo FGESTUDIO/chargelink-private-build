@@ -462,6 +462,71 @@ class ChargeLinkEndToEndTest {
     }
 
     @Test
+    fun e2e_keystoreUnavailableNullAuthTokenNeverSendsHeaderlessHttp401() = runTest {
+        val now = 1_700_000_000_000L
+        server.serverNowMs = now
+        val (phone, _) = pairDevices({ now }, { now })
+        val snap = BatteryReader.parse(96, 100, BatteryReader.PLUGGED_AC, BatteryReader.STATUS_CHARGING)
+        phone.chargeSessionId = "s-ks"
+
+        // Simulate transient Android Keystore/TEE unavailability while device is still paired
+        phone.authToken = null
+        val beforeCount = server.requestCount.get()
+
+        val results = listOf(
+            client.updateDevice(phone, battery = snap),
+            client.sendThresholdAlert(phone, snap, "s-ks:1"),
+            client.sendOverheatAlert(phone, snap, "hot-ks:1"),
+            client.roomStatus(phone),
+            client.createInvite(phone),
+            client.registerPushToken(phone, "fake-fcm-token-1234567890"),
+            client.requestStatusRefresh(phone, "req-1"),
+            client.testWebhook(phone, snap),
+            client.leaveRoom(phone),
+            client.removeDevice(phone, "honor-tablet"),
+        )
+        for (res in results) {
+            assertTrue("Expected ApiResult.Error when authToken is null", res is ApiResult.Error)
+            assertEquals("KEYSTORE_UNAVAILABLE", (res as ApiResult.Error).code)
+        }
+        assertEquals(
+            "Zero HTTP requests may be sent when authToken is temporarily null",
+            beforeCount,
+            server.requestCount.get(),
+        )
+    }
+
+    @Test
+    fun e2e_kvQuota503AndWorkerV42MetadataRoundTrip() = runTest {
+        val now = 1_700_000_000_000L
+        server.serverNowMs = now
+        val health = (client.checkHealth() as ApiResult.Success).value
+        assertEquals(4, health.protocolVersion)
+        assertEquals("4.2", health.workerVersion)
+
+        val phone = FakeSessionStore("v42-phone", "Phone", "phone", 95, 2, true, { now })
+        val created = (client.createRoom(phone.deviceId, phone.deviceName) as ApiResult.Success).value
+        assertTrue("createRoom must return 64-char lanKey", (created.lanKey?.length ?: 0) >= 32)
+        phone.roomCode = created.roomCode
+        phone.authToken = created.authToken
+
+        val joined = (client.joinRoom(created.roomCode, "v42-tablet", "Pad", "tablet") as ApiResult.Success).value
+        assertEquals("joinRoom must return the same room lanKey", created.lanKey, joined.lanKey)
+
+        val status = (client.roomStatus(phone) as ApiResult.Success).value
+        assertEquals("4.2", status.workerVersion)
+        assertEquals(created.lanKey, status.lanKey)
+
+        // Simulate Cloudflare KV daily write quota exhaustion -> HTTP 503 KV_QUOTA_EXCEEDED
+        server.failNextWithStatus = 503
+        server.failNextErrorCode = "KV_QUOTA_EXCEEDED"
+        val res = client.updateDevice(phone, battery = BatteryReader.parse(88, 100, BatteryReader.PLUGGED_AC, BatteryReader.STATUS_CHARGING))
+        assertTrue(res is ApiResult.Error)
+        assertEquals(503, (res as ApiResult.Error).httpStatus)
+        assertEquals("KV_QUOTA_EXCEEDED", res.code)
+    }
+
+    @Test
     fun workerAssetMatchesBackendSourceByteForByte() {
         val cwd = java.io.File(System.getProperty("user.dir") ?: ".")
         val root = if (java.io.File(cwd, "backend/src/worker.js").exists()) cwd else cwd.parentFile

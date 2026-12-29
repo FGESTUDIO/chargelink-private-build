@@ -526,4 +526,52 @@ final class ChargeLinkLogicTests: XCTestCase {
         let room = try JSONDecoder().decode(RoomStatus.self, from: Data(roomJson.utf8))
         XCTAssertEqual(room.webhookConfigured, true)
     }
+
+    func testWorkerV42MetadataAndKvQuotaErrorDecoding() throws {
+        let healthJson = """
+        {
+          "ok": true,
+          "service": "charge-link-api",
+          "protocolVersion": 4,
+          "workerVersion": "4.2",
+          "firebaseConfigured": false,
+          "accessKeyRequired": true,
+          "webhookConfigured": false
+        }
+        """
+        let health = try JSONDecoder().decode(HealthStatus.self, from: Data(healthJson.utf8))
+        XCTAssertEqual(health.protocolVersion, 4)
+        XCTAssertEqual(health.workerVersion, "4.2")
+
+        let pairJson = """
+        {
+          "roomCode": "A7K9M2P4",
+          "authToken": "tok-123",
+          "maxDevices": 5,
+          "expiresAt": 1750000600000,
+          "lanKey": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        }
+        """
+        let pair = try JSONDecoder().decode(PairingResult.self, from: Data(pairJson.utf8))
+        XCTAssertEqual(pair.lanKey?.count, 64)
+
+        let roomJson = """
+        {
+          "roomCode": "A7K9M2P4",
+          "protocolVersion": 4,
+          "workerVersion": "4.2",
+          "lanKey": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "devices": []
+        }
+        """
+        let room = try JSONDecoder().decode(RoomStatus.self, from: Data(roomJson.utf8))
+        XCTAssertEqual(room.workerVersion, "4.2")
+        XCTAssertEqual(room.lanKey?.count, 64)
+
+        let quotaErr = BackendError.serverError(message: "raw", code: "KV_QUOTA_EXCEEDED", status: 503)
+        XCTAssertEqual(quotaErr.httpStatus, 503)
+        XCTAssertEqual(quotaErr.errorCode, "KV_QUOTA_EXCEEDED")
+        XCTAssertNotEqual(quotaErr.errorDescription, "raw")
+        XCTAssertNotEqual(quotaErr.errorDescription, "err_kv_quota_exceeded")
+    }
 }

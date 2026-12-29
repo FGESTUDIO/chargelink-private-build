@@ -39,14 +39,54 @@ fun isSilentMode(context: Context): Boolean {
     return audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL
 }
 
-fun isAlarmVolumeZero(context: Context): Boolean {
-    val audioManager = context.getSystemService(AudioManager::class.java) ?: return false
-    return audioManager.getStreamVolume(AudioManager.STREAM_ALARM) == 0
+fun isAlarmVolumeZero(context: Context): Boolean = alarmStreamVolume(context) == 0
+
+fun alarmStreamVolume(context: Context): Int {
+    val audioManager = context.getSystemService(AudioManager::class.java) ?: return -1
+    return audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+}
+
+fun notificationStreamVolume(context: Context): Int {
+    val audioManager = context.getSystemService(AudioManager::class.java) ?: return -1
+    return audioManager.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
 }
 
 fun isDndSilencingAlarms(context: Context): Boolean {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-    return manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE
+    return when (manager.currentInterruptionFilter) {
+        NotificationManager.INTERRUPTION_FILTER_NONE -> true
+        NotificationManager.INTERRUPTION_FILTER_PRIORITY -> {
+            if (!manager.isNotificationPolicyAccessGranted) return false
+            val policy = runCatching { manager.notificationPolicy }.getOrNull() ?: return false
+            (policy.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS) == 0
+        }
+        else -> false
+    }
+}
+
+fun canUseFullScreenIntent(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+    return runCatching { manager.canUseFullScreenIntent() }.getOrDefault(false)
+}
+
+fun openFullScreenIntentSettings(context: Context) {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val intents = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            add(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri))
+        }
+        add(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        })
+        add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+    }
+    startFirstAvailable(context, intents)
+}
+
+fun isHonorOrHuaweiOem(): Boolean {
+    val maker = Build.MANUFACTURER.lowercase()
+    return maker.contains("honor") || maker.contains("huawei")
 }
 
 fun isRestrictiveOem(): Boolean {
@@ -183,6 +223,9 @@ fun startFirstAvailable(context: Context, intents: List<Intent>) {
     }
 }
 
+fun localizeSyncError(context: Context, rawCodeOrMessage: String): String =
+    localizeApiError(context, ApiResult.Error(message = rawCodeOrMessage, code = rawCodeOrMessage))
+
 fun localizeApiError(context: Context, error: ApiResult.Error): String = when (error.code) {
     "NOT_CONFIGURED" -> context.getString(R.string.err_server_not_configured)
     "NOT_PAIRED" -> context.getString(R.string.err_not_paired)
@@ -198,6 +241,7 @@ fun localizeApiError(context: Context, error: ApiResult.Error): String = when (e
     "FIREBASE_NOT_INITIALIZED" -> context.getString(R.string.err_app_firebase_missing)
     "FCM_DELIVERY_FAILED" -> context.getString(R.string.err_fcm_delivery_failed)
     "KEYSTORE_UNAVAILABLE" -> context.getString(R.string.err_keystore_unavailable)
+    "KV_QUOTA_EXCEEDED" -> context.getString(R.string.err_kv_quota_exceeded)
     "WEBHOOK_NOT_CONFIGURED" -> context.getString(R.string.err_webhook_not_configured)
     "NETWORK_ERROR" -> context.getString(R.string.err_network)
     else -> error.message
