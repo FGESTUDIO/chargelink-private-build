@@ -86,6 +86,7 @@ import my.fgestudio.chargelink.data.SecureSecretStore
 import my.fgestudio.chargelink.data.SetupQrCodec
 import my.fgestudio.chargelink.data.SetupQrDecodeResult
 import my.fgestudio.chargelink.monitor.DiagnosticLevel
+import my.fgestudio.chargelink.monitor.LanAlertRelay
 import my.fgestudio.chargelink.monitor.MonitorController
 import my.fgestudio.chargelink.monitor.MonitorRuntime
 import my.fgestudio.chargelink.notifications.ChargeAlertNotifier
@@ -181,8 +182,11 @@ fun ChargeLinkApp(
     val chargeHistoryStats by MonitorRuntime.chargeHistoryStats.collectAsState()
     var batteryOptimizationDisabled by remember { mutableStateOf(isBatteryOptimizationDisabled(context)) }
     var exactAlarmAllowed by remember { mutableStateOf(canScheduleExactAlarms(context)) }
+    var fullScreenIntentAllowed by remember { mutableStateOf(canUseFullScreenIntent(context)) }
     var aggressiveWakeEnabled by remember { mutableStateOf(preferences.aggressiveWakeEnabled) }
+    var lanRelayEnabled by remember { mutableStateOf(preferences.lanRelayEnabled) }
     var alarmOverrideEnabled by remember { mutableStateOf(preferences.alarmOverrideEnabled) }
+    var lockscreenAlertEnabled by remember { mutableStateOf(preferences.lockscreenAlertEnabled) }
     var overheatAlertEnabled by remember { mutableStateOf(preferences.overheatAlertEnabled) }
     var overheatThresholdC by remember { mutableIntStateOf(preferences.overheatThresholdC) }
     var quietHoursEnabled by remember { mutableStateOf(preferences.quietHoursEnabled) }
@@ -224,11 +228,16 @@ fun ChargeLinkApp(
             } else if (!snapshot.charging && preferences.chargeSessionId != null) {
                 preferences.endChargingSession()
             }
-            backend().updateDevice(
+            val result = backend().updateDevice(
                 preferences = preferences,
                 battery = snapshot,
                 etaMinutes = MonitorRuntime.localEtaMinutes.value,
             )
+            if (result is ApiResult.Success) {
+                preferences.recordReportedState(snapshot.level, snapshot.charging)
+                MonitorRuntime.recordUploadSuccess(snapshot.level, snapshot.charging)
+            }
+            result
         }
 
     fun showMessage(text: String, error: Boolean = false) {
@@ -240,12 +249,14 @@ fun ChargeLinkApp(
     fun copyDiagnosticReport() {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val importance = chargeChannelImportance(context)
+        val alarmVol = alarmStreamVolume(context)
+        val notifVol = notificationStreamVolume(context)
         val header = buildString {
             appendLine("ChargeLink v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) Diagnostics")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            appendLine("Mode: ${if (BuildConfig.FIREBASE_CONFIGURED) "FCM" else "Direct-Poll"} · Worker v${syncDiagnostics.lastProtocolVersion} · Webhook=$webhookConfigured")
-            appendLine("Monitor: enabled=$monitoring running=$monitorRunning wake=${syncDiagnostics.wakeEngineMode} keepAlive=${syncDiagnostics.chargingKeepAliveActive}")
-            appendLine("Perms: notifReady=$chargeNotificationsReady chImp=$importance silent=$silentMode alarmVol0=$alarmVolumeZero dndBlockAlarm=$dndSilencingAlarms alarmOverride=$alarmOverrideEnabled exactAlarm=$exactAlarmAllowed batteryOptOff=$batteryOptimizationDisabled")
+            appendLine("Mode: ${if (BuildConfig.FIREBASE_CONFIGURED) "FCM" else "Direct-Poll"} · Worker proto=v${syncDiagnostics.lastProtocolVersion} (${syncDiagnostics.lastWorkerVersion.ifBlank { "legacy" }}) · Webhook=$webhookConfigured · ClockOffset=${MonitorRuntime.serverClockOffsetMs}ms")
+            appendLine("Monitor: enabled=$monitoring running=$monitorRunning wake=${syncDiagnostics.wakeEngineMode} keepAlive=${syncDiagnostics.chargingKeepAliveActive} lanActive=${syncDiagnostics.lanRelayActive} lanPeers=${syncDiagnostics.lanPeerCount}")
+            appendLine("Perms: notifReady=$chargeNotificationsReady chImp=$importance fullScreen=$fullScreenIntentAllowed lockPopup=$lockscreenAlertEnabled silent=$silentMode alarmVol=$alarmVol notifVol=$notifVol dndBlockAlarm=$dndSilencingAlarms alarmOverride=$alarmOverrideEnabled exactAlarm=$exactAlarmAllowed batteryOptOff=$batteryOptimizationDisabled")
             appendLine("LastUpload: ${syncDiagnostics.lastUploadLevel}% chg=${syncDiagnostics.lastUploadCharging} err=${syncDiagnostics.lastUploadError ?: "none"}")
             appendLine("LastPoll: alerts=${syncDiagnostics.lastActiveAlertCount} err=${syncDiagnostics.lastPollError ?: "none"} lastOutcome=${syncDiagnostics.lastAlertOutcome ?: "none"}")
             appendLine("--- Event Timeline (${diagnosticTimeline.size}) ---")
@@ -333,9 +344,11 @@ fun ChargeLinkApp(
                 }
                 selfTestSteps = listOf(step1, step2, selfTestSteps[2], selfTestSteps[3])
 
-                // Step 3: Cloud Alert Dispatch & Poll Round-Trip
+                // Step 3: Cloud + Same-LAN Alert Dispatch & Poll Round-Trip
+                val selfTestEventId = "test-selftest-${UUID.randomUUID()}"
+                LanAlertRelay.sendThresholdAlert(context, preferences, snap, selfTestEventId, isTest = true)
                 val alertRes = MonitorRuntime.syncMutex.withLock {
-                    backend().sendThresholdAlert(preferences, snap, "test-selftest-${UUID.randomUUID()}")
+                    backend().sendThresholdAlert(preferences, snap, selfTestEventId)
                 }
                 val pollRes = backend().roomStatus(preferences)
                 val step3 = when {
@@ -410,12 +423,14 @@ fun ChargeLinkApp(
     fun applyRoomStatus(status: RoomStatus): List<RemoteDevice> {
         maxDevices = status.maxDevices
         webhookConfigured = status.webhookConfigured
+        LanAlertRelay.onRoomStatusSynced(context, preferences, status, allowStartListener = monitoring)
         if (status.pairingExpiresAt > 0L) {
             pairingExpiresAt = status.pairingExpiresAt
             preferences.pairingExpiresAt = status.pairingExpiresAt
         }
         pairLocked = status.pairLocked
         val peers = status.devices.filter { it.id != preferences.deviceId }
+        preferences.lastKnownPeerPushReady = peers.any { it.pushReady }
         applyRemoteDevices(peers)
         nowMs = System.currentTimeMillis()
         return peers
@@ -427,6 +442,8 @@ fun ChargeLinkApp(
         refreshing = false
         preferences.endChargingSession()
         preferences.leaveRoom()
+        LanAlertRelay.stop()
+        LanAlertRelay.clearPeers()
         MonitorRuntime.clearRoomStatus()
         PushTokenRegistrar.invalidateCache(context)
         RemoteAlertTracker.clear(context)
@@ -727,6 +744,9 @@ fun ChargeLinkApp(
                 // Always read fresh live hardware battery on resume and upload immediately even if FGS start lags.
                 if (monitoring) {
                     runCatching { MonitorController.start(context, refreshConfig = true) }
+                    if (preferences.lanRelayEnabled) {
+                        LanAlertRelay.start(context)
+                    }
                 }
                 val resumeBattery = liveSafeBattery()
                 when (val up = syncDeviceSerialized(resumeBattery)) {
@@ -818,6 +838,7 @@ fun ChargeLinkApp(
                 monitorRunning = MonitorRuntime.running
                 batteryOptimizationDisabled = isBatteryOptimizationDisabled(context)
                 exactAlarmAllowed = canScheduleExactAlarms(context)
+                fullScreenIntentAllowed = canUseFullScreenIntent(context)
                 chargeNotificationsReady = areChargeNotificationsReady(context)
                 silentMode = isSilentMode(context)
                 alarmVolumeZero = isAlarmVolumeZero(context)
@@ -1001,6 +1022,7 @@ fun ChargeLinkApp(
                     label = "tab_content_transition",
                 ) { tab ->
                     val shouldAnimateEntrance = animatedTabs[tab] != true
+                    val peerNowMs = nowMs + MonitorRuntime.serverClockOffsetMs
                     when (tab) {
                         0 -> HomeScreen(
                             localDeviceName = deviceNameDraft.trim().ifEmpty { Build.MODEL.orEmpty().ifBlank { "Android" } },
@@ -1014,12 +1036,19 @@ fun ChargeLinkApp(
                             firebaseConfigured = BuildConfig.FIREBASE_CONFIGURED,
                             paired = paired,
                             remoteDevices = remoteDevices,
-                            nowMs = nowMs,
+                            nowMs = peerNowMs,
                             localEtaMinutes = localEtaMinutes,
                             overheatThresholdC = overheatThresholdC,
                             chargeCurvePoints = chargeCurvePoints,
                             chargeHistory = chargeHistory,
                             chargeHistoryStats = chargeHistoryStats,
+                            legacyWorkerVersion = syncDiagnostics.lastProtocolVersion.takeIf { it in 1..3 },
+                            activeSyncError = (syncDiagnostics.lastUploadError ?: syncDiagnostics.lastPollError)
+                                ?.let { localizeSyncError(context, it) },
+                            missingExactAlarm = !exactAlarmAllowed,
+                            missingBatteryOptOff = !batteryOptimizationDisabled,
+                            alarmVolumeZero = alarmOverrideEnabled && alarmVolumeZero,
+                            dndSilencingAlarms = alarmOverrideEnabled && dndSilencingAlarms,
                             animateEntrance = shouldAnimateEntrance,
                             onToggleMonitoring = { enabled ->
                                 monitoring = enabled
@@ -1034,9 +1063,13 @@ fun ChargeLinkApp(
                                                     true,
                                                 )
                                             }
+                                        if (preferences.lanRelayEnabled) {
+                                            LanAlertRelay.start(context)
+                                        }
                                     }
                                 } else {
                                     preferences.endChargingSession()
+                                    LanAlertRelay.stop()
                                     if (paired && serverConfigured && MonitorRuntime.running) {
                                         MonitorController.stopGracefully(context)
                                     } else {
@@ -1068,6 +1101,7 @@ fun ChargeLinkApp(
                             },
                             onClearHistory = { MonitorRuntime.clearChargeHistory() },
                             onOpenServerSetup = { showServerDialog = true },
+                            onOpenOneClickDeploy = { showOneClickDeploy = true },
                             onOpenGuide = { showGuideSheet = true },
                             onOpenDevicesTab = { selectedTab = 1 },
                             onOpenSettingsTab = { selectedTab = 2 },
@@ -1086,7 +1120,7 @@ fun ChargeLinkApp(
                         remoteDevices = remoteDevices,
                         busy = busy,
                         refreshing = refreshing,
-                        nowMs = nowMs,
+                        nowMs = peerNowMs,
                         overheatThresholdC = overheatThresholdC,
                         webhookConfigured = webhookConfigured,
                         animateEntrance = shouldAnimateEntrance,
@@ -1166,12 +1200,21 @@ fun ChargeLinkApp(
                             busy = true
                             scope.launch {
                                 try {
+                                    val testEventId = "test-${UUID.randomUUID()}"
+                                    val snap = liveSafeBattery()
+                                    LanAlertRelay.sendThresholdAlert(
+                                        context = context,
+                                        preferences = preferences,
+                                        battery = snap,
+                                        eventId = testEventId,
+                                        isTest = true,
+                                    )
                                     when (
                                         val result = MonitorRuntime.syncMutex.withLock {
                                             backend().sendThresholdAlert(
                                                 preferences,
-                                                liveSafeBattery(),
-                                                "test-${UUID.randomUUID()}",
+                                                snap,
+                                                testEventId,
                                             )
                                         }
                                     ) {
@@ -1216,7 +1259,10 @@ fun ChargeLinkApp(
                         batteryOptimizationDisabled = batteryOptimizationDisabled,
                         exactAlarmAllowed = exactAlarmAllowed,
                         aggressiveWakeEnabled = aggressiveWakeEnabled,
+                        lanRelayEnabled = lanRelayEnabled,
                         alarmOverrideEnabled = alarmOverrideEnabled,
+                        lockscreenAlertEnabled = lockscreenAlertEnabled,
+                        fullScreenIntentAllowed = fullScreenIntentAllowed,
                         overheatAlertEnabled = overheatAlertEnabled,
                         overheatThresholdC = overheatThresholdC,
                         quietHoursEnabled = quietHoursEnabled,
@@ -1285,10 +1331,24 @@ fun ChargeLinkApp(
                                 runCatching { MonitorController.start(context, refreshConfig = true) }
                             }
                         },
+                        onLanRelayChange = { enabled ->
+                            lanRelayEnabled = enabled
+                            preferences.lanRelayEnabled = enabled
+                            if (enabled && monitoring && paired && serverConfigured) {
+                                LanAlertRelay.start(context)
+                            } else if (!enabled) {
+                                LanAlertRelay.stop()
+                            }
+                        },
                         onAlarmOverrideChange = { enabled ->
                             alarmOverrideEnabled = enabled
                             preferences.alarmOverrideEnabled = enabled
                         },
+                        onLockscreenAlertChange = { enabled ->
+                            lockscreenAlertEnabled = enabled
+                            preferences.lockscreenAlertEnabled = enabled
+                        },
+                        onOpenFullScreenIntentSettings = { openFullScreenIntentSettings(context) },
                         onOverheatAlertChange = { enabled ->
                             overheatAlertEnabled = enabled
                             preferences.overheatAlertEnabled = enabled
@@ -1380,10 +1440,11 @@ fun ChargeLinkApp(
     }
 
     if (showQrShareDialog && serverConfigured) {
+        val qrNowMs = nowMs + MonitorRuntime.serverClockOffsetMs
         val hasInvite = activeInvite != null
-        val inviteValid = hasInvite && activeInvite!!.expiresAt > nowMs
+        val inviteValid = hasInvite && activeInvite!!.expiresAt > qrNowMs
         val initialEligible = paired && remoteDevices.isEmpty() && !pairLocked && roomCode.length == 8
-        val initialValid = initialEligible && (pairingExpiresAt <= 0L || pairingExpiresAt > nowMs)
+        val initialValid = initialEligible && (pairingExpiresAt <= 0L || pairingExpiresAt > qrNowMs)
         val sharePairingCode = when {
             inviteValid -> activeInvite!!.inviteCode
             initialValid -> roomCode
@@ -1527,6 +1588,8 @@ fun ChargeLinkApp(
                         when (val result = backend().removeDevice(preferences, target.id)) {
                             is ApiResult.Success -> {
                                 remoteDevices = remoteDevices.filterNot { it.id == target.id }
+                                LanAlertRelay.clearPeers()
+                                refreshRoom(silent = true)
                                 showMessage(context.getString(R.string.msg_peer_removed, target.name))
                             }
                             is ApiResult.Error -> showMessage(localizeApiError(context, result), true)

@@ -8,6 +8,7 @@ const MAX_BODY_BYTES = 16_384;
 const MAX_RECENT_EVENTS = 12;
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PROTOCOL_VERSION = 4;
+const WORKER_VERSION = "4.2";
 const ALERT_TTL_SECONDS = 15 * 60;
 const OVERHEAT_ALERT_TTL_SECONDS = 5 * 60;
 const TEST_ALERT_TTL_SECONDS = 2 * 60;
@@ -43,6 +44,7 @@ export default {
           ok: true,
           service: "charge-link-api",
           protocolVersion: PROTOCOL_VERSION,
+          workerVersion: WORKER_VERSION,
           platforms: ["android", "ios"],
           firebaseConfigured: isFirebaseConfigured(env),
           accessKeyRequired: Boolean(env.SERVER_ACCESS_KEY),
@@ -89,6 +91,17 @@ export default {
       return json({ error: "Endpoint not found", code: "NOT_FOUND" }, 404);
     } catch (error) {
       if (!error?.status) {
+        const msg = String(error?.message || "");
+        if (/KV (?:PUT|DELETE|GET) failed:\s*429|free usage limit|daily limit|quota/i.test(msg)) {
+          console.error({ event: "kv_quota_exceeded", message: msg });
+          return json(
+            {
+              error: "Cloudflare KV daily write quota reached (resets at 00:00 UTC)",
+              code: "KV_QUOTA_EXCEEDED",
+            },
+            503,
+          );
+        }
         console.error({ event: "unhandled_worker_error", message: error?.message });
       }
       const extraHeaders = error?.retryAfterSec
@@ -133,6 +146,7 @@ async function createRoom(request, env) {
   if (!roomCode) throw httpError(503, "Unable to allocate pairing code, please retry", "CODE_ALLOCATION_FAILED");
 
   const authToken = randomToken(32);
+  const lanKey = randomToken(32);
   const now = Date.now();
   const room = {
     code: roomCode,
@@ -141,6 +155,7 @@ async function createRoom(request, env) {
     pairingExpiresAt: now + PAIRING_TTL_SECONDS * 1000,
     pairLocked: false,
     revEpoch: 0,
+    lanKey,
     devices: {
       [deviceId]: newDevice(deviceId, deviceName, await sha256(authToken), now, deviceIcon, platform),
     },
@@ -149,6 +164,7 @@ async function createRoom(request, env) {
   return json({
     roomCode,
     authToken,
+    lanKey,
     expiresAt: room.pairingExpiresAt,
     maxDevices: MAX_DEVICES,
   }, 201);
@@ -292,6 +308,9 @@ async function joinRoom(request, env) {
 
   const now = Date.now();
   const authToken = randomToken(32);
+  if (typeof room.lanKey !== "string" || room.lanKey.length < 32) {
+    room.lanKey = randomToken(32);
+  }
   room.devices[deviceId] = newDevice(deviceId, deviceName, await sha256(authToken), now, deviceIcon, platform);
   room.pairLocked = true;
   room.refreshedAt = now;
@@ -305,6 +324,7 @@ async function joinRoom(request, env) {
   return json({
     roomCode: room.code,
     authToken,
+    lanKey: room.lanKey,
     maxDevices: MAX_DEVICES,
   });
 }
@@ -315,6 +335,30 @@ async function getRoom(request, env, rawCode) {
   const { room, device: caller } = await loadAuthenticatedRoom(request, env, code, bearerToken);
   await enforceRateLimitKey(`read:${room.code}:${caller.id}`, RATE_LIMIT_MAX_READS);
   const now = Date.now();
+
+  let activeLanKey = typeof room.lanKey === "string" && room.lanKey.length >= 32 ? room.lanKey : null;
+  if (!activeLanKey) {
+    // Lazily mint a room-scoped LAN HMAC key for legacy rooms upgraded from Worker v1-v4.1.
+    const freshRaw = await env.CHARGE_ROOMS.get(roomKey(room.code));
+    if (freshRaw) {
+      const freshRoom = JSON.parse(freshRaw);
+      if (typeof freshRoom.lanKey === "string" && freshRoom.lanKey.length >= 32) {
+        activeLanKey = freshRoom.lanKey;
+      } else {
+        activeLanKey = randomToken(32);
+        freshRoom.lanKey = activeLanKey;
+        const roomTtl = Object.keys(freshRoom.devices || {}).length > 1 || freshRoom.pairLocked
+          ? ROOM_TTL_SECONDS
+          : UNPAIRED_ROOM_TTL_SECONDS;
+        try {
+          await saveRoom(env, freshRoom, roomTtl);
+        } catch {
+          // Never turn read-only GET /v1/rooms/:code into 503 when KV daily write quota is exhausted.
+          activeLanKey = null;
+        }
+      }
+    }
+  }
 
   const entries = await Promise.all(
     Object.values(room.devices).map(async (device) => {
@@ -450,6 +494,8 @@ async function getRoom(request, env, rawCode) {
     activeAlerts,
     maxDevices: MAX_DEVICES,
     protocolVersion: PROTOCOL_VERSION,
+    workerVersion: WORKER_VERSION,
+    lanKey: activeLanKey,
     pairingExpiresAt: room.pairingExpiresAt || 0,
     pairLocked: Boolean(room.pairLocked),
     webhookConfigured: Boolean(resolveWebhookUrl(env)),
@@ -486,8 +532,10 @@ async function updateDevice(request, env, ctx) {
   await enforceRateLimitKey(`write:${room.code}:${device.id}`, RATE_LIMIT_MAX_WRITES);
 
   const previous = await loadDeviceState(env, room.code, device);
+  const now = Date.now();
+  const prevObservedAt = effectivePreviousObservedAt(previous, now);
   const ending = body.charging === false || body.monitorEnabled === false;
-  const currentStop = ending && previous.charging && observedAt >= (previous.observedAt || 0);
+  const currentStop = ending && previous.charging && observedAt >= prevObservedAt;
   if (currentStop && previous.sessionId) stopped.add(previous.sessionId);
 
   if (stopped.size > 0) {
@@ -506,13 +554,13 @@ async function updateDevice(request, env, ctx) {
   let shouldDeleteThresholdAlert = false;
   let shouldDeleteOverheatAlert = false;
   let nextState = null;
-  if (observedAt >= (previous.observedAt || 0)) {
+  if (observedAt >= prevObservedAt) {
     nextState = {
       ...previous,
       name: deviceName,
       platform,
       observedAt,
-      lastSeen: Date.now(),
+      lastSeen: now,
     };
     if (deviceIcon !== undefined) nextState.icon = deviceIcon;
     if (threshold !== undefined) nextState.threshold = threshold;
@@ -538,24 +586,46 @@ async function updateDevice(request, env, ctx) {
       nextState.hasThresholdAlert = false;
       nextState.hasOverheatAlert = false;
     } else {
-      if (nextState.batteryLevel < nextState.threshold) {
-        nextState.activeAlert = null;
-        shouldDeleteThresholdAlert = previous.hasThresholdAlert !== false;
-        nextState.hasThresholdAlert = false;
-      }
-      if (
-        nextState.sessionId &&
-        previous.sessionId &&
-        nextState.sessionId !== previous.sessionId
-      ) {
-        nextState.activeAlert = null;
-        shouldDeleteThresholdAlert = true;
-        shouldDeleteOverheatAlert = true;
-        nextState.hasThresholdAlert = false;
-        nextState.hasOverheatAlert = false;
+      // Never let a delayed charging=true packet resurrect a session that already recorded a stop tombstone.
+      if (nextState.sessionId && (stopped.has(nextState.sessionId) || await env.CHARGE_ROOMS.get(stopKey(room.code, device.id, nextState.sessionId)))) {
+        nextState = null;
+      } else {
+        if (nextState.batteryLevel < nextState.threshold) {
+          nextState.activeAlert = null;
+          shouldDeleteThresholdAlert = previous.hasThresholdAlert !== false;
+          nextState.hasThresholdAlert = false;
+        }
+        if (
+          nextState.sessionId &&
+          previous.sessionId &&
+          nextState.sessionId !== previous.sessionId
+        ) {
+          nextState.activeAlert = null;
+          // Guard against 60s KV lag: if sendAlert already wrote an alert for nextState.sessionId, keep it!
+          const [existingThreshold, existingOverheat] = await Promise.all([
+            loadAlertRecord(env, alertKey(room.code, device.id)),
+            loadAlertRecord(env, overheatAlertKey(room.code, device.id)),
+          ]);
+          if (existingThreshold) {
+            if (existingThreshold.sessionId !== nextState.sessionId) {
+              shouldDeleteThresholdAlert = true;
+              nextState.hasThresholdAlert = false;
+            } else {
+              nextState.hasThresholdAlert = true;
+            }
+          }
+          if (existingOverheat) {
+            if (existingOverheat.sessionId !== nextState.sessionId) {
+              shouldDeleteOverheatAlert = true;
+              nextState.hasOverheatAlert = false;
+            } else {
+              nextState.hasOverheatAlert = true;
+            }
+          }
+        }
       }
     }
-    if (typeof body.protocolVersion === "number" && body.protocolVersion >= 2) {
+    if (nextState && typeof body.protocolVersion === "number" && body.protocolVersion >= 2) {
       nextState.protocolVersion = Math.min(PROTOCOL_VERSION, Math.floor(body.protocolVersion));
     }
   }
@@ -625,11 +695,12 @@ async function handleShortcutBattery(request, env, ctx) {
 
   const previous = await loadDeviceState(env, code, device);
   const now = Date.now();
+  const prevObservedAt = effectivePreviousObservedAt(previous, now);
   const observedAt = body.observedAt !== undefined
     ? statusRevision(body)
-    : Math.max(now, (previous.observedAt || 0) + 1);
+    : Math.max(now, prevObservedAt + 1);
 
-  if (observedAt < (previous.observedAt || 0)) {
+  if (observedAt < prevObservedAt) {
     return json({ ok: true, action: "stale_ignored", sent: 0 });
   }
 
@@ -731,10 +802,12 @@ async function handleShortcutBattery(request, env, ctx) {
 
   if (level < threshold) {
     updatedState.activeAlert = null;
-    await Promise.all([
-      saveDeviceState(env, code, updatedState),
-      env.CHARGE_ROOMS.delete(alertKey(code, device.id)),
-    ]);
+    updatedState.hasThresholdAlert = false;
+    const writes = [saveDeviceState(env, code, updatedState)];
+    if (previous.hasThresholdAlert !== false) {
+      writes.push(env.CHARGE_ROOMS.delete(alertKey(code, device.id)));
+    }
+    await Promise.all(writes);
     return json({ ok: true, action: "updated", sent: 0 });
   }
 
@@ -793,6 +866,7 @@ async function leaveRoom(request, env, ctx) {
     await env.CHARGE_ROOMS.delete(roomKey(code));
   } else {
     room.pairLocked = true;
+    room.lanKey = randomToken(32);
     room.refreshedAt = Date.now();
     await saveRoom(env, room, ROOM_TTL_SECONDS);
   }
@@ -863,6 +937,7 @@ async function removeDevice(request, env, ctx) {
   delete room.devices[targetId];
   room.pairLocked = true;
   room.revEpoch = (room.revEpoch || 0) + 1;
+  room.lanKey = randomToken(32);
   room.refreshedAt = Date.now();
   await saveRoom(env, room, ROOM_TTL_SECONDS);
 
@@ -974,9 +1049,10 @@ async function sendAlert(request, env) {
     if (body.charging === false || (alertKind === "threshold" && level < threshold)) {
       return json({ ok: true, sent: 0, reason: "not_charging_at_threshold" });
     }
+    const prevObservedAt = effectivePreviousObservedAt(state, Date.now());
     const sameActiveSession = Boolean(state.charging && sessionId && state.sessionId && sessionId === state.sessionId);
     if (
-      (!sameActiveSession && observedAt < (state.observedAt || 0)) ||
+      (!sameActiveSession && observedAt < prevObservedAt) ||
       (sessionId && await env.CHARGE_ROOMS.get(stopKey(code, source.id, sessionId)))
     ) {
       return json({ ok: true, sent: 0, reason: "charging_cycle_stopped" });
@@ -1155,6 +1231,7 @@ async function dispatchThresholdAlert({
     throw httpError(502, "Failed to deliver alert via Firebase", "FCM_DELIVERY_FAILED");
   }
 
+  // activeAlert was already written pre-FCM above; only record eventId in stateKey to save a KV write.
   await mergeChargingAlertState(env, code, source, {
     name: sourceName,
     batteryLevel: level,
@@ -1165,7 +1242,8 @@ async function dispatchThresholdAlert({
     testAlert,
     alertKind,
     temperatureC,
-    activeAlert: candidates.length > 0 ? activeAlert : null,
+    activeAlert: null,
+    preserveAlertFlag: candidates.length > 0,
   });
 
   console.log({ event: "charge_alert_sent", targetCount: targets.length, sent, alertKind });
@@ -1185,21 +1263,24 @@ async function mergeChargingAlertState(env, code, source, patch) {
     : recent;
 
   if (patch.testAlert) {
-    const writes = [
-      saveDeviceState(env, code, {
-        ...latest,
-        recentEventIds: nextEvents,
-      }),
-    ];
+    const writes = [];
+    if (patch.eventId) {
+      writes.push(
+        saveDeviceState(env, code, {
+          ...latest,
+          recentEventIds: nextEvents,
+        }),
+      );
+    }
     if (patch.activeAlert) {
       writes.push(saveAlertRecord(env, testAlertKey(code, source.id), patch.activeAlert, TEST_ALERT_TTL_SECONDS));
     }
-    await Promise.all(writes);
+    if (writes.length > 0) await Promise.all(writes);
     return;
   }
 
   const cycleStopped = patch.sessionId && Boolean(await env.CHARGE_ROOMS.get(stopKey(code, source.id, patch.sessionId)));
-  const latestObserved = latest.observedAt || 0;
+  const latestObserved = effectivePreviousObservedAt(latest, Date.now());
   const sameActiveSession = Boolean(
     latest.charging && patch.sessionId && latest.sessionId && patch.sessionId === latest.sessionId,
   );
@@ -1224,7 +1305,7 @@ async function mergeChargingAlertState(env, code, source, patch) {
         charging: true,
         sessionId: patch.sessionId || latest.sessionId || null,
         temperatureC: typeof patch.temperatureC === "number" ? patch.temperatureC : latest.temperatureC ?? null,
-        hasOverheatAlert: Boolean(patch.activeAlert) || latest.hasOverheatAlert === true,
+        hasOverheatAlert: Boolean(patch.activeAlert) || patch.preserveAlertFlag === true || latest.hasOverheatAlert === true,
         observedAt: Math.max(latestObserved, patch.observedAt),
         lastSeen: Date.now(),
         recentEventIds: nextEvents,
@@ -1244,7 +1325,7 @@ async function mergeChargingAlertState(env, code, source, patch) {
       batteryLevel: sameActiveSession ? Math.max(latest.batteryLevel ?? 0, patch.batteryLevel) : patch.batteryLevel,
       threshold: patch.threshold,
       charging: true,
-      hasThresholdAlert: Boolean(patch.activeAlert) || latest.hasThresholdAlert === true,
+      hasThresholdAlert: Boolean(patch.activeAlert) || patch.preserveAlertFlag === true || latest.hasThresholdAlert === true,
       observedAt: Math.max(latestObserved, patch.observedAt),
       sessionId: patch.sessionId,
       lastSeen: Date.now(),
@@ -1752,6 +1833,14 @@ function statusRevision(body) {
     throw httpError(400, "Invalid observation timestamp", "INVALID_INPUT");
   }
   return body.observedAt;
+}
+
+function effectivePreviousObservedAt(state, now = Date.now()) {
+  const prev = Number(state?.observedAt || 0);
+  if (prev <= 0) return 0;
+  // Self-heal if a jumped client clock wrote a revision >10 min into the future.
+  if (now > 0 && prev > now + 10 * 60_000) return 0;
+  return prev;
 }
 
 function optionalSession(value) {

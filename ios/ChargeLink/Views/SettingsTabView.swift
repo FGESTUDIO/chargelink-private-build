@@ -369,7 +369,7 @@ struct SettingsTabView: View {
                     .frame(height: 18)
                     .accessibilityLabel("FGESTUDIO")
                 Spacer()
-                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.2.0"
+                let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.0"
                 LiquidGlassPill(
                     label: "v\(appVersion)",
                     accent: p.accent

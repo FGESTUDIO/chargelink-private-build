@@ -28,6 +28,7 @@ class LocalWorkerTestServer : AutoCloseable {
     @Volatile var failNextWithStatus: Int? = null
     @Volatile var failNextErrorCode: String? = null
     @Volatile var webhookConfigured: Boolean = true
+    val requestCount = java.util.concurrent.atomic.AtomicInteger(0)
 
     private data class DeviceRecord(
         val id: String,
@@ -61,7 +62,10 @@ class LocalWorkerTestServer : AutoCloseable {
         val createdAt: Long,
     )
 
-    private class RoomRecord(val code: String) {
+    private class RoomRecord(
+        val code: String,
+        var lanKey: String = (UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "")),
+    ) {
         val devices = ConcurrentHashMap<String, DeviceRecord>()
         val thresholdAlerts = ConcurrentHashMap<String, AlertRecord>()
         val overheatAlerts = ConcurrentHashMap<String, AlertRecord>()
@@ -149,6 +153,7 @@ class LocalWorkerTestServer : AutoCloseable {
         bodyText: String,
         token: String?,
     ): Pair<Int, JSONObject> {
+        requestCount.incrementAndGet()
         try {
             val forced = failNextWithStatus
             if (forced != null) {
@@ -168,6 +173,7 @@ class LocalWorkerTestServer : AutoCloseable {
                         .put("ok", true)
                         .put("service", "charge-link-api")
                         .put("protocolVersion", legacyProtocolVersion ?: 4)
+                        .put("workerVersion", if (legacyProtocolVersion == null) "4.2" else "")
                         .put("firebaseConfigured", false)
                         .put("accessKeyRequired", false)
                         .put("webhookConfigured", webhookConfigured)
@@ -180,7 +186,11 @@ class LocalWorkerTestServer : AutoCloseable {
                     val room = RoomRecord(code)
                     room.devices[devId] = DeviceRecord(id = devId, name = devName, token = auth, lastSeen = serverNowMs)
                     rooms[code] = room
-                    201 to JSONObject().put("roomCode", code).put("authToken", auth).put("maxDevices", 5)
+                    201 to JSONObject()
+                        .put("roomCode", code)
+                        .put("authToken", auth)
+                        .put("maxDevices", 5)
+                        .put("lanKey", room.lanKey)
                 }
                 method == "POST" && path == "/v1/rooms/join" -> {
                     val code = body.getString("roomCode")
@@ -190,7 +200,11 @@ class LocalWorkerTestServer : AutoCloseable {
                     val auth = "tok-${UUID.randomUUID()}"
                     room.devices[devId] = DeviceRecord(id = devId, name = devName, token = auth, lastSeen = serverNowMs)
                     room.pairLocked = true
-                    200 to JSONObject().put("roomCode", code).put("authToken", auth).put("maxDevices", 5)
+                    200 to JSONObject()
+                        .put("roomCode", code)
+                        .put("authToken", auth)
+                        .put("maxDevices", 5)
+                        .put("lanKey", room.lanKey)
                 }
                 method == "POST" && path == "/v1/devices/update" -> {
                     val code = body.getString("roomCode")
@@ -380,6 +394,8 @@ class LocalWorkerTestServer : AutoCloseable {
                         .put("webhookConfigured", webhookConfigured)
 
                     if (legacy == null) {
+                        resp.put("workerVersion", "4.2")
+                        resp.put("lanKey", room.lanKey)
                         resp.put("serverNow", serverNowMs)
                         val alertsArr = JSONArray()
                         room.devices.values.filter { it.id != caller.id }.forEach { d ->

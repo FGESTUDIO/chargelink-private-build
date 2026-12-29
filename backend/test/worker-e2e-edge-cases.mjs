@@ -286,4 +286,242 @@ async function call(env, path, { method = "POST", token, body, ip = "198.51.100.
   }
 }
 
-console.log("ChargeLink Worker v4 E2E & edge-case tests passed");
+// 5. Worker v4.2: workerVersion, room-scoped lanKey minting, lazy legacy migration, and rotation on leave/remove
+{
+  resetRuntimeStateForTests();
+  const kv = new HookableKv();
+  const env = { CHARGE_ROOMS: kv };
+
+  const health = (await call(env, "/health", { method: "GET" })).body;
+  assert.equal(health.protocolVersion, 4);
+  assert.equal(health.workerVersion, "4.2");
+
+  const a = (await call(env, "/v1/rooms", { body: { deviceId: "lan-a", deviceName: "Phone" } })).body;
+  assert.match(a.lanKey, /^[A-Za-z0-9_-]{40,}$/, "createRoom must mint 256-bit base64url lanKey");
+
+  const b = (await call(env, "/v1/rooms/join", { body: { roomCode: a.roomCode, deviceId: "lan-b", deviceName: "Tab" } })).body;
+  assert.equal(b.lanKey, a.lanKey, "joinRoom must return same room lanKey");
+
+  const inv = (await call(env, "/v1/rooms/invite", { token: a.authToken, body: { roomCode: a.roomCode, deviceId: "lan-a" } })).body;
+  const c = (await call(env, "/v1/rooms/join", { body: { roomCode: inv.inviteCode, deviceId: "lan-c", deviceName: "Pad2" } })).body;
+  assert.equal(c.lanKey, a.lanKey);
+
+  // Room status exposes workerVersion "4.2" & lanKey
+  const s1 = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: a.authToken })).body;
+  assert.equal(s1.workerVersion, "4.2");
+  assert.equal(s1.lanKey, a.lanKey);
+
+  // Removing device C rotates lanKey immediately so C cannot spoof LAN packets
+  const rm = await call(env, "/v1/devices/remove", {
+    token: a.authToken,
+    body: { roomCode: a.roomCode, deviceId: "lan-a", targetDeviceId: "lan-c" },
+  });
+  assert.equal(rm.status, 200);
+  const s2 = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: a.authToken })).body;
+  assert.match(s2.lanKey, /^[A-Za-z0-9_-]{40,}$/);
+  assert.notEqual(s2.lanKey, a.lanKey, "removeDevice must rotate lanKey");
+
+  // Device B leaving rotates lanKey again while device A remains
+  const lv = await call(env, "/v1/devices/leave", {
+    token: b.authToken,
+    body: { roomCode: a.roomCode, deviceId: "lan-b" },
+  });
+  assert.equal(lv.status, 200);
+  const s3 = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: a.authToken })).body;
+  assert.match(s3.lanKey, /^[A-Za-z0-9_-]{40,}$/);
+  assert.notEqual(s3.lanKey, s2.lanKey, "leaveRoom must rotate lanKey when peers remain");
+
+  // Legacy room missing lanKey gets lazily upgraded and persisted across subsequent polls
+  const rawRoom = JSON.parse(kv.values.get(`room:${a.roomCode}`));
+  delete rawRoom.lanKey;
+  kv.values.set(`room:${a.roomCode}`, JSON.stringify(rawRoom));
+  const sLegacy = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: a.authToken })).body;
+  assert.match(sLegacy.lanKey, /^[A-Za-z0-9_-]{40,}$/, "legacy room without lanKey must be lazily upgraded");
+  const sLegacy2 = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: a.authToken })).body;
+  assert.equal(sLegacy2.lanKey, sLegacy.lanKey, "lazily minted lanKey must persist across polls");
+
+  // Legacy room poll must STILL return HTTP 200 (never 503) even when KV write quota is full!
+  delete rawRoom.lanKey;
+  kv.values.set(`room:${a.roomCode}`, JSON.stringify(rawRoom));
+  kv.onPut = () => {
+    throw new Error("KV PUT failed: 429 Too Many Requests — KV put() limit exceeded for the day");
+  };
+  const sQuotaPoll = await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: a.authToken });
+  assert.equal(sQuotaPoll.status, 200, "GET /v1/rooms/:code must remain read-only safe when KV write quota is exhausted");
+  assert.equal(sQuotaPoll.body.lanKey, null);
+  kv.onPut = null;
+}
+
+// 6. Future-clock poisoned observedAt (>10 min ahead of server clock) self-heals on updateDevice & sendAlert
+{
+  resetRuntimeStateForTests();
+  const kv = new HookableKv();
+  const env = { CHARGE_ROOMS: kv };
+  const a = (await call(env, "/v1/rooms", { body: { deviceId: "clk-a", deviceName: "Phone" } })).body;
+  const b = (await call(env, "/v1/rooms/join", { body: { roomCode: a.roomCode, deviceId: "clk-b", deviceName: "Tab" } })).body;
+
+  const now = Date.now();
+  // Seed the ACTUAL Worker state key (`state:<room>:<device>`) with observedAt 2 hours in the future
+  kv.values.set(
+    `state:${a.roomCode}:clk-a`,
+    JSON.stringify({
+      id: "clk-a",
+      name: "Phone",
+      threshold: 95,
+      batteryLevel: 34,
+      charging: true,
+      lastSeen: now - 30 * 60_000,
+      observedAt: now + 2 * 60 * 60_000,
+      sessionId: "old-s",
+      stoppedSessions: [],
+      recentEventIds: [],
+    }),
+  );
+
+  // Normal update at current time MUST NOT be dropped as stale!
+  const upd = await call(env, "/v1/devices/update", {
+    token: a.authToken,
+    body: {
+      roomCode: a.roomCode,
+      deviceId: "clk-a",
+      deviceName: "Phone",
+      batteryLevel: 96,
+      threshold: 95,
+      charging: true,
+      sessionId: "new-s",
+      observedAt: now,
+    },
+  });
+  assert.equal(upd.status, 200);
+  const poll1 = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: b.authToken })).body;
+  const devA = poll1.devices.find((d) => d.id === "clk-a");
+  assert.equal(devA.batteryLevel, 96, "updateDevice must self-heal future-clock poisoned observedAt");
+  assert.equal(devA.sessionId, "new-s");
+
+  // Also test sendAlert self-healing when actual state: key has future observedAt
+  kv.values.set(
+    `state:${a.roomCode}:clk-a`,
+    JSON.stringify({
+      id: "clk-a",
+      name: "Phone",
+      threshold: 95,
+      batteryLevel: 90,
+      charging: false,
+      lastSeen: now - 60_000,
+      observedAt: now + 3 * 60 * 60_000,
+      sessionId: null,
+      stoppedSessions: [],
+      recentEventIds: [],
+    }),
+  );
+  const al = await call(env, "/v1/alerts", {
+    token: a.authToken,
+    body: {
+      roomCode: a.roomCode,
+      deviceId: "clk-a",
+      deviceName: "Phone",
+      batteryLevel: 97,
+      threshold: 95,
+      charging: true,
+      sessionId: "healed-s",
+      observedAt: now + 500,
+      eventId: "healed-e1",
+    },
+  });
+  assert.equal(al.status, 200);
+  assert.equal(al.body.queuedForPoll, 1, "sendAlert must self-heal future-clock poisoned observedAt");
+}
+
+// 7. Cloudflare KV daily write quota exhaustion returns HTTP 503 KV_QUOTA_EXCEEDED (not opaque 500)
+{
+  resetRuntimeStateForTests();
+  const kv = new HookableKv();
+  const env = { CHARGE_ROOMS: kv };
+  const a = (await call(env, "/v1/rooms", { body: { deviceId: "q-a", deviceName: "Phone" } })).body;
+  kv.onPut = () => {
+    throw new Error("KV PUT failed: 429 Too Many Requests — KV put() limit exceeded for the day");
+  };
+  const res = await call(env, "/v1/devices/update", {
+    token: a.authToken,
+    body: {
+      roomCode: a.roomCode,
+      deviceId: "q-a",
+      deviceName: "Phone",
+      batteryLevel: 85,
+      threshold: 95,
+      charging: true,
+      sessionId: "q-s1",
+      observedAt: Date.now(),
+    },
+  });
+  assert.equal(res.status, 503);
+  assert.equal(res.body.code, "KV_QUOTA_EXCEEDED");
+}
+
+// 8. P2-2: updateDevice transitioning sessionId under KV lag MUST NOT delete an alertKey belonging to the NEW sessionId
+{
+  resetRuntimeStateForTests();
+  const kv = new HookableKv();
+  const env = { CHARGE_ROOMS: kv };
+  const a = (await call(env, "/v1/rooms", { body: { deviceId: "lag-a", deviceName: "Phone" } })).body;
+  const b = (await call(env, "/v1/rooms/join", { body: { roomCode: a.roomCode, deviceId: "lag-b", deviceName: "Tab" } })).body;
+
+  const now = Date.now();
+  // Seed ACTUAL state: key still showing old session s1 (simulating 60s KV eventual consistency lag)
+  kv.values.set(
+    `state:${a.roomCode}:lag-a`,
+    JSON.stringify({
+      id: "lag-a",
+      name: "Phone",
+      threshold: 95,
+      batteryLevel: 95,
+      charging: true,
+      lastSeen: now - 5_000,
+      observedAt: now - 5_000,
+      sessionId: "s1",
+      hasThresholdAlert: false,
+      stoppedSessions: [],
+      recentEventIds: [],
+    }),
+  );
+  // Meanwhile alertKey already holds the NEW session s2 alert!
+  kv.values.set(
+    `alert:${a.roomCode}:lag-a`,
+    JSON.stringify({
+      eventId: "s2:e1",
+      sourceDeviceId: "lag-a",
+      sourceDeviceName: "Phone",
+      batteryLevel: 97,
+      threshold: 95,
+      sessionId: "s2",
+      observedAt: now,
+      testAlert: false,
+      alertKind: "threshold",
+      createdAt: now,
+    }),
+  );
+
+  // updateDevice arrives with sessionId s2 (seeing previousState.sessionId === "s1" != "s2")
+  const upd = await call(env, "/v1/devices/update", {
+    token: a.authToken,
+    body: {
+      roomCode: a.roomCode,
+      deviceId: "lag-a",
+      deviceName: "Phone",
+      batteryLevel: 97,
+      threshold: 95,
+      charging: true,
+      sessionId: "s2",
+      observedAt: now + 100,
+    },
+  });
+  assert.equal(upd.status, 200);
+  const poll = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: b.authToken })).body;
+  assert.equal(poll.activeAlerts.length, 1, "alertKey belonging to new sessionId s2 must NOT be deleted during session transition");
+  assert.equal(poll.activeAlerts[0].eventId, "s2:e1");
+  // Verify hasThresholdAlert was healed to true so a subsequent below-threshold update cleans up alertKey properly
+  const savedState = JSON.parse(kv.values.get(`state:${a.roomCode}:lag-a`));
+  assert.equal(savedState.hasThresholdAlert, true);
+}
+
+console.log("ChargeLink Worker v4.2 E2E & edge-case tests passed");

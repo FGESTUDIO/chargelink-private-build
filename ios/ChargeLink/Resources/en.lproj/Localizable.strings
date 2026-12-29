@@ -91,7 +91,7 @@
 "health_notif_blocked" = "Notifications are disabled in iOS Settings";
 "health_btn_local_test" = "Local Test";
 "about_title" = "About ChargeLink";
-"about_version_ios" = "Version 3.2.0 · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT";
+"about_version_ios" = "Version 3.3.0 · FGESTUDIO (FANTASY GENESIS ENTERTAINMENT STUDIO) · MIT";
 "about_desc_1" = "Works across Android and Apple devices over Wi-Fi or cellular — no shared LAN needed.";
 "about_desc_2" = "ChargeLink alerts you to unplug manually to prevent overcharging.";
 
@@ -261,3 +261,4 @@
 "qr_switch_server_title" = "Switch Server?";
 "qr_switch_server_body" = "Replace your current Worker with %@? Existing pairing on the old server will be cleared.";
 "qr_switch_server_confirm" = "Switch Server";
+"err_kv_quota_exceeded" = "Cloudflare KV daily write quota (1,000/day on free plan) is exhausted. Writes will resume after 00:00 UTC.";

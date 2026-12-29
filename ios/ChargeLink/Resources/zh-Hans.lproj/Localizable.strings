@@ -91,7 +91,7 @@
 "health_notif_blocked" = "通知权限未开启，请前往系统设置允许";
 "health_btn_local_test" = "本机测试通知";
 "about_title" = "关于充电互联";
-"about_version_ios" = "版本 3.2.0 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
+"about_version_ios" = "版本 3.3.0 · FGESTUDIO（FANTASY GENESIS ENTERTAINMENT STUDIO）· MIT 开源";
 "about_desc_1" = "支持 Android 与 Apple 跨平台互联，设备联网即可，无需同一 Wi-Fi。";
 "about_desc_2" = "本应用用于提醒你手动拔掉电源防止过充。";
 
@@ -261,3 +261,4 @@
 "qr_switch_server_title" = "切换服务器？";
 "qr_switch_server_body" = "确定将当前服务器切换为 %@ 吗？旧服务器上的配对记录将被清除。";
 "qr_switch_server_confirm" = "确认切换";
+"err_kv_quota_exceeded" = "Cloudflare KV 免费版每日写入配额（1,000 次/天）已用尽，将于每日 UTC 00:00 自动重置。";

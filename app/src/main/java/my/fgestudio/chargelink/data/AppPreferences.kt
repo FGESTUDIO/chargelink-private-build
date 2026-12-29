@@ -81,6 +81,16 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         get() = values.getBoolean(KEY_ALARM_OVERRIDE, true)
         set(value) = values.edit().putBoolean(KEY_ALARM_OVERRIDE, value).apply()
 
+    /** Shows a full-screen Liquid Glass wake card when a critical alert arrives while the screen is dark. */
+    var lockscreenAlertEnabled: Boolean
+        get() = values.getBoolean(KEY_LOCKSCREEN_ALERT, true)
+        set(value) = values.edit().putBoolean(KEY_LOCKSCREEN_ALERT, value).apply()
+
+    /** Enables HMAC-SHA256 authenticated same-Wi-Fi instant UDP alerts alongside Cloudflare Worker sync. */
+    var lanRelayEnabled: Boolean
+        get() = values.getBoolean(KEY_LAN_RELAY_ENABLED, true)
+        set(value) = values.edit().putBoolean(KEY_LAN_RELAY_ENABLED, value).apply()
+
     /** Alerts paired devices when battery temperature exceeds [overheatThresholdC] while charging. */
     var overheatAlertEnabled: Boolean
         get() = values.getBoolean(KEY_OVERHEAT_ENABLED, true)
@@ -107,6 +117,33 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         get() = synchronized(revisionLock) { values.getLong(KEY_LAST_REMINDER_WALL_MS, 0L) }
         set(value) = synchronized(revisionLock) { values.edit().putLong(KEY_LAST_REMINDER_WALL_MS, value).apply() }
 
+    var lastCloudReminderSentWallMs: Long
+        get() = synchronized(revisionLock) { values.getLong(KEY_LAST_CLOUD_REMINDER_WALL_MS, 0L) }
+        set(value) = synchronized(revisionLock) { values.edit().putLong(KEY_LAST_CLOUD_REMINDER_WALL_MS, value).apply() }
+
+    val lastReportedLevel: Int?
+        get() = synchronized(revisionLock) { values.getInt(KEY_LAST_REPORTED_LEVEL, -1).takeIf { it in 0..100 } }
+
+    val lastReportedCharging: Boolean?
+        get() = synchronized(revisionLock) {
+            when (values.getInt(KEY_LAST_REPORTED_CHARGING, -1)) {
+                1 -> true
+                0 -> false
+                else -> null
+            }
+        }
+
+    val lastReportAtMs: Long
+        get() = synchronized(revisionLock) { values.getLong(KEY_LAST_REPORT_AT_MS, 0L) }
+
+    fun recordReportedState(level: Int, charging: Boolean, atMs: Long = System.currentTimeMillis()) = synchronized(revisionLock) {
+        values.edit()
+            .putInt(KEY_LAST_REPORTED_LEVEL, level.coerceIn(0, 100))
+            .putInt(KEY_LAST_REPORTED_CHARGING, if (charging) 1 else 0)
+            .putLong(KEY_LAST_REPORT_AT_MS, atMs)
+            .apply()
+    }
+
     val isBackendConfigured: Boolean
         get() = isValidBackendUrl(backendUrl)
 
@@ -115,7 +152,7 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         set(value) = values.edit().putInt(KEY_THRESHOLD, value.coerceIn(50, 100)).apply()
 
     override var reminderIntervalMinutes: Int
-        get() = values.getInt(KEY_REMINDER_INTERVAL_MIN, 1).coerceIn(1, 15)
+        get() = values.getInt(KEY_REMINDER_INTERVAL_MIN, 2).coerceIn(1, 15)
         set(value) = values.edit().putInt(KEY_REMINDER_INTERVAL_MIN, value.coerceIn(1, 15)).apply()
 
     var themeMode: String
@@ -148,6 +185,25 @@ class AppPreferences(context: Context) : DeviceSessionStore {
             values.edit().putString(KEY_AUTH_TOKEN, encoded).apply()
         }
 
+    var lanKey: String?
+        get() {
+            val stored = values.getString(KEY_LAN_KEY, null) ?: return null
+            val plain = SecureSecretStore.decrypt(stored)?.let(::sanitizeHeaderValue)?.takeIf { it.length >= 32 }
+                ?: return null
+            if (!SecureSecretStore.isEncryptedValue(stored) && SecureSecretStore.ensureProbed()) {
+                val enc = SecureSecretStore.encrypt(plain)
+                if (SecureSecretStore.isEncryptedValue(enc)) {
+                    values.edit().putString(KEY_LAN_KEY, enc).apply()
+                }
+            }
+            return plain
+        }
+        set(value) {
+            val cleaned = value?.let(::sanitizeHeaderValue)?.takeIf { it.length >= 32 }
+            val encoded = cleaned?.let { SecureSecretStore.encrypt(it) }
+            values.edit().putString(KEY_LAN_KEY, encoded).apply()
+        }
+
     override var chargeSessionId: String?
         get() = synchronized(revisionLock) { values.getString(KEY_CHARGE_SESSION, null) }
         set(value) = synchronized(revisionLock) { values.edit().putString(KEY_CHARGE_SESSION, value).apply() }
@@ -159,6 +215,10 @@ class AppPreferences(context: Context) : DeviceSessionStore {
     var lastKnownSelfPushReady: Boolean
         get() = values.getBoolean(KEY_SELF_PUSH_READY, false)
         set(value) = values.edit().putBoolean(KEY_SELF_PUSH_READY, value).apply()
+
+    var lastKnownPeerPushReady: Boolean
+        get() = values.getBoolean(KEY_PEER_PUSH_READY, false)
+        set(value) = values.edit().putBoolean(KEY_PEER_PUSH_READY, value).apply()
 
     override var pendingStoppedSessions: Set<String>
         get() = synchronized(revisionLock) { readOrderedStoppedSessions().toSet() }
@@ -184,6 +244,7 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         values.edit()
             .remove(KEY_CHARGE_SESSION)
             .putLong(KEY_LAST_REMINDER_WALL_MS, 0L)
+            .putLong(KEY_LAST_CLOUD_REMINDER_WALL_MS, 0L)
             .putLong(KEY_LAST_OVERHEAT_WALL_MS, 0L)
             .apply()
     }
@@ -221,12 +282,24 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         set(value) = values.edit().putLong(KEY_PAIRING_EXPIRES_AT, value).apply()
 
     fun savePairing(result: PairingResult) {
-        values.edit()
+        val editor = values.edit()
             .putString(KEY_ROOM_CODE, result.roomCode)
             .putString(KEY_AUTH_TOKEN, SecureSecretStore.encrypt(result.authToken))
             .putLong(KEY_PAIRING_EXPIRES_AT, result.expiresAt)
             .putBoolean(KEY_SELF_PUSH_READY, false)
-            .apply()
+            .putBoolean(KEY_PEER_PUSH_READY, false)
+            .putLong(KEY_LAST_REMINDER_WALL_MS, 0L)
+            .putLong(KEY_LAST_CLOUD_REMINDER_WALL_MS, 0L)
+            .remove(KEY_LAST_REPORTED_LEVEL)
+            .remove(KEY_LAST_REPORTED_CHARGING)
+            .remove(KEY_LAST_REPORT_AT_MS)
+        val cleanedLan = result.lanKey?.let(::sanitizeHeaderValue)?.takeIf { it.length >= 32 }
+        if (cleanedLan != null) {
+            editor.putString(KEY_LAN_KEY, SecureSecretStore.encrypt(cleanedLan))
+        } else {
+            editor.remove(KEY_LAN_KEY)
+        }
+        editor.apply()
     }
 
     fun leaveRoom() = synchronized(revisionLock) {
@@ -234,11 +307,18 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         values.edit()
             .remove(KEY_ROOM_CODE)
             .remove(KEY_AUTH_TOKEN)
+            .remove(KEY_LAN_KEY)
             .remove(KEY_PAIRING_EXPIRES_AT)
             .remove(KEY_CHARGE_SESSION)
             .remove(KEY_PENDING_STOPPED_LEGACY)
             .remove(KEY_PENDING_STOPPED_LIST)
+            .remove(KEY_LAST_REPORTED_LEVEL)
+            .remove(KEY_LAST_REPORTED_CHARGING)
+            .remove(KEY_LAST_REPORT_AT_MS)
             .putBoolean(KEY_SELF_PUSH_READY, false)
+            .putBoolean(KEY_PEER_PUSH_READY, false)
+            .putLong(KEY_LAST_REMINDER_WALL_MS, 0L)
+            .putLong(KEY_LAST_CLOUD_REMINDER_WALL_MS, 0L)
             .putLong(KEY_LAST_OVERHEAT_WALL_MS, 0L)
             .apply()
     }
@@ -289,20 +369,28 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         private const val KEY_SCREEN_SHIELD = "screen_shield_enabled"
         private const val KEY_AGGRESSIVE_WAKE = "aggressive_wake_enabled"
         private const val KEY_ALARM_OVERRIDE = "alarm_override_enabled"
+        private const val KEY_LOCKSCREEN_ALERT = "lockscreen_alert_enabled"
+        private const val KEY_LAN_RELAY_ENABLED = "lan_relay_enabled"
         private const val KEY_OVERHEAT_ENABLED = "overheat_alert_enabled"
         private const val KEY_OVERHEAT_THRESHOLD_C = "overheat_threshold_c"
         private const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
         private const val KEY_QUIET_START_HOUR = "quiet_start_hour"
         private const val KEY_QUIET_END_HOUR = "quiet_end_hour"
         private const val KEY_LAST_REMINDER_WALL_MS = "last_reminder_sent_wall_ms"
+        private const val KEY_LAST_CLOUD_REMINDER_WALL_MS = "last_cloud_reminder_sent_wall_ms"
         private const val KEY_LAST_OVERHEAT_WALL_MS = "last_overheat_sent_wall_ms"
+        private const val KEY_LAST_REPORTED_LEVEL = "last_reported_level"
+        private const val KEY_LAST_REPORTED_CHARGING = "last_reported_charging"
+        private const val KEY_LAST_REPORT_AT_MS = "last_report_at_ms"
         private const val KEY_SELF_PUSH_READY = "self_push_ready"
+        private const val KEY_PEER_PUSH_READY = "peer_push_ready"
         private const val KEY_THRESHOLD = "threshold"
         private const val KEY_REMINDER_INTERVAL_MIN = "reminder_interval_min"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_MONITOR_ENABLED = "monitor_enabled"
         private const val KEY_ROOM_CODE = "room_code"
         private const val KEY_AUTH_TOKEN = "auth_token"
+        private const val KEY_LAN_KEY = "lan_key"
         private const val KEY_PAIRING_EXPIRES_AT = "pairing_expires_at"
         private const val KEY_CHARGE_SESSION = "charge_session"
         private const val KEY_PENDING_STOPPED_LEGACY = "pending_stopped_sessions"

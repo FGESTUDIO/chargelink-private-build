@@ -5,6 +5,7 @@ struct PairingResult: Codable, Sendable {
     let authToken: String
     let maxDevices: Int?
     let expiresAt: Int64?
+    let lanKey: String?
 }
 
 struct InviteCodeResult: Codable, Sendable {
@@ -18,6 +19,7 @@ struct HealthStatus: Codable, Sendable {
     let ok: Bool
     let service: String?
     let protocolVersion: Int
+    let workerVersion: String?
     let firebaseConfigured: Bool
     let accessKeyRequired: Bool
     let webhookConfigured: Bool?
@@ -72,10 +74,12 @@ struct RoomStatus: Codable, Sendable {
     let activeAlerts: [DirectAlert]?
     let maxDevices: Int?
     let protocolVersion: Int?
+    let workerVersion: String?
     let pairingExpiresAt: Int64?
     let pairLocked: Bool?
     let serverNow: Int64?
     let webhookConfigured: Bool?
+    let lanKey: String?
 }
 
 struct AlertResult: Codable, Sendable {
@@ -174,6 +178,7 @@ enum BackendError: LocalizedError, Sendable {
         case "FIREBASE_NOT_CONFIGURED": "err_worker_firebase_missing"
         case "FCM_DELIVERY_FAILED": "err_fcm_delivery_failed"
         case "WEBHOOK_NOT_CONFIGURED": "err_webhook_not_configured"
+        case "KV_QUOTA_EXCEEDED": "err_kv_quota_exceeded"
         default: nil
         }
         guard let key else { return nil }

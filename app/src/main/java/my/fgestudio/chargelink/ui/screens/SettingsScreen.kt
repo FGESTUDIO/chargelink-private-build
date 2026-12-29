@@ -118,7 +118,10 @@ fun SettingsScreen(
     batteryOptimizationDisabled: Boolean,
     exactAlarmAllowed: Boolean = true,
     aggressiveWakeEnabled: Boolean = true,
+    lanRelayEnabled: Boolean = true,
     alarmOverrideEnabled: Boolean = true,
+    lockscreenAlertEnabled: Boolean = true,
+    fullScreenIntentAllowed: Boolean = true,
     overheatAlertEnabled: Boolean = true,
     overheatThresholdC: Int = 42,
     quietHoursEnabled: Boolean = false,
@@ -151,7 +154,10 @@ fun SettingsScreen(
     onThemeModeChange: (String) -> Unit,
     onScreenShieldChange: (Boolean) -> Unit,
     onAggressiveWakeChange: (Boolean) -> Unit = {},
+    onLanRelayChange: (Boolean) -> Unit = {},
     onAlarmOverrideChange: (Boolean) -> Unit = {},
+    onLockscreenAlertChange: (Boolean) -> Unit = {},
+    onOpenFullScreenIntentSettings: () -> Unit = {},
     onOverheatAlertChange: (Boolean) -> Unit = {},
     onOverheatThresholdChange: (Int) -> Unit = {},
     onQuietHoursChange: (Boolean) -> Unit = {},
@@ -426,9 +432,16 @@ fun SettingsScreen(
                     }
                     if (monitoring && restrictiveOem) {
                         Text(
-                            text = stringResource(R.string.health_oem_hint),
+                            text = stringResource(
+                                if (my.fgestudio.chargelink.ui.isHonorOrHuaweiOem()) {
+                                    R.string.diag_honor_checklist
+                                } else {
+                                    R.string.health_oem_hint
+                                },
+                            ),
                             color = glass.inkSecondary,
                             fontSize = 12.sp,
+                            lineHeight = 16.5.sp,
                         )
                     }
                     HorizontalDivider(color = glass.divider)
@@ -459,13 +472,52 @@ fun SettingsScreen(
                             onCheckedChange = onAggressiveWakeChange,
                         )
                     }
+                    HorizontalDivider(color = glass.divider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.lan_relay_title),
+                                color = glass.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (lanRelayEnabled && syncDiagnostics.lanRelayActive) {
+                                LiquidGlassPill(
+                                    label = if (syncDiagnostics.lanPeerCount > 0) {
+                                        stringResource(R.string.lan_relay_pill_peers, syncDiagnostics.lanPeerCount)
+                                    } else {
+                                        stringResource(R.string.lan_relay_pill_listening)
+                                    },
+                                    accent = glass.accent,
+                                    container = glass.accentContainer,
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.lan_relay_desc),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        LiquidToggle(
+                            checked = lanRelayEnabled,
+                            onCheckedChange = onLanRelayChange,
+                        )
+                    }
                 }
 
                 val audioBlocked = silentMode || (alarmOverrideEnabled && (alarmVolumeZero || dndSilencingAlarms))
-                val notifNeedsAttention = !chargeNotificationsReady || audioBlocked
+                val notifNeedsAttention = !chargeNotificationsReady || audioBlocked || (lockscreenAlertEnabled && !fullScreenIntentAllowed)
                 val notifColor = when {
                     !chargeNotificationsReady -> glass.danger
-                    audioBlocked -> glass.warning
+                    audioBlocked || (lockscreenAlertEnabled && !fullScreenIntentAllowed) -> glass.warning
                     else -> glass.accent
                 }
                 DiagnosticPanel(
@@ -567,6 +619,48 @@ fun SettingsScreen(
                         LiquidToggle(
                             checked = alarmOverrideEnabled,
                             onCheckedChange = onAlarmOverrideChange,
+                        )
+                    }
+                    HorizontalDivider(color = glass.divider)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.lockscreen_alert_toggle_title),
+                                color = glass.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.lockscreen_alert_toggle_desc),
+                                color = glass.inkSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        LiquidToggle(
+                            checked = lockscreenAlertEnabled,
+                            onCheckedChange = onLockscreenAlertChange,
+                        )
+                    }
+                    if (lockscreenAlertEnabled && !fullScreenIntentAllowed) {
+                        Text(
+                            text = stringResource(R.string.lockscreen_perm_missing_hint),
+                            color = glass.warning,
+                            fontSize = 12.sp,
+                        )
+                        CraftGlassButton(
+                            text = stringResource(R.string.lockscreen_btn_enable_perm),
+                            accent = glass.warning,
+                            borderColor = glass.warning.copy(alpha = 0.45f),
+                            onClick = onOpenFullScreenIntentSettings,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     HorizontalDivider(color = glass.divider)
@@ -925,6 +1019,20 @@ fun SettingsScreen(
                         Text(
                             text = stringResource(R.string.diag_engine_line, engineLabel, lockLabel),
                             color = if (syncDiagnostics.wakeEngineMode == "ALARM_CLOCK" || syncDiagnostics.chargingKeepAliveActive) {
+                                glass.accent
+                            } else {
+                                glass.inkSecondary
+                            },
+                            fontSize = 12.sp,
+                        )
+
+                        Text(
+                            text = stringResource(
+                                R.string.diag_lan_line,
+                                stringResource(if (syncDiagnostics.lanRelayActive) R.string.diag_lan_on else R.string.diag_lan_off),
+                                syncDiagnostics.lanPeerCount,
+                            ),
+                            color = if (syncDiagnostics.lanPeerCount > 0 || syncDiagnostics.lanRelayActive) {
                                 glass.accent
                             } else {
                                 glass.inkSecondary

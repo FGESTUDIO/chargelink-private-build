@@ -154,13 +154,14 @@ object RemoteAlertTracker {
     }
 
     @Synchronized
-    fun stopped(context: Context, sourceId: String, sessionId: String?, revision: Long) {
+    fun stopped(context: Context, sourceId: String, sessionId: String?, revision: Long): Boolean {
         val state = read(context, sourceId)
         val cancel = AlertDeliveryPolicy.stopped(state, sessionId, revision, System.currentTimeMillis())
         write(context, sourceId, state)
         if (cancel) {
             ChargeAlertNotifier.cancelAllForSource(context, sourceId)
         }
+        return cancel
     }
 
     @Synchronized

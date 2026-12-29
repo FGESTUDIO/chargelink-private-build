@@ -37,12 +37,15 @@ data class SyncDiagnostics(
     val lastPollAtMs: Long = 0L,
     val lastPollError: String? = null,
     val lastProtocolVersion: Int = 0,
+    val lastWorkerVersion: String = "",
     val lastActiveAlertCount: Int = 0,
     val lastAlertOutcome: String? = null,
     val lastAlertOutcomeAtMs: Long = 0L,
     val chargingKeepAliveActive: Boolean = false,
     val wakeEngineMode: String = "",
     val lastBgSyncAtMs: Long = 0L,
+    val lanRelayActive: Boolean = false,
+    val lanPeerCount: Int = 0,
 )
 
 /** Process-local runtime coordination between service, watchdog, FCM receiver, and UI. */
@@ -76,6 +79,13 @@ object MonitorRuntime {
 
     private val _uiRefreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val uiRefreshRequests: SharedFlow<Unit> = _uiRefreshRequests.asSharedFlow()
+
+    private val _alertDismissEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val alertDismissEvents: SharedFlow<String> = _alertDismissEvents.asSharedFlow()
+    private val recentDismissedElapsedBySource = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    @Volatile var serverClockOffsetMs: Long = 0L
+        private set
 
     private val _diagnostics = MutableStateFlow(SyncDiagnostics())
     val diagnostics: StateFlow<SyncDiagnostics> = _diagnostics.asStateFlow()
@@ -138,6 +148,7 @@ object MonitorRuntime {
                     lastPollAtMs = obj.optLong("pAt", 0L),
                     lastPollError = obj.optString("pErr").takeIf { it.isNotBlank() },
                     lastProtocolVersion = obj.optInt("proto", 0),
+                    lastWorkerVersion = obj.optString("wVer", ""),
                     lastActiveAlertCount = obj.optInt("aCnt", 0),
                     lastAlertOutcome = obj.optString("aOut").takeIf { it.isNotBlank() },
                     lastAlertOutcomeAtMs = obj.optLong("aAt", 0L),
@@ -240,11 +251,15 @@ object MonitorRuntime {
         now: Long = System.currentTimeMillis(),
         fromBackground: Boolean = false,
     ) {
+        if (status.serverNow > 0L) {
+            serverClockOffsetMs = status.serverNow - now
+        }
         _diagnostics.update {
             it.copy(
                 lastPollAtMs = now,
                 lastPollError = null,
                 lastProtocolVersion = status.protocolVersion,
+                lastWorkerVersion = status.workerVersion.ifBlank { it.lastWorkerVersion },
                 lastActiveAlertCount = status.activeAlerts.size,
                 lastBgSyncAtMs = if (fromBackground) now else it.lastBgSyncAtMs,
             )
@@ -331,8 +346,28 @@ object MonitorRuntime {
         persistDiagnostics()
     }
 
+    fun recordLanState(active: Boolean, peerCount: Int) {
+        _diagnostics.update {
+            it.copy(
+                lanRelayActive = active,
+                lanPeerCount = peerCount.coerceAtLeast(0),
+            )
+        }
+    }
+
+    fun notifyAlertDismissed(sourceId: String) {
+        recentDismissedElapsedBySource[sourceId] = SystemClock.elapsedRealtime()
+        _alertDismissEvents.tryEmit(sourceId)
+    }
+
+    fun wasRecentlyDismissed(sourceId: String, sinceElapsedMs: Long): Boolean {
+        val dismissedAt = recentDismissedElapsedBySource[sourceId] ?: return false
+        return dismissedAt >= sinceElapsedMs
+    }
+
     fun clearRoomStatus() {
         _latestRoomStatus.value = null
+        serverClockOffsetMs = 0L
         _diagnostics.value = SyncDiagnostics()
         clearTimeline()
         appContext?.getSharedPreferences(DIAG_PREFS, Context.MODE_PRIVATE)
@@ -355,6 +390,7 @@ object MonitorRuntime {
             .put("pAt", d.lastPollAtMs)
             .put("pErr", d.lastPollError ?: "")
             .put("proto", d.lastProtocolVersion)
+            .put("wVer", d.lastWorkerVersion)
             .put("aCnt", d.lastActiveAlertCount)
             .put("aOut", d.lastAlertOutcome ?: "")
             .put("aAt", d.lastAlertOutcomeAtMs)

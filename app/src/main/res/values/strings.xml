@@ -505,4 +505,32 @@
     <string name="health_btn_enable_notif">Enable Notifications Now</string>
     <string name="health_alarm_vol_zero_hint">Your Alarm volume is set to 0 — raise Alarm volume in Sound Settings so the alert chime can be heard.</string>
     <string name="health_dnd_alarms_blocked_hint">Total-Silence Do Not Disturb is active and blocking alarm audio. Allow alarms in Sound/DND settings.</string>
+
+    <!-- v3.3.0 Bulletproof Notifications, LAN Relay & Lockscreen Wake Alert -->
+    <string name="monitor_notif_peer_reached_title">%1$s reached %2$d%% — Unplug Now</string>
+    <string name="monitor_notif_peer_reached_body">Paired device hit target · This device %1$d%%</string>
+    <string name="err_kv_quota_exceeded">Cloudflare KV daily free write limit reached (resets 00:00 UTC). Same-Wi-Fi LAN alerts still work.</string>
+    <string name="lockscreen_alert_fallback_title">Battery Target Reached</string>
+    <string name="lockscreen_alert_btn_dismiss">Got It · Stop Alert</string>
+    <string name="lockscreen_alert_toggle_title">Lockscreen Full-Screen Alert</string>
+    <string name="lockscreen_alert_toggle_desc">Wakes a dark/locked screen with a clear unplug card when a critical alert arrives (ideal for Silent-Mode phones and vibrationless tablets).</string>
+    <string name="lockscreen_perm_missing_hint">Android 14+ requires Full-Screen Intent permission to wake a locked screen.</string>
+    <string name="lockscreen_btn_enable_perm">Allow Lockscreen Full-Screen Alert</string>
+    <string name="lan_relay_title">Same-Wi-Fi Instant LAN Relay (&lt;100ms)</string>
+    <string name="lan_relay_desc">Sends HMAC-SHA256 authenticated alerts directly over local Wi-Fi alongside Cloudflare Worker — works even if cloud network lags or KV quota fills.</string>
+    <string name="lan_relay_pill_peers">LAN · %1$d peer(s)</string>
+    <string name="lan_relay_pill_listening">LAN Ready</string>
+    <string name="home_alert_health_title">Delivery Attention Needed</string>
+    <string name="home_alert_legacy_worker">Your Worker is still on legacy protocol v%1$d, which can drop cross-device alerts. Tap below for a 10s lossless upgrade.</string>
+    <string name="home_alert_sync_error">Recent cloud sync failed (%1$s). Check Diagnostics or network.</string>
+    <string name="home_alert_perms_needed">Missing background/audio readiness (%1$s) — Honor/OEM devices may freeze or mute screen-off alerts.</string>
+    <string name="home_alert_issue_exact">Exact Alarm</string>
+    <string name="home_alert_issue_battery">Unrestricted Battery</string>
+    <string name="home_alert_issue_alarm_vol">Alarm Vol = 0</string>
+    <string name="home_alert_issue_dnd">DND Blocking Alarms</string>
+    <string name="home_alert_btn_fix">Fix Now</string>
+    <string name="diag_lan_line">LAN Instant Relay: %1$s · %2$d peer(s) discovered</string>
+    <string name="diag_lan_on">Active</string>
+    <string name="diag_lan_off">Standby</string>
+    <string name="diag_honor_checklist">HONOR / Huawei Checklist: App Launch → Manual (all 3 toggles ON), Alert Channel → Enable Banner &amp; Lockscreen Wake, and keep Tablet Alarm Volume above 0.</string>
 </resources>

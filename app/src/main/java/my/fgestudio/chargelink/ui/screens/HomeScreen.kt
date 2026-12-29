@@ -95,6 +95,12 @@ fun HomeScreen(
     chargeCurvePoints: List<ChargeCurvePoint> = emptyList(),
     chargeHistory: List<ChargeHistoryEntry> = emptyList(),
     chargeHistoryStats: ChargeHistoryStats = ChargeHistoryStats(),
+    legacyWorkerVersion: Int? = null,
+    activeSyncError: String? = null,
+    missingExactAlarm: Boolean = false,
+    missingBatteryOptOff: Boolean = false,
+    alarmVolumeZero: Boolean = false,
+    dndSilencingAlarms: Boolean = false,
     animateEntrance: Boolean = true,
     onToggleMonitoring: (Boolean) -> Unit,
     onThresholdPreview: (Int) -> Unit,
@@ -102,6 +108,7 @@ fun HomeScreen(
     onReminderIntervalChange: (Int) -> Unit,
     onClearHistory: () -> Unit = {},
     onOpenServerSetup: () -> Unit,
+    onOpenOneClickDeploy: () -> Unit = {},
     onOpenGuide: () -> Unit,
     onOpenDevicesTab: () -> Unit,
     onOpenSettingsTab: () -> Unit,
@@ -191,6 +198,101 @@ fun HomeScreen(
                 peerIcon = primaryPeer?.let { deviceIconVector(it.icon) } ?: Icons.Rounded.Devices,
                 onClick = onOpenDevicesTab,
             )
+        }
+
+        // Actionable Delivery Health Banner: never show false green confidence if Worker is legacy v3,
+        // sync failed (e.g. KV quota / network), or exact alarm / battery-opt / alarm audio is blocked.
+        val missingReadinessLabels = buildList {
+            if (missingExactAlarm) add(stringResource(R.string.home_alert_issue_exact))
+            if (missingBatteryOptOff) add(stringResource(R.string.home_alert_issue_battery))
+            if (alarmVolumeZero) add(stringResource(R.string.home_alert_issue_alarm_vol))
+            if (dndSilencingAlarms) add(stringResource(R.string.home_alert_issue_dnd))
+        }
+        val showDeliveryWarning = paired && monitoring && (
+            legacyWorkerVersion != null ||
+                !activeSyncError.isNullOrBlank() ||
+                missingReadinessLabels.isNotEmpty()
+            )
+        if (showDeliveryWarning) {
+            val showingSyncError = legacyWorkerVersion == null && !activeSyncError.isNullOrBlank()
+            val warningAccent = if (showingSyncError) glass.danger else glass.warning
+            val warningSurface = if (showingSyncError) glass.dangerSurface else glass.warningSurface
+            StaggeredCraftItem(index = 2, animate = animateEntrance) {
+                LiquidGlassCard(strong = true, contentPadding = 14.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Build,
+                            contentDescription = null,
+                            tint = warningAccent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.home_alert_health_title),
+                            color = warningAccent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    when {
+                        legacyWorkerVersion != null -> {
+                            Text(
+                                text = stringResource(R.string.home_alert_legacy_worker, legacyWorkerVersion),
+                                color = glass.inkSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                            CraftGlassButton(
+                                text = stringResource(R.string.diag_btn_upgrade_worker),
+                                accent = warningAccent,
+                                tintSurface = warningSurface,
+                                borderColor = warningAccent.copy(alpha = 0.45f),
+                                onClick = onOpenOneClickDeploy,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        !activeSyncError.isNullOrBlank() -> {
+                            Text(
+                                text = stringResource(R.string.home_alert_sync_error, activeSyncError),
+                                color = glass.inkSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                            CraftGlassButton(
+                                text = stringResource(R.string.home_btn_diagnose),
+                                accent = warningAccent,
+                                tintSurface = warningSurface,
+                                borderColor = warningAccent.copy(alpha = 0.45f),
+                                onClick = onOpenSettingsTab,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = stringResource(
+                                    R.string.home_alert_perms_needed,
+                                    missingReadinessLabels.joinToString(" · "),
+                                ),
+                                color = glass.inkSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                            CraftGlassButton(
+                                text = stringResource(R.string.home_alert_btn_fix),
+                                accent = warningAccent,
+                                tintSurface = warningSurface,
+                                borderColor = warningAccent.copy(alpha = 0.45f),
+                                onClick = onOpenSettingsTab,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Clean interactive 3-step Quick-Start strip shown until setup is finished
