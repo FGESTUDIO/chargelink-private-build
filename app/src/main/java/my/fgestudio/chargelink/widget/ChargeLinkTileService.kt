@@ -8,9 +8,11 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import my.fgestudio.chargelink.MainActivity
@@ -18,10 +20,11 @@ import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BackendClient
 import my.fgestudio.chargelink.data.BatteryReader
+import my.fgestudio.chargelink.monitor.DiagnosticLevel
 import my.fgestudio.chargelink.monitor.MonitorController
 import my.fgestudio.chargelink.monitor.MonitorRuntime
 import my.fgestudio.chargelink.monitor.WatchdogAlarmReceiver
-import java.util.Locale
+import my.fgestudio.chargelink.ui.format.TelemetryFormatters
 
 /**
  * Native Android Quick Settings Tile allowing 1-tap pause/resume of anti-overcharge monitoring
@@ -29,11 +32,19 @@ import java.util.Locale
  */
 class ChargeLinkTileService : TileService() {
 
-    private val tileScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        MonitorRuntime.recordEvent("TILE", DiagnosticLevel.WARN, "Tile error: ${throwable.javaClass.simpleName}")
+    }
+    private val tileScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     override fun onStartListening() {
         super.onStartListening()
         refreshTile()
+    }
+
+    override fun onDestroy() {
+        tileScope.cancel()
+        super.onDestroy()
     }
 
     override fun onClick() {
@@ -135,7 +146,7 @@ class ChargeLinkTileService : TileService() {
                     R.string.qs_tile_charging_watts,
                     battery.level,
                     prefs.threshold,
-                    String.format(Locale.US, "%.0fW", watts),
+                    TelemetryFormatters.formatWatts(watts, decimals = 0),
                 )
                 else -> getString(R.string.qs_tile_active_sub, battery.level, prefs.threshold)
             }

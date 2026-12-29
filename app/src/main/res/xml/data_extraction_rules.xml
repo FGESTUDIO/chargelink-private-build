@@ -4,10 +4,14 @@
         <exclude domain="sharedpref" path="chargelink.xml" />
         <exclude domain="sharedpref" path="push_registration.xml" />
         <exclude domain="sharedpref" path="charge_alert_delivery.xml" />
+        <exclude domain="sharedpref" path="chargelink_diag_timeline.xml" />
+        <exclude domain="sharedpref" path="chargelink_widget_snapshot.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="chargelink.xml" />
         <exclude domain="sharedpref" path="push_registration.xml" />
         <exclude domain="sharedpref" path="charge_alert_delivery.xml" />
+        <exclude domain="sharedpref" path="chargelink_diag_timeline.xml" />
+        <exclude domain="sharedpref" path="chargelink_widget_snapshot.xml" />
     </device-transfer>
 </data-extraction-rules>

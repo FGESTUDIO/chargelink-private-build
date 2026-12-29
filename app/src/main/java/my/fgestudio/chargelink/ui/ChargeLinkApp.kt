@@ -1,8 +1,6 @@
 package my.fgestudio.chargelink.ui
 
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -161,6 +159,8 @@ fun ChargeLinkApp(
     var pairingExpiresAt by remember { mutableLongStateOf(preferences.pairingExpiresAt) }
     var pairLocked by remember { mutableStateOf(false) }
     var maxDevices by remember { mutableIntStateOf(5) }
+    var webhookConfigured by remember { mutableStateOf(false) }
+    var webhookTesting by remember { mutableStateOf(false) }
     var activeInvite by remember { mutableStateOf<InviteCodeResult?>(null) }
     var joinCode by remember { mutableStateOf("") }
     var remoteDevices by remember { mutableStateOf<List<RemoteDevice>>(emptyList()) }
@@ -176,6 +176,7 @@ fun ChargeLinkApp(
     val syncDiagnostics by MonitorRuntime.diagnostics.collectAsState()
     val diagnosticTimeline by MonitorRuntime.timeline.collectAsState()
     val localEtaMinutes by MonitorRuntime.localEtaMinutes.collectAsState()
+    val chargeCurvePoints by MonitorRuntime.chargeCurvePoints.collectAsState()
     val chargeHistory by MonitorRuntime.chargeHistory.collectAsState()
     val chargeHistoryStats by MonitorRuntime.chargeHistoryStats.collectAsState()
     var batteryOptimizationDisabled by remember { mutableStateOf(isBatteryOptimizationDisabled(context)) }
@@ -192,6 +193,8 @@ fun ChargeLinkApp(
     val mutedBannerCycles = remember { mutableStateMapOf<String, Boolean>() }
     var chargeNotificationsReady by remember { mutableStateOf(areChargeNotificationsReady(context)) }
     var silentMode by remember { mutableStateOf(isSilentMode(context)) }
+    var alarmVolumeZero by remember { mutableStateOf(isAlarmVolumeZero(context)) }
+    var dndSilencingAlarms by remember { mutableStateOf(isDndSilencingAlarms(context)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(battery, threshold) {
@@ -240,9 +243,9 @@ fun ChargeLinkApp(
         val header = buildString {
             appendLine("ChargeLink v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) Diagnostics")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            appendLine("Mode: ${if (BuildConfig.FIREBASE_CONFIGURED) "FCM" else "Direct-Poll"} · Worker v${syncDiagnostics.lastProtocolVersion}")
+            appendLine("Mode: ${if (BuildConfig.FIREBASE_CONFIGURED) "FCM" else "Direct-Poll"} · Worker v${syncDiagnostics.lastProtocolVersion} · Webhook=$webhookConfigured")
             appendLine("Monitor: enabled=$monitoring running=$monitorRunning wake=${syncDiagnostics.wakeEngineMode} keepAlive=${syncDiagnostics.chargingKeepAliveActive}")
-            appendLine("Perms: notifReady=$chargeNotificationsReady chImp=$importance silent=$silentMode alarmOverride=$alarmOverrideEnabled exactAlarm=$exactAlarmAllowed batteryOptOff=$batteryOptimizationDisabled")
+            appendLine("Perms: notifReady=$chargeNotificationsReady chImp=$importance silent=$silentMode alarmVol0=$alarmVolumeZero dndBlockAlarm=$dndSilencingAlarms alarmOverride=$alarmOverrideEnabled exactAlarm=$exactAlarmAllowed batteryOptOff=$batteryOptimizationDisabled")
             appendLine("LastUpload: ${syncDiagnostics.lastUploadLevel}% chg=${syncDiagnostics.lastUploadCharging} err=${syncDiagnostics.lastUploadError ?: "none"}")
             appendLine("LastPoll: alerts=${syncDiagnostics.lastActiveAlertCount} err=${syncDiagnostics.lastPollError ?: "none"} lastOutcome=${syncDiagnostics.lastAlertOutcome ?: "none"}")
             appendLine("--- Event Timeline (${diagnosticTimeline.size}) ---")
@@ -250,9 +253,37 @@ fun ChargeLinkApp(
                 appendLine("${fmt.format(Date(ev.timestampMs))} [${ev.level}] [${ev.category}] ${ev.summary}")
             }
         }
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText("ChargeLink Diagnostics", header))
+        copyPlainText(context, "ChargeLink Diagnostics", header)
         showMessage(context.getString(R.string.msg_diag_copied))
+    }
+
+    fun triggerWebhookTest() {
+        if (webhookTesting || !paired || !serverConfigured) return
+        webhookTesting = true
+        scope.launch {
+            try {
+                when (val res = backend().testWebhook(preferences)) {
+                    is ApiResult.Success -> {
+                        val r = res.value
+                        if (r.delivered) {
+                            val code = r.httpStatus ?: 200
+                            MonitorRuntime.recordEvent("WEBHOOK", DiagnosticLevel.OK, "Test HTTP $code (${r.latencyMs}ms)")
+                            showMessage(context.getString(R.string.msg_webhook_test_ok, code, r.latencyMs))
+                        } else {
+                            val detail = r.error ?: r.httpStatus?.let { "HTTP $it" } ?: r.webhookStatus
+                            MonitorRuntime.recordEvent("WEBHOOK", DiagnosticLevel.WARN, "Test failed: $detail")
+                            showMessage(context.getString(R.string.msg_webhook_test_fail, detail), true)
+                        }
+                    }
+                    is ApiResult.Error -> {
+                        MonitorRuntime.recordEvent("WEBHOOK", DiagnosticLevel.ERROR, res.code ?: res.message)
+                        showMessage(localizeApiError(context, res), true)
+                    }
+                }
+            } finally {
+                webhookTesting = false
+            }
+        }
     }
 
     fun runEndToEndSelfTest() {
@@ -275,10 +306,13 @@ fun ChargeLinkApp(
                 val health = backend().checkHealth()
                 val ms1 = (System.currentTimeMillis() - start1).coerceAtLeast(1L)
                 val step1 = when (health) {
-                    is ApiResult.Success -> if (health.value.protocolVersion >= 4) {
-                        SelfTestStep(t1, context.getString(R.string.selftest_pass_worker, health.value.protocolVersion, ms1), SelfTestStepStatus.PASS)
-                    } else {
-                        SelfTestStep(t1, context.getString(R.string.selftest_warn_worker_legacy, health.value.protocolVersion), SelfTestStepStatus.WARN)
+                    is ApiResult.Success -> {
+                        webhookConfigured = health.value.webhookConfigured
+                        if (health.value.protocolVersion >= 4) {
+                            SelfTestStep(t1, context.getString(R.string.selftest_pass_worker, health.value.protocolVersion, ms1), SelfTestStepStatus.PASS)
+                        } else {
+                            SelfTestStep(t1, context.getString(R.string.selftest_warn_worker_legacy, health.value.protocolVersion), SelfTestStepStatus.WARN)
+                        }
                     }
                     is ApiResult.Error -> SelfTestStep(t1, localizeApiError(context, health), SelfTestStepStatus.FAIL)
                 }
@@ -309,6 +343,7 @@ fun ChargeLinkApp(
                     pollRes is ApiResult.Error -> SelfTestStep(t3, localizeApiError(context, pollRes), SelfTestStepStatus.FAIL)
                     alertRes is ApiResult.Success && pollRes is ApiResult.Success -> {
                         MonitorRuntime.recordPollSuccess(pollRes.value)
+                        webhookConfigured = pollRes.value.webhookConfigured || webhookConfigured
                         when {
                             alertRes.value.sent > 0 -> SelfTestStep(
                                 t3,
@@ -318,6 +353,11 @@ fun ChargeLinkApp(
                             alertRes.value.queuedForPoll > 0 -> SelfTestStep(
                                 t3,
                                 context.getString(R.string.selftest_pass_alert_direct, alertRes.value.queuedForPoll),
+                                SelfTestStepStatus.PASS,
+                            )
+                            alertRes.value.webhookDelivered -> SelfTestStep(
+                                t3,
+                                context.getString(R.string.selftest_pass_alert_webhook),
                                 SelfTestStepStatus.PASS,
                             )
                             else -> SelfTestStep(
@@ -341,6 +381,7 @@ fun ChargeLinkApp(
                         body = context.getString(R.string.local_test_notif_body),
                         notificationId = "local-selftest-notification".hashCode(),
                         playAlarmCue = true,
+                        forceUrgent = true,
                     )
                     SelfTestStep(t4, context.getString(R.string.selftest_pass_channel), SelfTestStepStatus.PASS)
                 } else {
@@ -368,6 +409,7 @@ fun ChargeLinkApp(
 
     fun applyRoomStatus(status: RoomStatus): List<RemoteDevice> {
         maxDevices = status.maxDevices
+        webhookConfigured = status.webhookConfigured
         if (status.pairingExpiresAt > 0L) {
             pairingExpiresAt = status.pairingExpiresAt
             preferences.pairingExpiresAt = status.pairingExpiresAt
@@ -393,6 +435,7 @@ fun ChargeLinkApp(
         roomCode = ""
         pairingExpiresAt = 0L
         pairLocked = false
+        webhookConfigured = false
         activeInvite = null
         remoteDevices = emptyList()
         showMessage(notice)
@@ -777,6 +820,8 @@ fun ChargeLinkApp(
                 exactAlarmAllowed = canScheduleExactAlarms(context)
                 chargeNotificationsReady = areChargeNotificationsReady(context)
                 silentMode = isSilentMode(context)
+                alarmVolumeZero = isAlarmVolumeZero(context)
+                dndSilencingAlarms = isDndSilencingAlarms(context)
                 nowMs = System.currentTimeMillis()
                 val liveCountdownActive = selectedTab == 1 && paired && (activeInvite != null || remoteDevices.isEmpty())
                 delay(if (liveCountdownActive) 1_000L else 2_500L)
@@ -972,6 +1017,7 @@ fun ChargeLinkApp(
                             nowMs = nowMs,
                             localEtaMinutes = localEtaMinutes,
                             overheatThresholdC = overheatThresholdC,
+                            chargeCurvePoints = chargeCurvePoints,
                             chargeHistory = chargeHistory,
                             chargeHistoryStats = chargeHistoryStats,
                             animateEntrance = shouldAnimateEntrance,
@@ -1041,6 +1087,8 @@ fun ChargeLinkApp(
                         busy = busy,
                         refreshing = refreshing,
                         nowMs = nowMs,
+                        overheatThresholdC = overheatThresholdC,
+                        webhookConfigured = webhookConfigured,
                         animateEntrance = shouldAnimateEntrance,
                         onJoinCodeChange = { joinCode = it },
                         onOpenServerSetup = { showServerDialog = true },
@@ -1109,8 +1157,7 @@ fun ChargeLinkApp(
                         },
                         onGenerateInvite = { requestInviteCode() },
                         onCopyCode = { codeToCopy ->
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            clipboard.setPrimaryClip(ClipData.newPlainText("ChargeLink Code", codeToCopy))
+                            copyPlainText(context, "ChargeLink Code", codeToCopy)
                             showMessage(context.getString(R.string.msg_code_copied))
                         },
                         onRefresh = { refreshConnectedDevices() },
@@ -1135,6 +1182,9 @@ fun ChargeLinkApp(
                                                 )
                                                 result.value.queuedForPoll > 0 -> showMessage(
                                                     context.getString(R.string.msg_test_queued_direct, result.value.queuedForPoll),
+                                                )
+                                                result.value.webhookDelivered -> showMessage(
+                                                    context.getString(R.string.msg_test_webhook_sent),
                                                 )
                                                 result.value.duplicate -> showMessage(context.getString(R.string.msg_test_duplicate))
                                                 else -> showMessage(context.getString(R.string.msg_test_no_targets), true)
@@ -1174,6 +1224,10 @@ fun ChargeLinkApp(
                         quietEndHour = quietEndHour,
                         chargeNotificationsReady = chargeNotificationsReady,
                         silentMode = silentMode,
+                        alarmVolumeZero = alarmVolumeZero,
+                        dndSilencingAlarms = dndSilencingAlarms,
+                        webhookConfigured = webhookConfigured,
+                        webhookTesting = webhookTesting,
                         restrictiveOem = restrictiveOem,
                         syncDiagnostics = syncDiagnostics,
                         diagnosticTimeline = diagnosticTimeline,
@@ -1188,6 +1242,7 @@ fun ChargeLinkApp(
                         onOpenLicenses = { showLicenseSheet = true },
                         onScanQr = { launchQrScan() },
                         onShareQr = { showQrShareDialog = true },
+                        onTestWebhook = { triggerWebhookTest() },
                         onDeviceNameChange = { deviceNameDraft = it },
                         onSaveDeviceName = {
                             val cleaned = deviceNameDraft.trim()
@@ -1277,6 +1332,7 @@ fun ChargeLinkApp(
                                 body = context.getString(R.string.local_test_notif_body),
                                 notificationId = "local-notification-test".hashCode(),
                                 playAlarmCue = true,
+                                forceUrgent = true,
                             )
                             showMessage(context.getString(R.string.msg_local_test_sent))
                         },
@@ -1362,10 +1418,11 @@ fun ChargeLinkApp(
             initialWorkerName = guessedName,
             initialAccessKey = serverAccessKey,
             onDismiss = { showOneClickDeploy = false },
-            onDeployed = { deployedUrl, deployedKey, upgraded ->
+            onDeployed = { deployedUrl, deployedKey, upgraded, deployedWebhook ->
                 val urlChanged = deployedUrl != backendUrl
                 backendUrl = deployedUrl
                 serverAccessKey = deployedKey
+                webhookConfigured = deployedWebhook
                 preferences.backendUrl = deployedUrl
                 preferences.serverAccessKey = deployedKey
                 showOneClickDeploy = false

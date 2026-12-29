@@ -4,8 +4,10 @@ import android.app.Application
 import com.google.firebase.FirebaseApp
 import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.PushTokenRegistrar
+import my.fgestudio.chargelink.monitor.BatteryMonitorService
 import my.fgestudio.chargelink.monitor.ChargeLinkRecoveryWorker
 import my.fgestudio.chargelink.monitor.MonitorRuntime
+import my.fgestudio.chargelink.monitor.WatchdogAlarmReceiver
 import my.fgestudio.chargelink.notifications.NotificationChannels
 import my.fgestudio.chargelink.notifications.RemoteAlertTracker
 
@@ -22,6 +24,9 @@ class ChargeLinkApplication : Application() {
         }
         if (prefs.monitorEnabled && prefs.isPaired && prefs.isBackendConfigured) {
             ChargeLinkRecoveryWorker.ensureScheduled(this)
+            if (!MonitorRuntime.running) {
+                WatchdogAlarmReceiver.schedule(this, BatteryMonitorService.DIRECT_WATCHDOG_MS)
+            }
         }
 
         if (BuildConfig.FIREBASE_CONFIGURED) {

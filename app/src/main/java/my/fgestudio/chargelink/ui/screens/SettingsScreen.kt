@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Power
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -125,6 +126,10 @@ fun SettingsScreen(
     quietEndHour: Int = 7,
     chargeNotificationsReady: Boolean,
     silentMode: Boolean,
+    alarmVolumeZero: Boolean = false,
+    dndSilencingAlarms: Boolean = false,
+    webhookConfigured: Boolean = false,
+    webhookTesting: Boolean = false,
     restrictiveOem: Boolean,
     syncDiagnostics: SyncDiagnostics = SyncDiagnostics(),
     diagnosticTimeline: List<DiagnosticEvent> = emptyList(),
@@ -139,6 +144,7 @@ fun SettingsScreen(
     onOpenLicenses: () -> Unit,
     onScanQr: () -> Unit,
     onShareQr: () -> Unit,
+    onTestWebhook: () -> Unit = {},
     onDeviceNameChange: (String) -> Unit,
     onSaveDeviceName: () -> Unit,
     onDeviceIconChange: (String) -> Unit,
@@ -196,7 +202,7 @@ fun SettingsScreen(
                         .background(if (glass.isDark) Color(0x18FFFFFF) else Color(0x88FFFFFF))
                         .border(0.8.dp, glass.divider, boxShape)
                         .padding(13.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = if (serverReady) backendUrl else stringResource(R.string.settings_server_empty_hint),
@@ -220,6 +226,29 @@ fun SettingsScreen(
                         text = metaParts.joinToString(" · "),
                         color = glass.inkSecondary,
                         fontSize = 11.5.sp,
+                    )
+                    if (webhookConfigured) {
+                        LiquidGlassPill(
+                            label = stringResource(R.string.settings_webhook_active_pill),
+                            icon = Icons.Rounded.Power,
+                            accent = glass.accent,
+                            container = glass.accentContainer,
+                        )
+                    }
+                }
+
+                if (serverReady && paired && webhookConfigured) {
+                    CraftGlassButton(
+                        text = stringResource(
+                            if (webhookTesting) R.string.settings_btn_webhook_testing else R.string.settings_btn_webhook_test,
+                        ),
+                        icon = Icons.Rounded.Power,
+                        accent = glass.accent,
+                        borderColor = glass.accent.copy(alpha = 0.40f),
+                        enabled = !webhookTesting,
+                        loading = webhookTesting,
+                        onClick = onTestWebhook,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
@@ -322,10 +351,23 @@ fun SettingsScreen(
 
         // 4. Background Reliability & Notification Diagnostics Card
         StaggeredCraftItem(index = 3, animate = animateEntrance) {
+            val readinessScore = listOf(
+                chargeNotificationsReady,
+                exactAlarmAllowed,
+                batteryOptimizationDisabled,
+                !paired || !monitoring || monitorHealthy,
+            ).count { it }
             LiquidGlassCard {
                 GlassSectionHeader(
                     title = stringResource(R.string.settings_health_title),
                     subtitle = stringResource(R.string.settings_health_subtitle),
+                    trailing = {
+                        LiquidGlassPill(
+                            label = stringResource(R.string.health_readiness_pill, readinessScore, 4),
+                            accent = if (readinessScore == 4) glass.accent else glass.warning,
+                            container = if (readinessScore == 4) glass.accentContainer else glass.warningSurface,
+                        )
+                    },
                 )
 
                 val monitorStatusColor = when {
@@ -419,10 +461,11 @@ fun SettingsScreen(
                     }
                 }
 
-                val notifNeedsAttention = !chargeNotificationsReady || silentMode
+                val audioBlocked = silentMode || (alarmOverrideEnabled && (alarmVolumeZero || dndSilencingAlarms))
+                val notifNeedsAttention = !chargeNotificationsReady || audioBlocked
                 val notifColor = when {
                     !chargeNotificationsReady -> glass.danger
-                    silentMode -> glass.warning
+                    audioBlocked -> glass.warning
                     else -> glass.accent
                 }
                 DiagnosticPanel(
@@ -436,7 +479,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = when {
                                 !chargeNotificationsReady -> Icons.Rounded.NotificationsOff
-                                silentMode -> Icons.AutoMirrored.Rounded.VolumeOff
+                                audioBlocked -> Icons.AutoMirrored.Rounded.VolumeOff
                                 else -> Icons.Rounded.NotificationsActive
                             },
                             contentDescription = null,
@@ -460,8 +503,31 @@ fun SettingsScreen(
                             color = glass.danger,
                             fontSize = 12.sp,
                         )
+                        CraftGlassButton(
+                            text = stringResource(R.string.health_btn_enable_notif),
+                            icon = Icons.Rounded.NotificationsActive,
+                            accent = glass.danger,
+                            borderColor = glass.danger.copy(alpha = 0.45f),
+                            onClick = onOpenNotificationSettings,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
-                    if (silentMode) {
+                    if (alarmOverrideEnabled && (alarmVolumeZero || dndSilencingAlarms)) {
+                        Text(
+                            text = stringResource(
+                                if (dndSilencingAlarms) R.string.health_dnd_alarms_blocked_hint else R.string.health_alarm_vol_zero_hint,
+                            ),
+                            color = glass.warning,
+                            fontSize = 12.sp,
+                        )
+                        CraftGlassButton(
+                            text = stringResource(R.string.health_btn_sound_settings),
+                            accent = glass.warning,
+                            borderColor = glass.warning.copy(alpha = 0.45f),
+                            onClick = onOpenSoundSettings,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else if (silentMode) {
                         Text(
                             text = stringResource(R.string.health_silent_hint),
                             color = glass.warning,

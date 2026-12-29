@@ -43,4 +43,16 @@ class CloudflareDeployerTest {
         assertEquals(23, k1.length)
         assertTrue(k1 != k2)
     }
+
+    @Test
+    fun `validates smart-plug webhook urls against ssrf`() {
+        assertTrue(CloudflareDeployer.isValidWebhookUrl("https://ha.example.com/api/webhook/chargelink_cutoff"))
+        assertTrue(CloudflareDeployer.isValidWebhookUrl("https://ntfy.sh/my-topic?priority=high"))
+        assertFalse(CloudflareDeployer.isValidWebhookUrl("http://ha.example.com/api/webhook/test"))
+        assertFalse(CloudflareDeployer.isValidWebhookUrl("https://localhost/webhook"))
+        assertFalse(CloudflareDeployer.isValidWebhookUrl("https://192.168.1.5/webhook"))
+        assertFalse(CloudflareDeployer.isValidWebhookUrl("https://127.0.0.1/webhook"))
+        assertFalse(CloudflareDeployer.isValidWebhookUrl("https://[::1]/webhook"))
+        assertFalse(CloudflareDeployer.isValidWebhookUrl("   "))
+    }
 }

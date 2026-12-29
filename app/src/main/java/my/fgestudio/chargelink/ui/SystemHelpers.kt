@@ -39,6 +39,16 @@ fun isSilentMode(context: Context): Boolean {
     return audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL
 }
 
+fun isAlarmVolumeZero(context: Context): Boolean {
+    val audioManager = context.getSystemService(AudioManager::class.java) ?: return false
+    return audioManager.getStreamVolume(AudioManager.STREAM_ALARM) == 0
+}
+
+fun isDndSilencingAlarms(context: Context): Boolean {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+    return manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE
+}
+
 fun isRestrictiveOem(): Boolean {
     val maker = Build.MANUFACTURER.lowercase()
     return maker.contains("honor") ||
@@ -187,6 +197,8 @@ fun localizeApiError(context: Context, error: ApiResult.Error): String = when (e
     "FIREBASE_NOT_CONFIGURED" -> context.getString(R.string.err_worker_firebase_missing)
     "FIREBASE_NOT_INITIALIZED" -> context.getString(R.string.err_app_firebase_missing)
     "FCM_DELIVERY_FAILED" -> context.getString(R.string.err_fcm_delivery_failed)
+    "KEYSTORE_UNAVAILABLE" -> context.getString(R.string.err_keystore_unavailable)
+    "WEBHOOK_NOT_CONFIGURED" -> context.getString(R.string.err_webhook_not_configured)
     "NETWORK_ERROR" -> context.getString(R.string.err_network)
     else -> error.message
 }

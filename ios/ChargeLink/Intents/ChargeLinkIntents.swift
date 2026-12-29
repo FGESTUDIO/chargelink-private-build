@@ -33,6 +33,15 @@ struct SyncChargeLinkBatteryIntent: AppIntent {
         }
         let level = min(max(Int((rawLevel * 100).rounded()), 0), 100)
         let charging = device.batteryState == .charging || device.batteryState == .full
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+
+        prefs.lastShortcutRunAtMs = nowMs
+        ChargeHistoryStore.shared.onBatterySample(
+            level: level,
+            charging: charging,
+            targetThreshold: prefs.threshold,
+            nowMs: nowMs
+        )
 
         let sessionId: String?
         let event: String
@@ -56,6 +65,12 @@ struct SyncChargeLinkBatteryIntent: AppIntent {
         if !charging, let stopped = sessionId {
             prefs.acknowledgeStops([stopped])
         }
+        DiagnosticTimeline.shared.record(
+            category: "SHORTCUT",
+            level: .ok,
+            summary: "Sync \(level)% (\(res.action ?? event))",
+            nowMs: nowMs
+        )
         if res.action == "alerted" {
             return .result(dialog: "Alerted paired devices at \(level)%.")
         } else if res.action == "stopped" {
@@ -85,6 +100,15 @@ struct NotifyChargeLinkUnpluggedIntent: AppIntent {
         device.isBatteryMonitoringEnabled = true
         let rawLevel = device.batteryLevel
         let level = rawLevel >= 0 ? min(max(Int((rawLevel * 100).rounded()), 0), 100) : 0
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+
+        prefs.lastShortcutRunAtMs = nowMs
+        ChargeHistoryStore.shared.onBatterySample(
+            level: level,
+            charging: false,
+            targetThreshold: prefs.threshold,
+            nowMs: nowMs
+        )
         let stoppedSession = prefs.endChargingSession()
 
         _ = try await BackendClient.from(prefs).reportShortcutBattery(
@@ -97,6 +121,12 @@ struct NotifyChargeLinkUnpluggedIntent: AppIntent {
         if let stoppedSession {
             prefs.acknowledgeStops([stoppedSession])
         }
+        DiagnosticTimeline.shared.record(
+            category: "SHORTCUT",
+            level: .ok,
+            summary: "Unplug stop notified (\(level)%)",
+            nowMs: nowMs
+        )
         return .result(dialog: "Charging alerts stopped on paired devices.")
     }
 }

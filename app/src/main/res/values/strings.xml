@@ -479,4 +479,30 @@
     <string name="qs_tile_paused">Paused</string>
     <string name="qs_tile_active_sub">%1$d%% · target %2$d%%</string>
     <string name="qs_tile_charging_watts">%1$d%%→%2$d%% · %3$s</string>
+
+    <!-- v3.2.0 Reliability, Quiet Channel, Live Curve & Smart-Plug Webhook UX -->
+    <string name="alert_quiet_channel_name">Charge alerts (Quiet Hours)</string>
+    <string name="alert_quiet_channel_desc">Silent charging alerts shown with gentle vibration during Night Quiet Hours</string>
+    <string name="err_keystore_unavailable">Security storage is temporarily locked. Unlock your device and try again.</string>
+    <string name="err_webhook_not_configured">No smart-plug Webhook URL is configured on your Worker yet.</string>
+    <string name="widget_status_paused">Paused</string>
+    <string name="curve_title">Live Charging Curve</string>
+    <string name="curve_accessibility_desc">Live charging curve from %1$d%% to %2$d%%, target %3$d%%</string>
+    <string name="server_test_webhook_active">Smart-Plug Webhook configured on Worker</string>
+    <string name="deploy_webhook_section_title">Optional: Smart-Plug Auto Cut-Off Webhook</string>
+    <string name="deploy_webhook_url_label">Webhook URL (Home Assistant / IFTTT / n8n)</string>
+    <string name="deploy_webhook_hint">Leave blank on upgrade to preserve existing webhook settings</string>
+    <string name="deploy_webhook_secret_label">Webhook HMAC Secret (Optional)</string>
+    <string name="deploy_webhook_secret_placeholder">Signs X-ChargeLink-Signature header</string>
+    <string name="settings_webhook_active_pill">Smart-Plug Webhook Active</string>
+    <string name="settings_btn_webhook_test">Test Smart-Plug Webhook</string>
+    <string name="settings_btn_webhook_testing">Testing Webhook…</string>
+    <string name="msg_webhook_test_ok">Smart-plug Webhook responded HTTP %1$d (%2$dms)</string>
+    <string name="msg_webhook_test_fail">Webhook delivery failed (%1$s)</string>
+    <string name="msg_test_webhook_sent">Test alert dispatched to Smart-Plug Webhook!</string>
+    <string name="selftest_pass_alert_webhook">Smart-Plug Webhook delivered · poll OK</string>
+    <string name="health_readiness_pill">%1$d/%2$d Ready</string>
+    <string name="health_btn_enable_notif">Enable Notifications Now</string>
+    <string name="health_alarm_vol_zero_hint">Your Alarm volume is set to 0 — raise Alarm volume in Sound Settings so the alert chime can be heard.</string>
+    <string name="health_dnd_alarms_blocked_hint">Total-Silence Do Not Disturb is active and blocking alarm audio. Allow alarms in Sound/DND settings.</string>
 </resources>

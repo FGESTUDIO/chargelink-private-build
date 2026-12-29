@@ -43,6 +43,10 @@ object PushTokenRegistrar {
             return
         }
 
+        // Keep legacy getToken() instead of FCM 25.1.2 register(): register() throws IllegalStateException
+        // unless firebase_messaging_installation_id_enabled=true is set, which breaks token compatibility
+        // on older GMS / Honor devices.
+        @Suppress("DEPRECATION")
         FirebaseMessaging.getInstance().token
             .addOnSuccessListener { token -> register(appContext, token, onResult) }
             .addOnFailureListener { error ->

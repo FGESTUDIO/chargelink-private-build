@@ -391,4 +391,139 @@ final class ChargeLinkLogicTests: XCTestCase {
         XCTAssertEqual(room.devices.first?.etaMinutes, 14)
         XCTAssertEqual(room.devices.first?.temperatureC, 36.2)
     }
+
+    func testChargeHistoryStorePersistsSessionsAndComputesSafeStreak() {
+        let suite = "cl_test_history_\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = ChargeHistoryStore(defaults: defaults)
+        let t0: Int64 = 1_700_000_000_000
+
+        // Session 1: 40% -> 85% (target 85%, safe stop) over 25 min
+        XCTAssertNil(store.onBatterySample(level: 40, charging: true, targetThreshold: 85, nowMs: t0))
+        XCTAssertNil(store.onBatterySample(level: 85, charging: true, targetThreshold: 85, nowMs: t0 + 1_500_000))
+        let s1 = store.onBatterySample(level: 85, charging: false, targetThreshold: 85, nowMs: t0 + 1_560_000)
+        XCTAssertNotNil(s1)
+        XCTAssertEqual(s1?.startLevel, 40)
+        XCTAssertEqual(s1?.endLevel, 85)
+        XCTAssertEqual(s1?.safeStop, true)
+
+        // Short <2 min plug-unplug should be ignored
+        XCTAssertNil(store.onBatterySample(level: 80, charging: true, targetThreshold: 85, nowMs: t0 + 2_000_000))
+        XCTAssertNil(store.onBatterySample(level: 82, charging: false, targetThreshold: 85, nowMs: t0 + 2_030_000))
+
+        // Session 2: 50% -> 86% (target 85%, within +2% safe stop) over 20 min
+        XCTAssertNil(store.onBatterySample(level: 50, charging: true, targetThreshold: 85, nowMs: t0 + 3_000_000))
+        let s2 = store.onBatterySample(level: 86, charging: false, targetThreshold: 85, nowMs: t0 + 4_200_000)
+        XCTAssertEqual(s2?.safeStop, true)
+
+        let stats = store.stats()
+        XCTAssertEqual(stats.totalSessions, 2)
+        XCTAssertEqual(stats.safeStopStreak, 2)
+        XCTAssertEqual(stats.avgDurationMinutes, 23)
+
+        // Session 3: over target (98% vs 85%) resets leading streak to 0
+        XCTAssertNil(store.onBatterySample(level: 60, charging: true, targetThreshold: 85, nowMs: t0 + 5_000_000))
+        _ = store.onBatterySample(level: 98, charging: false, targetThreshold: 85, nowMs: t0 + 6_800_000)
+        XCTAssertEqual(store.stats().totalSessions, 3)
+        XCTAssertEqual(store.stats().safeStopStreak, 0)
+
+        store.clear()
+        XCTAssertEqual(store.recentEntries().count, 0)
+    }
+
+    func testChargeCurveBufferSamplesCapsAt60AndClearsOnUnplug() {
+        let buffer = ChargeCurveBuffer(maxPoints: 60, minSampleIntervalMs: 15_000)
+        let t0: Int64 = 1_700_000_000_000
+
+        let p1 = buffer.record(level: 50, charging: true, nowMs: t0)
+        XCTAssertEqual(p1.count, 1)
+        // Same level inside interval ignored
+        XCTAssertEqual(buffer.record(level: 50, charging: true, nowMs: t0 + 5_000).count, 1)
+        // Level change recorded immediately
+        XCTAssertEqual(buffer.record(level: 51, charging: true, nowMs: t0 + 6_000).count, 2)
+
+        for i in 1...75 {
+            _ = buffer.record(level: min(100, 51 + (i % 40)), charging: true, nowMs: t0 + Int64(i) * 20_000)
+        }
+        XCTAssertEqual(buffer.snapshot().count, 60)
+
+        // Unplug clears points
+        XCTAssertTrue(buffer.record(level: 90, charging: false, nowMs: t0 + 2_000_000).isEmpty)
+        XCTAssertTrue(buffer.snapshot().isEmpty)
+    }
+
+    func testDiagnosticTimelineRedactsSecretsAndCapsAt40() {
+        let suite = "cl_test_diag_\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let timeline = DiagnosticTimeline(defaults: defaults)
+        timeline.record(
+            category: "auth",
+            level: .warn,
+            summary: "Failed Bearer eyJhbGciOiJIUzI1NiJ9 with X-Access-Key: CL-secret123 & url ?u=x&k=mySuperKey",
+            nowMs: 1_700_000_000_000
+        )
+        let first = timeline.events().first
+        XCTAssertEqual(first?.category, "AUTH")
+        XCTAssertFalse(first?.summary.contains("eyJhbGciOiJIUzI1NiJ9") == true)
+        XCTAssertFalse(first?.summary.contains("CL-secret123") == true)
+        XCTAssertFalse(first?.summary.contains("mySuperKey") == true)
+        XCTAssertTrue(first?.summary.contains("[REDACTED]") == true)
+
+        for i in 1...50 {
+            timeline.record(category: "POLL", level: .ok, summary: "Tick \(i)", nowMs: 1_700_000_000_000 + Int64(i * 1000))
+        }
+        XCTAssertEqual(timeline.events().count, 40)
+        XCTAssertEqual(timeline.events().first?.summary, "Tick 50")
+
+        timeline.clear()
+        XCTAssertTrue(timeline.events().isEmpty)
+    }
+
+    func testWebhookTestResultAndRoomWebhookFlagDecoding() throws {
+        let testJson = """
+        {
+          "ok": true,
+          "configured": true,
+          "delivered": true,
+          "webhookStatus": "delivered",
+          "status": 204,
+          "error": null,
+          "latencyMs": 88
+        }
+        """
+        let testRes = try JSONDecoder().decode(WebhookTestResult.self, from: Data(testJson.utf8))
+        XCTAssertTrue(testRes.configured)
+        XCTAssertTrue(testRes.delivered)
+        XCTAssertEqual(testRes.status, 204)
+        XCTAssertEqual(testRes.latencyMs, 88)
+
+        let alertJson = """
+        {
+          "ok": true,
+          "sent": 0,
+          "queuedForPoll": 0,
+          "duplicate": false,
+          "webhookDelivered": true,
+          "webhookStatus": "delivered"
+        }
+        """
+        let alertRes = try JSONDecoder().decode(AlertResult.self, from: Data(alertJson.utf8))
+        XCTAssertEqual(alertRes.webhookDelivered, true)
+        XCTAssertEqual(alertRes.webhookStatus, "delivered")
+
+        let roomJson = """
+        {
+          "roomCode": "A7K9M2P4",
+          "protocolVersion": 4,
+          "webhookConfigured": true,
+          "devices": []
+        }
+        """
+        let room = try JSONDecoder().decode(RoomStatus.self, from: Data(roomJson.utf8))
+        XCTAssertEqual(room.webhookConfigured, true)
+    }
 }

@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import my.fgestudio.chargelink.data.BatterySnapshot
+import my.fgestudio.chargelink.data.ChargeCurveBuffer
+import my.fgestudio.chargelink.data.ChargeCurvePoint
 import my.fgestudio.chargelink.data.ChargeHistoryEntry
 import my.fgestudio.chargelink.data.ChargeHistoryStats
 import my.fgestudio.chargelink.data.ChargeHistoryStorage
@@ -67,6 +69,7 @@ object MonitorRuntime {
     @Volatile private var timelineStore: DiagnosticTimeline = DiagnosticTimeline()
     @Volatile private var historyStore: ChargeHistoryStore = ChargeHistoryStore()
     private val velocityTracker = ChargeVelocityTracker()
+    private val curveBuffer = ChargeCurveBuffer()
 
     private val _latestRoomStatus = MutableStateFlow<PublishedRoomStatus?>(null)
     val latestRoomStatus: StateFlow<PublishedRoomStatus?> = _latestRoomStatus.asStateFlow()
@@ -82,6 +85,9 @@ object MonitorRuntime {
 
     private val _localEtaMinutes = MutableStateFlow<Int?>(null)
     val localEtaMinutes: StateFlow<Int?> = _localEtaMinutes.asStateFlow()
+
+    private val _chargeCurvePoints = MutableStateFlow<List<ChargeCurvePoint>>(emptyList())
+    val chargeCurvePoints: StateFlow<List<ChargeCurvePoint>> = _chargeCurvePoints.asStateFlow()
 
     private val _chargeHistory = MutableStateFlow<List<ChargeHistoryEntry>>(emptyList())
     val chargeHistory: StateFlow<List<ChargeHistoryEntry>> = _chargeHistory.asStateFlow()
@@ -156,6 +162,7 @@ object MonitorRuntime {
             targetThreshold = targetThreshold,
             nowMs = nowMs,
         )
+        _chargeCurvePoints.value = curveBuffer.record(snapshot = snapshot, nowMs = nowMs)
         val completed = historyStore.onBatterySample(
             snapshot = snapshot,
             targetThreshold = targetThreshold,

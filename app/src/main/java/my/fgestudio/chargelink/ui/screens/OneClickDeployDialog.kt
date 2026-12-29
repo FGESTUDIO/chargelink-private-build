@@ -1,12 +1,13 @@
 package my.fgestudio.chargelink.ui.screens
 
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -20,7 +21,10 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Power
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -57,6 +61,8 @@ import my.fgestudio.chargelink.ui.components.CraftGlassButton
 import my.fgestudio.chargelink.ui.components.CraftShimmerButton
 import my.fgestudio.chargelink.ui.components.LiquidGlassDialog
 import my.fgestudio.chargelink.ui.components.glassOutlinedTextFieldColors
+import my.fgestudio.chargelink.ui.components.liquidPressable
+import my.fgestudio.chargelink.ui.readClipboardText
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 
 private const val CF_TOKEN_URL = "https://dash.cloudflare.com/profile/api-tokens"
@@ -66,7 +72,7 @@ fun OneClickDeployDialog(
     initialWorkerName: String,
     initialAccessKey: String,
     onDismiss: () -> Unit,
-    onDeployed: (workerUrl: String, accessKey: String, upgraded: Boolean) -> Unit,
+    onDeployed: (workerUrl: String, accessKey: String, upgraded: Boolean, webhookConfigured: Boolean) -> Unit,
 ) {
     val glass = LocalGlassPalette.current
     val context = LocalContext.current
@@ -77,6 +83,9 @@ fun OneClickDeployDialog(
     var showToken by remember { mutableStateOf(false) }
     var workerName by remember { mutableStateOf(initialWorkerName.ifBlank { "charge-link-api" }) }
     var accessKey by remember { mutableStateOf(initialAccessKey) }
+    var webhookExpanded by remember { mutableStateOf(false) }
+    var webhookUrl by remember { mutableStateOf("") }
+    var webhookSecret by remember { mutableStateOf("") }
     var firebaseAccount by remember { mutableStateOf<FirebaseServiceAccount?>(null) }
     var firebaseFileError by remember { mutableStateOf<String?>(null) }
     var deploying by remember { mutableStateOf(false) }
@@ -152,13 +161,7 @@ fun OneClickDeployDialog(
                 Row {
                     IconButton(
                         onClick = {
-                            val cm = context.getSystemService(ClipboardManager::class.java)
-                            val clip = cm?.primaryClip
-                            val pasted = if (clip != null && clip.itemCount > 0) {
-                                clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
-                            } else {
-                                ""
-                            }
+                            val pasted = readClipboardText(context)
                             if (pasted.isNotEmpty()) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 apiToken = pasted
@@ -244,6 +247,69 @@ fun OneClickDeployDialog(
                 color = glass.danger,
                 fontSize = 11.5.sp,
             )
+        }
+
+        // Expandable optional Smart-Plug Webhook configuration (preserved automatically if left blank on upgrade)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(glass.chipFill)
+                .liquidPressable(onClick = { webhookExpanded = !webhookExpanded }, enabled = !deploying)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Power,
+                contentDescription = null,
+                tint = glass.accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.deploy_webhook_section_title),
+                color = glass.ink,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = if (webhookExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = glass.inkSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        AnimatedVisibility(visible = webhookExpanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = webhookUrl,
+                    onValueChange = {
+                        webhookUrl = it
+                        errorText = null
+                    },
+                    enabled = !deploying,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.deploy_webhook_url_label)) },
+                    placeholder = { Text("https://ha.example.com/api/webhook/...") },
+                    singleLine = true,
+                    isError = webhookUrl.isNotBlank() && !CloudflareDeployer.isValidWebhookUrl(webhookUrl),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = glassOutlinedTextFieldColors(),
+                    supportingText = { Text(stringResource(R.string.deploy_webhook_hint)) },
+                )
+                OutlinedTextField(
+                    value = webhookSecret,
+                    onValueChange = { webhookSecret = it },
+                    enabled = !deploying,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.deploy_webhook_secret_label)) },
+                    placeholder = { Text(stringResource(R.string.deploy_webhook_secret_placeholder)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = glassOutlinedTextFieldColors(),
+                )
+            }
         }
 
         val privacyShape = RoundedCornerShape(12.dp)
@@ -333,7 +399,9 @@ fun OneClickDeployDialog(
             CraftShimmerButton(
                 text = stringResource(if (deploying) R.string.deploy_btn_working else R.string.deploy_btn_start),
                 icon = Icons.Rounded.CloudUpload,
-                enabled = !deploying && apiToken.trim().length >= 16,
+                enabled = !deploying &&
+                    apiToken.trim().length >= 16 &&
+                    (webhookUrl.isBlank() || CloudflareDeployer.isValidWebhookUrl(webhookUrl)),
                 loading = deploying,
                 shimmer = false,
                 onClick = {
@@ -350,6 +418,8 @@ fun OneClickDeployDialog(
                                     workerName = workerName,
                                     accessKey = accessKey,
                                     firebaseAccount = firebaseAccount,
+                                    webhookUrl = webhookUrl,
+                                    webhookSecret = webhookSecret,
                                 ),
                                 onProgress = { msg -> progressText = msg },
                             )
@@ -357,7 +427,7 @@ fun OneClickDeployDialog(
                                 is CloudflareDeployResult.Success -> {
                                     progressText = null
                                     val effectiveKey = accessKey.trim().ifEmpty { if (result.upgraded) initialAccessKey else "" }
-                                    onDeployed(result.workerUrl, effectiveKey, result.upgraded)
+                                    onDeployed(result.workerUrl, effectiveKey, result.upgraded, result.webhookConfigured)
                                 }
                                 is CloudflareDeployResult.Error -> {
                                     progressText = null

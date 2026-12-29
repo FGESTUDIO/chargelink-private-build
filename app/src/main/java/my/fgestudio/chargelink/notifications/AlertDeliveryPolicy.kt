@@ -11,6 +11,7 @@ data class AlertDeliveryState(
     var stoppedAtMs: Long = 0L,
     var mutedUntil: Long = 0L,
     var mutedSessions: Set<String> = emptySet(),
+    var lastAlertSlot: Int = 0,
 )
 
 enum class AlertDecision {
@@ -32,7 +33,7 @@ object AlertDeliveryPolicy {
     const val MIN_REMINDER_GAP_MS = 55_000L
     // Cloudflare Workers KV is eventually consistent (~60s); suppress stale sessionless fallback polls right after stop.
     const val KV_STOP_GRACE_MS = 90_000L
-    private const val MAX_RECENT_EVENTS = 8
+    const val MAX_RECENT_EVENTS = 24
 
     fun threshold(
         state: AlertDeliveryState,
@@ -123,6 +124,50 @@ object AlertDeliveryPolicy {
         }
         state.lastEventId = eventId
         state.recentEventIds = (state.recentEventIds + eventId).toList().takeLast(MAX_RECENT_EVENTS).toSet()
+        return AlertDecision.ALLOW
+    }
+
+    /**
+     * Evaluates thermal overheat safety alerts with consistent dedup (24-event cap),
+     * closed-session blocking, future-clock self-healing, and fresh-session recovery.
+     * Overheat alerts intentionally bypass snooze and session-mute because they are safety-critical.
+     */
+    fun evaluateOverheat(
+        state: AlertDeliveryState,
+        sessionId: String?,
+        revision: Long,
+        eventId: String,
+        now: Long,
+        relativeAgeMs: Long = 0L,
+        maxAgeMs: Long = 5 * 60_000L,
+    ): AlertDecision {
+        if (relativeAgeMs > maxAgeMs) return AlertDecision.EXPIRED
+        if (eventId.isNotBlank() && (eventId == state.lastEventId || eventId in state.recentEventIds)) {
+            return AlertDecision.DUPLICATE_EVENT
+        }
+        if (sessionId != null && sessionId in state.closedSessions) {
+            return AlertDecision.CLOSED_SESSION
+        }
+        if (now > 0L && state.stoppedRevision > now + 60_000L) {
+            state.stoppedRevision = 0L
+            if (state.revision > now + 60_000L) state.revision = 0L
+        }
+        val isFreshSession = !sessionId.isNullOrBlank() && sessionId != state.sessionId && sessionId !in state.closedSessions
+        if (!isFreshSession && revision > 0L && state.stoppedRevision > 0L && revision <= state.stoppedRevision) {
+            return AlertDecision.STOPPED_REVISION
+        }
+        if (!sessionId.isNullOrBlank()) {
+            state.sessionId = sessionId
+        }
+        if (revision > 0L) {
+            state.revision = if (isFreshSession) revision else maxOf(state.revision, revision)
+            if (isFreshSession && state.stoppedRevision >= revision) {
+                state.stoppedRevision = 0L
+            }
+        }
+        if (eventId.isNotBlank()) {
+            state.recentEventIds = (state.recentEventIds + eventId).toList().takeLast(MAX_RECENT_EVENTS).toSet()
+        }
         return AlertDecision.ALLOW
     }
 

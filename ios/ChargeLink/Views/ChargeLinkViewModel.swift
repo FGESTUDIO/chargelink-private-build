@@ -23,6 +23,16 @@ final class ChargeLinkViewModel: ObservableObject {
     @Published var maxDevices: Int = 5
     @Published var activeInvite: InviteCodeResult?
     @Published var remoteDevices: [RemoteDevice] = []
+    @Published var webhookConfigured: Bool = false
+    @Published var webhookTesting: Bool = false
+    @Published var selfTestSteps: [SelfTestStep] = []
+    @Published var selfTestBusy: Bool = false
+    @Published var diagnosticEvents: [DiagnosticEvent] = []
+    @Published var lastProtocolVersion: Int = 0
+    @Published var lastPollAtMs: Int64 = 0
+    @Published var lastPollError: String? = nil
+    @Published var lastShortcutRunAtMs: Int64 = 0
+    @Published var pendingQrSwitchPayload: SetupQrPayload? = nil
     @Published var busy: Bool = false
     @Published var refreshing: Bool = false
     @Published var activeToast: ToastNotice?
@@ -49,10 +59,18 @@ final class ChargeLinkViewModel: ObservableObject {
         self.quietEndHour = prefs.quietEndHour
         self.paired = prefs.isPaired
         self.roomCode = prefs.roomCode ?? ""
+        self.lastShortcutRunAtMs = prefs.lastShortcutRunAtMs
+        self.diagnosticEvents = DiagnosticTimeline.shared.events()
 
         self.monitorCancellable = resolvedMonitor.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+    }
+
+    func refreshLocalSnapshots() {
+        lastShortcutRunAtMs = prefs.lastShortcutRunAtMs
+        diagnosticEvents = DiagnosticTimeline.shared.events()
+        monitor.refreshHistoryState()
     }
 
     func updateQuietHours(enabled: Bool) {
@@ -76,6 +94,7 @@ final class ChargeLinkViewModel: ObservableObject {
         mutedBannerCycles.insert(bannerCycleKey(for: device))
         Task {
             await NotificationManager.shared.mutePeerCycle(sourceId: device.id, sessionId: device.sessionId)
+            refreshLocalSnapshots()
         }
     }
 
@@ -106,6 +125,10 @@ final class ChargeLinkViewModel: ObservableObject {
         serverAccessKey = accessKey.trimmingCharacters(in: .whitespacesAndNewlines)
         prefs.backendUrl = normalized
         prefs.serverAccessKey = serverAccessKey
+        if changed {
+            webhookConfigured = false
+            lastProtocolVersion = 0
+        }
         if changed && paired {
             clearLocalPairing(notice: NSLocalizedString("msg_server_changed_unpaired", comment: ""))
         } else {
@@ -113,8 +136,9 @@ final class ChargeLinkViewModel: ObservableObject {
         }
     }
 
-    /// Applies a scanned `chargelink://setup?...` QR code (or fallback URL / 8-char code).
-    /// Returns true if a pairing flow was initiated so the caller can switch to the Devices tab.
+    /// Decodes a scanned `chargelink://setup?...` QR code (or fallback URL / 8-char code).
+    /// When switching away from an already-configured server, stores `pendingQrSwitchPayload`
+    /// so the UI can ask the user to confirm before replacing server credentials.
     @discardableResult
     func applyScannedQR(_ raw: String) async -> Bool {
         switch SetupQrCodec.decode(raw) {
@@ -124,38 +148,52 @@ final class ChargeLinkViewModel: ObservableObject {
             return false
 
         case .valid(let payload):
-            var urlChanged = false
-            if let newUrl = payload.backendUrl {
-                let newKey = payload.accessKey ?? (newUrl != backendUrl ? "" : serverAccessKey)
-                urlChanged = newUrl != backendUrl
-                backendUrl = newUrl
-                serverAccessKey = newKey
-                prefs.backendUrl = newUrl
-                prefs.serverAccessKey = newKey
-                if urlChanged && paired {
-                    clearLocalPairing(notice: NSLocalizedString("msg_server_changed_unpaired", comment: ""))
-                }
+            if let newUrl = payload.backendUrl, isServerConfigured, newUrl != backendUrl {
+                pendingQrSwitchPayload = payload
+                return false
             }
-
-            if let code = payload.pairingCode {
-                guard isServerConfigured else {
-                    showBanner(NSLocalizedString("err_server_not_configured", comment: ""), error: true)
-                    return false
-                }
-                if !paired || urlChanged {
-                    await joinRoom(code: code)
-                    if paired && payload.hasServer {
-                        showBanner(NSLocalizedString("msg_qr_server_and_joined", comment: ""))
-                    }
-                    return true
-                }
-            }
-
-            if payload.hasServer {
-                showBanner(NSLocalizedString("msg_qr_server_applied", comment: ""))
-            }
-            return false
+            return await confirmApplyQrPayload(payload)
         }
+    }
+
+    @discardableResult
+    func confirmApplyQrPayload(_ payload: SetupQrPayload) async -> Bool {
+        pendingQrSwitchPayload = nil
+        var urlChanged = false
+        if let newUrl = payload.backendUrl {
+            let newKey = payload.accessKey ?? (newUrl != backendUrl ? "" : serverAccessKey)
+            urlChanged = newUrl != backendUrl
+            backendUrl = newUrl
+            serverAccessKey = newKey
+            prefs.backendUrl = newUrl
+            prefs.serverAccessKey = newKey
+            if urlChanged {
+                webhookConfigured = false
+                lastProtocolVersion = 0
+            }
+            if urlChanged && paired {
+                clearLocalPairing(notice: NSLocalizedString("msg_server_changed_unpaired", comment: ""))
+            }
+        }
+
+        if let code = payload.pairingCode {
+            guard isServerConfigured else {
+                showBanner(NSLocalizedString("err_server_not_configured", comment: ""), error: true)
+                return false
+            }
+            if !paired || urlChanged {
+                await joinRoom(code: code)
+                if paired && payload.hasServer {
+                    showBanner(NSLocalizedString("msg_qr_server_and_joined", comment: ""))
+                }
+                return true
+            }
+        }
+
+        if payload.hasServer {
+            showBanner(NSLocalizedString("msg_qr_server_applied", comment: ""))
+        }
+        return false
     }
 
     func updateThreshold(_ value: Int) {
@@ -182,12 +220,16 @@ final class ChargeLinkViewModel: ObservableObject {
             if paired && isServerConfigured {
                 Task {
                     let stopped = prefs.pendingStoppedSessions
-                    try? await BackendClient.from(prefs).updateDevice(
-                        prefs: prefs,
-                        battery: BatterySnapshot(level: monitor.battery.level, charging: false, isFull: false),
-                        stoppedSessions: stopped
-                    )
-                    prefs.acknowledgeStops(stopped)
+                    do {
+                        try await BackendClient.from(prefs).updateDevice(
+                            prefs: prefs,
+                            battery: BatterySnapshot(level: monitor.battery.level, charging: false, isFull: false),
+                            stoppedSessions: stopped
+                        )
+                        prefs.acknowledgeStops(stopped)
+                    } catch {
+                        // Keep pending stops for retry on next sync
+                    }
                 }
             }
         }
@@ -228,6 +270,12 @@ final class ChargeLinkViewModel: ObservableObject {
             let status = try await BackendClient.from(prefs).roomStatus(prefs: prefs)
             guard paired, prefs.roomCode == currentRoom else { return false }
             maxDevices = status.maxDevices ?? 5
+            if let proto = status.protocolVersion, proto > 0 {
+                lastProtocolVersion = proto
+            }
+            if let wh = status.webhookConfigured {
+                webhookConfigured = wh
+            }
             if let exp = status.pairingExpiresAt, exp > 0 {
                 pairingExpiresAt = exp
             }
@@ -240,17 +288,25 @@ final class ChargeLinkViewModel: ObservableObject {
                 activeInvite = nil
             }
             remoteDevices = nextPeers
+            lastPollAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+            lastPollError = nil
             let shownTest = await NotificationManager.shared.reconcile(roomStatus: status)
+            refreshLocalSnapshots()
             if shownTest {
                 showBanner(NSLocalizedString("msg_test_alert_received", comment: ""))
             }
             return true
         } catch let err as BackendError where err.httpStatus == 401 && err.errorCode == "UNAUTHORIZED" {
             if paired, prefs.roomCode == currentRoom {
+                DiagnosticTimeline.shared.record(category: "AUTH", level: .error, summary: "Room credential revoked (401)")
                 clearLocalPairing(notice: err.localizedDescription)
+                refreshLocalSnapshots()
             }
             return false
         } catch {
+            lastPollError = error.localizedDescription
+            DiagnosticTimeline.shared.record(category: "POLL", level: .warn, summary: error.localizedDescription)
+            refreshLocalSnapshots()
             if !silent {
                 showBanner(error.localizedDescription, error: true)
             }
@@ -301,6 +357,7 @@ final class ChargeLinkViewModel: ObservableObject {
             paired = true
             NotificationManager.shared.registerCurrentPushTokenIfPossible()
             monitor.start()
+            DiagnosticTimeline.shared.record(category: "PAIR", level: .ok, summary: "Created pairing group")
             showBanner(NSLocalizedString("msg_room_created", comment: ""))
             await refreshRoom()
         } catch {
@@ -328,6 +385,7 @@ final class ChargeLinkViewModel: ObservableObject {
             paired = true
             NotificationManager.shared.registerCurrentPushTokenIfPossible()
             monitor.start()
+            DiagnosticTimeline.shared.record(category: "PAIR", level: .ok, summary: "Joined pairing group")
             showBanner(NSLocalizedString("msg_room_joined", comment: ""))
             await refreshRoom()
         } catch {
@@ -381,12 +439,233 @@ final class ChargeLinkViewModel: ObservableObject {
                 showBanner(String(format: NSLocalizedString("msg_test_sent", comment: ""), res.sent ?? 1))
             } else if (res.queuedForPoll ?? 0) > 0 {
                 showBanner(String(format: NSLocalizedString("msg_test_queued_direct", comment: ""), res.queuedForPoll ?? 1))
+            } else if res.webhookDelivered == true {
+                showBanner(NSLocalizedString("msg_test_webhook_sent", comment: ""))
             } else {
                 showBanner(NSLocalizedString("msg_test_no_targets", comment: ""), error: true)
             }
+            DiagnosticTimeline.shared.record(
+                category: "TEST",
+                level: .ok,
+                summary: "Test alert fcm=\(res.sent ?? 0) direct=\(res.queuedForPoll ?? 0) wh=\(res.webhookDelivered == true)"
+            )
+            refreshLocalSnapshots()
         } catch {
             showBanner(error.localizedDescription, error: true)
         }
+    }
+
+    func testWebhook() async {
+        guard paired, isServerConfigured, !webhookTesting else { return }
+        webhookTesting = true
+        defer { webhookTesting = false }
+        do {
+            let res = try await BackendClient.from(prefs).testWebhook(prefs: prefs, battery: monitor.battery)
+            webhookConfigured = res.configured
+            if !res.configured {
+                showBanner(NSLocalizedString("err_webhook_not_configured", comment: ""), error: true)
+                DiagnosticTimeline.shared.record(category: "WEBHOOK", level: .warn, summary: "Webhook not configured on Worker")
+            } else if res.delivered {
+                let code = res.status ?? 200
+                let ms = res.latencyMs ?? 0
+                showBanner(String(format: NSLocalizedString("msg_webhook_test_ok", comment: ""), code, ms))
+                DiagnosticTimeline.shared.record(category: "WEBHOOK", level: .ok, summary: "Test HTTP \(code) (\(ms)ms)")
+            } else {
+                let detail = res.error ?? (res.status.map { "HTTP \($0)" } ?? (res.webhookStatus ?? "failed"))
+                showBanner(String(format: NSLocalizedString("msg_webhook_test_fail", comment: ""), detail), error: true)
+                DiagnosticTimeline.shared.record(category: "WEBHOOK", level: .warn, summary: "Test failed: \(detail)")
+            }
+            refreshLocalSnapshots()
+        } catch {
+            DiagnosticTimeline.shared.record(category: "WEBHOOK", level: .error, summary: error.localizedDescription)
+            refreshLocalSnapshots()
+            showBanner(error.localizedDescription, error: true)
+        }
+    }
+
+    func runEndToEndSelfTest() async {
+        guard paired, isServerConfigured, !selfTestBusy else { return }
+        selfTestBusy = true
+        defer {
+            selfTestBusy = false
+            refreshLocalSnapshots()
+        }
+
+        let t1 = NSLocalizedString("selftest_step_worker", comment: "")
+        let t2 = NSLocalizedString("selftest_step_upload", comment: "")
+        let t3 = NSLocalizedString("selftest_step_alert", comment: "")
+        let t4 = NSLocalizedString("selftest_step_channel", comment: "")
+        selfTestSteps = [
+            SelfTestStep(id: "1", title: t1, detail: "…", status: .running),
+            SelfTestStep(id: "2", title: t2, detail: "", status: .running),
+            SelfTestStep(id: "3", title: t3, detail: "", status: .running),
+            SelfTestStep(id: "4", title: t4, detail: "", status: .running),
+        ]
+
+        // Step 1: Worker Health & Protocol
+        let s1Start = Date()
+        let step1: SelfTestStep
+        do {
+            let health = try await BackendClient.from(prefs).checkHealth()
+            let ms1 = max(1, Int(Date().timeIntervalSince(s1Start) * 1000))
+            lastProtocolVersion = health.protocolVersion
+            if let wh = health.webhookConfigured {
+                webhookConfigured = wh
+            }
+            if health.protocolVersion >= 4 {
+                step1 = SelfTestStep(
+                    id: "1",
+                    title: t1,
+                    detail: String(format: NSLocalizedString("selftest_pass_worker", comment: ""), health.protocolVersion, ms1),
+                    status: .pass
+                )
+            } else {
+                step1 = SelfTestStep(
+                    id: "1",
+                    title: t1,
+                    detail: String(format: NSLocalizedString("selftest_warn_worker_legacy", comment: ""), health.protocolVersion),
+                    status: .warn
+                )
+            }
+        } catch {
+            step1 = SelfTestStep(id: "1", title: t1, detail: error.localizedDescription, status: .fail)
+        }
+        guard setSelfTestStep(0, step1) else { return }
+
+        // Step 2: Auth & Battery KV Upload
+        let s2Start = Date()
+        let snap = monitor.readCurrentBattery()
+        let step2: SelfTestStep
+        do {
+            try await BackendClient.from(prefs).updateDevice(prefs: prefs, battery: snap, etaMinutes: monitor.localEtaMinutes)
+            let ms2 = max(1, Int(Date().timeIntervalSince(s2Start) * 1000))
+            step2 = SelfTestStep(
+                id: "2",
+                title: t2,
+                detail: String(format: NSLocalizedString("selftest_pass_upload", comment: ""), snap.level, ms2),
+                status: .pass
+            )
+        } catch {
+            step2 = SelfTestStep(id: "2", title: t2, detail: error.localizedDescription, status: .fail)
+        }
+        guard setSelfTestStep(1, step2) else { return }
+
+        // Step 3: Cloud Alert + Poll Round-Trip
+        let step3: SelfTestStep
+        do {
+            let alertRes = try await BackendClient.from(prefs).sendThresholdAlert(
+                prefs: prefs,
+                battery: snap,
+                eventId: "test-\(UUID().uuidString.lowercased())"
+            )
+            let pollOk = await refreshRoom(silent: true)
+            guard paired else { return }
+            if !pollOk {
+                step3 = SelfTestStep(id: "3", title: t3, detail: lastPollError ?? "Poll failed", status: .fail)
+            } else if (alertRes.sent ?? 0) > 0 {
+                step3 = SelfTestStep(
+                    id: "3",
+                    title: t3,
+                    detail: String(format: NSLocalizedString("selftest_pass_alert_fcm", comment: ""), alertRes.sent ?? 1),
+                    status: .pass
+                )
+            } else if (alertRes.queuedForPoll ?? 0) > 0 {
+                step3 = SelfTestStep(
+                    id: "3",
+                    title: t3,
+                    detail: String(format: NSLocalizedString("selftest_pass_alert_direct", comment: ""), alertRes.queuedForPoll ?? 1),
+                    status: .pass
+                )
+            } else if alertRes.webhookDelivered == true {
+                step3 = SelfTestStep(
+                    id: "3",
+                    title: t3,
+                    detail: NSLocalizedString("selftest_pass_alert_webhook", comment: ""),
+                    status: .pass
+                )
+            } else {
+                step3 = SelfTestStep(
+                    id: "3",
+                    title: t3,
+                    detail: NSLocalizedString("selftest_warn_alert_no_peers", comment: ""),
+                    status: .warn
+                )
+            }
+        } catch {
+            step3 = SelfTestStep(id: "3", title: t3, detail: error.localizedDescription, status: .fail)
+        }
+        guard setSelfTestStep(2, step3) else { return }
+
+        // Step 4: Local Notification Permission & Time-Sensitive Test
+        let notifGranted = await NotificationManager.shared.refreshPermissionStatusAsync()
+        let step4: SelfTestStep
+        if notifGranted {
+            NotificationManager.shared.sendLocalTestNotification()
+            step4 = SelfTestStep(
+                id: "4",
+                title: t4,
+                detail: NSLocalizedString("selftest_pass_channel", comment: ""),
+                status: .pass
+            )
+        } else {
+            step4 = SelfTestStep(
+                id: "4",
+                title: t4,
+                detail: NSLocalizedString("selftest_fail_channel", comment: ""),
+                status: .fail
+            )
+        }
+        guard setSelfTestStep(3, step4) else { return }
+
+        DiagnosticTimeline.shared.record(
+            category: "TEST",
+            level: selfTestSteps.contains(where: { $0.status == .fail }) ? .error : .ok,
+            summary: "4-step self-test finished"
+        )
+    }
+
+    private func setSelfTestStep(_ index: Int, _ step: SelfTestStep) -> Bool {
+        guard paired, selfTestSteps.indices.contains(index) else { return false }
+        selfTestSteps[index] = step
+        return true
+    }
+
+    func copyDiagnosticReport() {
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.2.0"
+        let buildNumber = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "22"
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+
+        let events = DiagnosticTimeline.shared.events()
+        let safeUploadErr = monitor.lastUploadError.map { DiagnosticTimeline.redactSecrets($0) } ?? "none"
+        let safePollErr = lastPollError.map { DiagnosticTimeline.redactSecrets($0) } ?? "none"
+        var lines: [String] = [
+            "ChargeLink iOS v\(appVersion) (\(buildNumber)) Diagnostics",
+            "Device: \(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)",
+            "Mode: \(NotificationManager.shared.firebaseConfigured ? "FCM+Direct" : "Direct-Poll") · Worker v\(lastProtocolVersion) · Webhook=\(webhookConfigured)",
+            "Monitor: enabled=\(monitorEnabled) active=\(monitor.isMonitoringActive) paired=\(paired) peers=\(remoteDevices.count)",
+            "Perms: notifGranted=\(NotificationManager.shared.authorizationGranted) quietHours=\(quietHoursEnabled) (\(quietStartHour)-\(quietEndHour))",
+            "Shortcuts: lastRun=\(lastShortcutRunAtMs > 0 ? formatter.string(from: Date(timeIntervalSince1970: Double(lastShortcutRunAtMs) / 1000.0)) : "never")",
+            "LastUpload: \(monitor.battery.level)% err=\(safeUploadErr)",
+            "LastPoll: err=\(safePollErr)",
+            "--- Event Timeline (\(events.count)) ---",
+        ]
+        for ev in events {
+            let ts = formatter.string(from: Date(timeIntervalSince1970: Double(ev.timestampMs) / 1000.0))
+            lines.append("\(ts) [\(ev.level.rawValue)] [\(ev.category)] \(ev.summary)")
+        }
+        UIPasteboard.general.string = lines.joined(separator: "\n")
+        showBanner(NSLocalizedString("msg_diag_copied", comment: ""))
+    }
+
+    func clearDiagnosticTimeline() {
+        DiagnosticTimeline.shared.clear()
+        diagnosticEvents = []
+    }
+
+    func clearChargeHistory() {
+        monitor.clearChargeHistory()
     }
 
     func leaveRoom(forceLocalOnError: Bool = false) async -> String? {
@@ -436,6 +715,7 @@ final class ChargeLinkViewModel: ObservableObject {
         activeInvite = nil
         remoteDevices = []
         mutedBannerCycles.removeAll()
+        selfTestSteps = []
         showBanner(notice)
     }
 }

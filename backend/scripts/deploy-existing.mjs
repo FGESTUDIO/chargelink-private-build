@@ -38,7 +38,7 @@ export async function deployExisting({
   for (const name of requiredSecrets) {
     if (!bindings.some(b => b.name === name)) throw new Error(`Existing ${name} binding is missing; deployment stopped`);
   }
-  const hadAccessKey = bindings.some(b => b.name === "SERVER_ACCESS_KEY");
+  const preExistingNames = bindings.map(b => b.name).filter(Boolean);
 
   const metadata = {
     main_module: "worker.js", compatibility_date: settings.compatibility_date || "2026-08-23",
@@ -46,7 +46,7 @@ export async function deployExisting({
     // Strictly inherit existing bindings; never create or rebind a KV namespace.
     bindings: bindings.map(b => ({ name: b.name, type: "inherit" })),
     keep_bindings: ["kv_namespace", "plain_text", "secret_text"],
-    annotations: { "workers/message": "ChargeLink v1.0.0: open-source protocol v3" },
+    annotations: { "workers/message": "ChargeLink v3.2.0: open-source protocol v4" },
   };
   for (const field of ["observability", "logpush", "limits", "usage_model"]) {
     if (settings[field] != null) metadata[field] = settings[field];
@@ -58,15 +58,12 @@ export async function deployExisting({
   const after = await api(`${endpoint}/settings`);
   const actual = after.bindings?.find(b => b.name === "CHARGE_ROOMS" && b.type === "kv_namespace");
   if (actual?.namespace_id !== kv.namespace_id) throw new Error("CHARGE_ROOMS binding verification failed");
-  for (const name of requiredSecrets) {
+  for (const name of preExistingNames) {
     if (!after.bindings?.some(b => b.name === name)) {
       throw new Error(`Post-deploy verification failed: ${name} binding missing`);
     }
   }
-  if (hadAccessKey && !after.bindings?.some(b => b.name === "SERVER_ACCESS_KEY")) {
-    throw new Error("Post-deploy verification failed: SERVER_ACCESS_KEY binding missing");
-  }
-  return { deployed: true, existingBindingsPreserved: true };
+  return { deployed: true, existingBindingsPreserved: true, preservedBindings: preExistingNames };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

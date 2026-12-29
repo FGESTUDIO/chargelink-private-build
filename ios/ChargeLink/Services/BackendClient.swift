@@ -126,6 +126,20 @@ struct BackendClient: Sendable {
         return try await request(path: "/v1/alerts", method: "POST", body: payload, token: token, includeAccessKey: false)
     }
 
+    func testWebhook(prefs: AppPreferences, battery: BatterySnapshot? = nil) async throws -> WebhookTestResult {
+        guard let roomCode = prefs.roomCode, let token = prefs.authToken else { throw BackendError.notPaired }
+        var payload: [String: Any] = [
+            "roomCode": roomCode,
+            "deviceId": prefs.deviceId,
+            "deviceName": prefs.deviceName,
+            "threshold": prefs.threshold,
+        ]
+        if let battery {
+            payload["batteryLevel"] = battery.level
+        }
+        return try await request(path: "/v1/webhooks/test", method: "POST", body: payload, token: token, includeAccessKey: false)
+    }
+
     func reportShortcutBattery(
         prefs: AppPreferences,
         batteryLevel: Int,
@@ -217,6 +231,10 @@ struct BackendClient: Sendable {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await Self.noRedirectSession.data(for: req)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw BackendError.network(NSLocalizedString("err_network", comment: ""))
         }

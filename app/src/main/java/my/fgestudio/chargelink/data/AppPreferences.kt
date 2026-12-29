@@ -152,9 +152,13 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         get() = synchronized(revisionLock) { values.getString(KEY_CHARGE_SESSION, null) }
         set(value) = synchronized(revisionLock) { values.edit().putString(KEY_CHARGE_SESSION, value).apply() }
 
-    var alertSentForSession: Boolean
-        get() = values.getBoolean(KEY_ALERT_SENT, false)
-        set(value) = values.edit().putBoolean(KEY_ALERT_SENT, value).apply()
+    var lastOverheatWallMs: Long
+        get() = values.getLong(KEY_LAST_OVERHEAT_WALL_MS, 0L)
+        set(value) = values.edit().putLong(KEY_LAST_OVERHEAT_WALL_MS, value).apply()
+
+    var lastKnownSelfPushReady: Boolean
+        get() = values.getBoolean(KEY_SELF_PUSH_READY, false)
+        set(value) = values.edit().putBoolean(KEY_SELF_PUSH_READY, value).apply()
 
     override var pendingStoppedSessions: Set<String>
         get() = synchronized(revisionLock) { readOrderedStoppedSessions().toSet() }
@@ -180,7 +184,7 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         values.edit()
             .remove(KEY_CHARGE_SESSION)
             .putLong(KEY_LAST_REMINDER_WALL_MS, 0L)
-            .putBoolean(KEY_ALERT_SENT, false)
+            .putLong(KEY_LAST_OVERHEAT_WALL_MS, 0L)
             .apply()
     }
 
@@ -206,8 +210,11 @@ class AppPreferences(context: Context) : DeviceSessionStore {
             .apply()
     }
 
+    // Check raw stored credential presence without triggering AndroidKeyStore Binder IPC on the
+    // Main thread, so a transient TEE/Keystore glitch in Doze can never cancel Watchdog/WorkManager.
     val isPaired: Boolean
-        get() = !roomCode.isNullOrBlank() && !authToken.isNullOrBlank()
+        get() = !values.getString(KEY_ROOM_CODE, null).isNullOrBlank() &&
+            !values.getString(KEY_AUTH_TOKEN, null).isNullOrBlank()
 
     var pairingExpiresAt: Long
         get() = values.getLong(KEY_PAIRING_EXPIRES_AT, 0L)
@@ -218,10 +225,12 @@ class AppPreferences(context: Context) : DeviceSessionStore {
             .putString(KEY_ROOM_CODE, result.roomCode)
             .putString(KEY_AUTH_TOKEN, SecureSecretStore.encrypt(result.authToken))
             .putLong(KEY_PAIRING_EXPIRES_AT, result.expiresAt)
+            .putBoolean(KEY_SELF_PUSH_READY, false)
             .apply()
     }
 
     fun leaveRoom() = synchronized(revisionLock) {
+        SecureSecretStore.clearMemoryCache()
         values.edit()
             .remove(KEY_ROOM_CODE)
             .remove(KEY_AUTH_TOKEN)
@@ -229,7 +238,8 @@ class AppPreferences(context: Context) : DeviceSessionStore {
             .remove(KEY_CHARGE_SESSION)
             .remove(KEY_PENDING_STOPPED_LEGACY)
             .remove(KEY_PENDING_STOPPED_LIST)
-            .putBoolean(KEY_ALERT_SENT, false)
+            .putBoolean(KEY_SELF_PUSH_READY, false)
+            .putLong(KEY_LAST_OVERHEAT_WALL_MS, 0L)
             .apply()
     }
 
@@ -240,8 +250,6 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         values.edit()
             .putInt(KEY_LAST_VERSION, versionCode)
             .remove(KEY_CHARGE_SESSION)
-            .putLong(KEY_MONITOR_HEARTBEAT, 0L)
-            .putBoolean(KEY_ALERT_SENT, false)
             .apply()
         return previous
     }
@@ -287,16 +295,16 @@ class AppPreferences(context: Context) : DeviceSessionStore {
         private const val KEY_QUIET_START_HOUR = "quiet_start_hour"
         private const val KEY_QUIET_END_HOUR = "quiet_end_hour"
         private const val KEY_LAST_REMINDER_WALL_MS = "last_reminder_sent_wall_ms"
+        private const val KEY_LAST_OVERHEAT_WALL_MS = "last_overheat_sent_wall_ms"
+        private const val KEY_SELF_PUSH_READY = "self_push_ready"
         private const val KEY_THRESHOLD = "threshold"
         private const val KEY_REMINDER_INTERVAL_MIN = "reminder_interval_min"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_MONITOR_ENABLED = "monitor_enabled"
-        private const val KEY_MONITOR_HEARTBEAT = "monitor_heartbeat"
         private const val KEY_ROOM_CODE = "room_code"
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_PAIRING_EXPIRES_AT = "pairing_expires_at"
         private const val KEY_CHARGE_SESSION = "charge_session"
-        private const val KEY_ALERT_SENT = "alert_sent"
         private const val KEY_PENDING_STOPPED_LEGACY = "pending_stopped_sessions"
         private const val KEY_PENDING_STOPPED_LIST = "pending_stopped_sessions_ordered"
         private const val KEY_STATUS_REVISION = "status_revision"

@@ -20,26 +20,27 @@ When any of your phones or tablets reaches your custom battery target (50%–100
 
 ---
 
-## Features (`v3.1.0`)
+## Features (`v3.2.0`)
 
-- **Android ↔ iOS Full Interoperability**: Mix up to **5 Android & Apple devices** in the same pairing group using the same 8-character pairing/invite code. Works in **Firebase-free Direct-Poll Mode** out of the box, or with **Firebase FCM/APNs** for instant wakeups.
-- **Live Power (W), Charge ETA & Thermal Telemetry**:
-  - Computes real-time charging wattage (`W`, fast-charge highlighted at `≥ 18W`), EWMA-smoothed minutes remaining to your target (`~14m to 90%`), and live battery temperature (`°C`).
-  - Synced across Android & iOS peer cards, Android Home-Screen Live Glance Widget (4×2, zero extra polling), and native **Android Quick Settings Tile** (live status + 1-tap pause/resume).
-- **Battery Overheat Protection + Night Quiet Hours**:
+- **Android ↔ iOS Full Interoperability**: Mix up to **5 Android & Apple devices** in the same pairing group using the same 8-character pairing/invite code (with live `mm:ss` countdown and 1-tap regeneration). Works in **Firebase-free Direct-Poll Mode** out of the box, or with **Firebase FCM/APNs** for instant wakeups.
+- **Live Charging Curve, Power (W), Charge ETA & Thermal Telemetry**:
+  - Real-time native Canvas **Live Charging Curve** sparkline on both Android & iOS Home screens alongside charging wattage (`W`, fast-charge highlighted at `≥ 18W`), EWMA-smoothed minutes remaining to target (`~14m to 90%`), and live battery temperature (`°C`).
+  - Synced across Android & iOS peer cards, Android Home-Screen Live Glance Widget (4×2, zero extra polling, Material You monochrome icon), and native **Android Quick Settings Tile** (live status + 1-tap pause/resume).
+- **Battery Overheat Protection + Night Quiet Hours Channel**:
   - Independent thermal guard (`40°C–46°C`, default `42°C`) warns both the charging device and all paired peers immediately on overheat (always bypassing Quiet Hours) and clears automatically on unplug.
-  - Optional **Night Quiet Hours** (Android & iOS) keeps visual heads-up banners active while muting loud alert chimes during your sleep window.
-- **Smart-Plug / Home Assistant Signed Webhooks (Auto Power Cutoff)**:
-  - Set optional Worker secrets `ALERT_WEBHOOK_URL` (public HTTPS, SSRF-hardened) and `ALERT_WEBHOOK_SECRET` (HMAC-SHA256 `X-ChargeLink-Signature: sha256=<hex>`) to automatically trigger smart plugs, Home Assistant, n8n, or Bark/ntfy on `charge_threshold`, `charge_overheat`, `charge_stopped`, and `charge_test` — even with 0 paired peer devices.
-- **Local On-Device Charging Protection Insights**:
-  - 100% private 30-session ring buffer tracking **Safe Unplug Streak**, **Average Duration**, **Peak Temperature**, and **Peak Charging Wattage** right on the Home screen.
-- **Anti-Phantom-Alert & OEM Anti-Freeze Hardening**:
-  - Hardware `EXTRA_PLUGGED` check (fixes Honor/MagicOS trickle false-unplugs), 4s plug-in debounce, charging-only CPU/Wi-Fi keep-alive, `AlarmClock` + `WorkManager` watchdog recovery, priority unplug stop-sync, and in-app glowing reached-threshold banners with 1-tap `Silence Cycle`.
+  - Optional **Night Quiet Hours** (Android dedicated silent `charge_alerts_quiet_v1` channel & iOS quiet window) keeps visual banners active while muting loud chimes during sleep, plus smart voice-call & alarm-volume/DND diagnostics.
+- **Smart-Plug / Home Assistant Signed Webhooks (Auto Power Cutoff + 1-Tap In-App Test)**:
+  - Configure optional `ALERT_WEBHOOK_URL` (public HTTPS, SSRF-hardened) and `ALERT_WEBHOOK_SECRET` (HMAC-SHA256 `X-ChargeLink-Signature: sha256=<hex>`) directly inside Android's **1-Click Deploy** or Cloudflare Worker secrets, and test delivery live in Settings via `POST /v1/webhooks/test` on both Android & iOS — even with 0 paired peer devices.
+- **Local On-Device Charging Protection Insights & 4-Step Self-Test (Android & iOS)**:
+  - 100% private on-device 30-session ring buffer tracking **Safe Unplug Streak**, **Average Duration**, **Peak Temperature**, and **Peak Charging Wattage** right on the Home screen on both platforms.
+  - Built-in **4-Step End-to-End Alert Self-Test** and secret-redacted **Persistent Event Timeline** with 1-tap diagnostic copy on both Android & iOS.
+- **Anti-Phantom-Alert & Adaptive Doze / OEM Anti-Freeze Hardening**:
+  - Hardware `EXTRA_PLUGGED` check (fixes Honor/MagicOS trickle false-unplugs), 4s plug-in debounce, charging-only CPU/Wi-Fi keep-alive, Doze-exit immediate reconciliation, runtime-adaptive `AlarmClock` + `WorkManager` watchdog recovery, exponential alert retry backoff, and in-app glowing reached-threshold banners with 1-tap `Silence Cycle`.
 - **Optical Liquid Glass Craft**:
   - Android: **[chrisbanes/haze](https://github.com/chrisbanes/haze)** GPU backdrop blur + **Android 13+ AGSL optical lens refraction**, draggable gelatinous Liquid Glass Dock, spring controls, and 60-tick Watch-Bezel energy core.
-  - iOS: Native iOS 26 **`.glassEffect` / `GlassEffectContainer`** (with automatic iOS 17–18 `.ultraThinMaterial` fallback) + native `AppIntents` for zero-drain Apple Shortcuts lock-screen automation.
+  - iOS: Native iOS 26 **`.glassEffect` / `GlassEffectContainer`** (with automatic iOS 17–18 `.ultraThinMaterial` fallback) + native `AppIntents` with 1-tap Apple Shortcuts launch and live last-run telemetry.
 - **Self-Hosted & Hardened**:
-  - In-app 1-click Cloudflare Worker deploy & safe in-place upgrade, 3-second Setup & Pairing QR cloning, optional `SERVER_ACCESS_KEY`, KV-quota-saving reporting (~80% fewer idle writes), and automatic English / Simplified Chinese switching.
+  - In-app 1-click Cloudflare Worker deploy & safe in-place upgrade with post-deploy KV binding verification, 3-second Setup & Pairing QR cloning (with server-switch confirmation), optional `SERVER_ACCESS_KEY`, KV-quota-saving reporting, and automatic English / Simplified Chinese switching.
 
 ---
 

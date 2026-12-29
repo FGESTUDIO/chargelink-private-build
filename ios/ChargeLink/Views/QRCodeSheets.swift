@@ -26,6 +26,7 @@ struct QRShareSheet: View {
     let accessKey: String
     let pairingCode: String?
     let paired: Bool
+    var canAttachInvite: Bool = true
     let busy: Bool
     let onGenerateInvite: () -> Void
 
@@ -83,7 +84,7 @@ struct QRShareSheet: View {
                     .padding(14)
                     .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                    if paired {
+                    if paired && canAttachInvite {
                         CraftGlassButton(
                             title: NSLocalizedString("qr_btn_attach_invite", comment: ""),
                             systemImage: (pairingCode == nil || pairingCode?.isEmpty == true)
@@ -111,7 +112,7 @@ struct QRShareSheet: View {
                 .padding(20)
             }
             .onAppear {
-                if paired && !busy && (pairingCode == nil || pairingCode?.isEmpty == true) {
+                if paired && canAttachInvite && !busy && (pairingCode == nil || pairingCode?.isEmpty == true) {
                     onGenerateInvite()
                 }
             }

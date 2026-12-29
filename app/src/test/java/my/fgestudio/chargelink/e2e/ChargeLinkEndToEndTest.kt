@@ -426,4 +426,53 @@ class ChargeLinkEndToEndTest {
         RoomAlertReconciler.reconcileCore(p2, tablet.deviceId, false, now, tabletStore, tabletSink)
         assertEquals(listOf("honor-phone"), tabletSink.cancelledSources)
     }
+
+    @Test
+    fun e2e_webhookTestEndpointAndRoomWebhookConfiguredFlag() = runTest {
+        val now = 1_700_000_000_000L
+        server.serverNowMs = now
+        server.webhookConfigured = true
+        val (phone, _) = pairDevices({ now }, { now })
+
+        // RoomStatus exposes webhookConfigured = true
+        val statusOn = (client.roomStatus(phone) as ApiResult.Success).value
+        assertTrue(statusOn.webhookConfigured)
+
+        // POST /v1/webhooks/test reports delivered HTTP 204
+        val whOk = (client.testWebhook(phone) as ApiResult.Success).value
+        assertTrue(whOk.configured)
+        assertTrue(whOk.delivered)
+        assertEquals("delivered", whOk.webhookStatus)
+        assertEquals(204, whOk.httpStatus)
+        assertEquals(42L, whOk.latencyMs)
+
+        // Threshold alert also carries webhookDelivered & webhookStatus
+        val snap = BatteryReader.parse(96, 100, BatteryReader.PLUGGED_AC, BatteryReader.STATUS_CHARGING)
+        phone.chargeSessionId = "s-wh"
+        val alertRes = (client.sendThresholdAlert(phone, snap, "s-wh:1") as ApiResult.Success).value
+        assertTrue(alertRes.webhookDelivered)
+        assertEquals("delivered", alertRes.webhookStatus)
+
+        // When webhook is unconfigured, testWebhook reports configured=false cleanly
+        server.webhookConfigured = false
+        val whOff = (client.testWebhook(phone) as ApiResult.Success).value
+        assertFalse(whOff.configured)
+        assertFalse(whOff.delivered)
+        assertEquals("unconfigured", whOff.webhookStatus)
+    }
+
+    @Test
+    fun workerAssetMatchesBackendSourceByteForByte() {
+        val cwd = java.io.File(System.getProperty("user.dir") ?: ".")
+        val root = if (java.io.File(cwd, "backend/src/worker.js").exists()) cwd else cwd.parentFile
+        val backendWorker = java.io.File(root, "backend/src/worker.js")
+        val assetWorker = java.io.File(root, "app/src/main/assets/worker.js")
+        assertTrue("backend/src/worker.js must exist", backendWorker.exists())
+        assertTrue("app/src/main/assets/worker.js must exist", assetWorker.exists())
+        assertEquals(
+            "Embedded Android asset worker.js must stay byte-identical to backend/src/worker.js",
+            backendWorker.readText(Charsets.UTF_8),
+            assetWorker.readText(Charsets.UTF_8),
+        )
+    }
 }

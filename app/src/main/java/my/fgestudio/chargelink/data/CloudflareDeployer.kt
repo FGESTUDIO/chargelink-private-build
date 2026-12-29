@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -22,6 +23,7 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 
 data class FirebaseServiceAccount(
     val projectId: String,
@@ -34,6 +36,8 @@ data class CloudflareDeployRequest(
     val workerName: String = "charge-link-api",
     val accessKey: String = "",
     val firebaseAccount: FirebaseServiceAccount? = null,
+    val webhookUrl: String = "",
+    val webhookSecret: String = "",
 )
 
 sealed class CloudflareDeployResult {
@@ -42,6 +46,8 @@ sealed class CloudflareDeployResult {
         val upgraded: Boolean,
         val firebaseConfigured: Boolean,
         val accessKeyRequired: Boolean,
+        val webhookConfigured: Boolean = false,
+        val protocolVersion: Int = 4,
     ) : CloudflareDeployResult()
 
     data class Error(
@@ -55,17 +61,25 @@ sealed class CloudflareDeployResult {
  *
  * Security guarantees:
  * - The Cloudflare API Token is used only in memory for this single deployment call and NEVER persisted.
- * - Upgrading an existing Worker strictly preserves its CHARGE_ROOMS KV namespace and any existing secrets.
+ * - Upgrading an existing Worker strictly preserves its CHARGE_ROOMS KV namespace and any existing secrets,
+ *   and performs a post-deploy /settings verification to confirm zero bindings were dropped.
  */
 object CloudflareDeployer {
     private const val CF_API = "https://api.cloudflare.com/client/v4"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 20_000
-    private const val OVERALL_TIMEOUT_MS = 55_000L
+    private const val OVERALL_TIMEOUT_MS = 65_000L
     private const val KV_TITLE = "CHARGE_ROOMS"
     private val WORKER_NAME_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     private val SUBDOMAIN_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     private val TOKEN_REGEX = Regex("^[\\x21-\\x7E]{16,512}$")
+
+    private val disconnectExecutor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "ChargeLink-CfDisconnect").apply { isDaemon = true }
+    }
+
+    private fun isZh(): Boolean = Locale.getDefault().language.startsWith("zh")
+    private fun msg(zh: String, en: String): String = if (isZh()) zh else en
 
     fun sanitizeWorkerName(raw: String): String {
         val cleaned = raw.trim().lowercase(Locale.US)
@@ -77,49 +91,64 @@ object CloudflareDeployer {
 
     fun isValidWorkerName(name: String): Boolean = WORKER_NAME_REGEX.matches(name)
 
+    fun isValidWebhookUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 512) return false
+        if (trimmed.any { it.isWhitespace() }) return false
+        return runCatching {
+            val uri = java.net.URI(trimmed)
+            if (!uri.scheme.equals("https", ignoreCase = true)) return@runCatching false
+            if (uri.userInfo != null) return@runCatching false
+            val host = uri.host?.lowercase(Locale.US)?.trim() ?: return@runCatching false
+            if (host.isEmpty() || host.startsWith(".") || host.endsWith(".") || host.contains("..") || !host.contains(".")) {
+                return@runCatching false
+            }
+            if (uri.port != -1 && uri.port !in 1..65535) return@runCatching false
+            !isPrivateOrLoopbackHost(host)
+        }.getOrDefault(false)
+    }
+
+    private fun isPrivateOrLoopbackHost(host: String): Boolean {
+        val bare = host.trim('[', ']').lowercase(Locale.US)
+        if (bare == "localhost" || bare.endsWith(".localhost") || bare.endsWith(".local") || bare.endsWith(".internal")) {
+            return true
+        }
+        if (bare.contains(":")) return true
+        val labels = bare.split('.')
+        val allNumericLike = labels.isNotEmpty() && labels.all { label ->
+            if (label.isEmpty()) return@all false
+            if (label.startsWith("0x")) {
+                label.length > 2 && label.drop(2).all { it in '0'..'9' || it in 'a'..'f' }
+            } else {
+                label.all { it in '0'..'9' }
+            }
+        }
+        if (allNumericLike) {
+            if (labels.size != 4) return true
+            if (labels.any { it.startsWith("0x") || (it.length > 1 && it.startsWith("0")) }) return true
+            val parts = labels.mapNotNull { it.toIntOrNull() }
+            if (parts.size != 4 || parts.any { it !in 0..255 }) return true
+            val (a, b) = parts[0] to parts[1]
+            if (a == 0 || a == 10 || a == 127 || a >= 224) return true
+            if (a == 169 && b == 254) return true
+            if (a == 192 && b == 168) return true
+            if (a == 172 && b in 16..31) return true
+            if (a == 100 && b in 64..127) return true
+        }
+        return false
+    }
+
     fun parseFirebaseServiceAccountJson(rawJson: String): FirebaseServiceAccount? {
         val trimmed = rawJson.trim()
         if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
-        val projectId = extractJsonStringField(trimmed, "project_id")?.trim().orEmpty()
-        val clientEmail = extractJsonStringField(trimmed, "client_email")?.trim().orEmpty()
-        val privateKey = extractJsonStringField(trimmed, "private_key")?.trim().orEmpty()
+        val json = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+        val projectId = json.optString("project_id", "").trim()
+        val clientEmail = json.optString("client_email", "").trim()
+        val privateKey = json.optString("private_key", "").trim()
         if (projectId.isEmpty() || clientEmail.isEmpty() || !privateKey.contains("PRIVATE KEY")) {
             return null
         }
         return FirebaseServiceAccount(projectId, clientEmail, privateKey)
-    }
-
-    private fun extractJsonStringField(json: String, fieldName: String): String? {
-        val pattern = Regex("\"${Regex.escape(fieldName)}\"\\s*:\\s*\"")
-        val match = pattern.find(json) ?: return null
-        val sb = StringBuilder()
-        var i = match.range.last + 1
-        while (i < json.length) {
-            val ch = json[i]
-            if (ch == '"') return sb.toString()
-            if (ch == '\\' && i + 1 < json.length) {
-                when (val next = json[++i]) {
-                    'n' -> sb.append('\n')
-                    'r' -> sb.append('\r')
-                    't' -> sb.append('\t')
-                    '"' -> sb.append('"')
-                    '\\' -> sb.append('\\')
-                    '/' -> sb.append('/')
-                    'u' -> {
-                        if (i + 4 < json.length) {
-                            val hex = json.substring(i + 1, i + 5)
-                            hex.toIntOrNull(16)?.let { sb.append(it.toChar()) }
-                            i += 4
-                        }
-                    }
-                    else -> sb.append(next)
-                }
-            } else {
-                sb.append(ch)
-            }
-            i++
-        }
-        return null
     }
 
     fun generateRandomAccessKey(length: Int = 20): String {
@@ -141,7 +170,9 @@ object CloudflareDeployer {
             context.assets.open("worker.js").bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
         }.getOrNull()
         if (workerSource.isNullOrBlank()) {
-            return@withContext CloudflareDeployResult.Error("Bundled worker.js asset is missing in this APK.")
+            return@withContext CloudflareDeployResult.Error(
+                msg("安装包内缺少内置 worker.js 文件。", "Bundled worker.js asset is missing in this APK."),
+            )
         }
         deploy(request = request, workerSource = workerSource, onProgress = onProgress)
     }
@@ -153,52 +184,103 @@ object CloudflareDeployer {
     ): CloudflareDeployResult = withContext(Dispatchers.IO) {
         val token = request.apiToken.trim()
         if (!TOKEN_REGEX.matches(token)) {
-            return@withContext CloudflareDeployResult.Error("Cloudflare API Token 格式无效，请粘贴不含空格或换行的完整 Token。")
+            return@withContext CloudflareDeployResult.Error(
+                msg(
+                    "Cloudflare API Token 格式无效，请粘贴不含空格或换行的完整 Token。",
+                    "Invalid Cloudflare API Token format. Paste the complete token with no spaces or newlines.",
+                ),
+            )
         }
         val workerName = sanitizeWorkerName(request.workerName)
         if (!isValidWorkerName(workerName)) {
-            return@withContext CloudflareDeployResult.Error("Worker 名称只能包含小写字母、数字和短横线。")
+            return@withContext CloudflareDeployResult.Error(
+                msg(
+                    "Worker 名称只能包含小写字母、数字和短横线。",
+                    "Worker name may only contain lowercase letters, digits, and hyphens.",
+                ),
+            )
         }
+        val trimmedWebhookUrl = request.webhookUrl.trim()
+        if (trimmedWebhookUrl.isNotEmpty() && !isValidWebhookUrl(trimmedWebhookUrl)) {
+            return@withContext CloudflareDeployResult.Error(
+                msg(
+                    "智能插座 Webhook 地址必须是公网有效的 https:// URL（禁止内网/本地地址）。",
+                    "Smart-plug Webhook URL must be a valid public https:// URL.",
+                ),
+            )
+        }
+        val trimmedWebhookSecret = request.webhookSecret.trim().filter { it.code in 0x20..0x7E }.take(256)
 
         try {
             withTimeout(OVERALL_TIMEOUT_MS) {
-                // 1. Discover Cloudflare Account ID
-                onProgress("1/5 正在验证 Cloudflare 账号权限…")
-                val accountsResp = cfRequest("GET", "/accounts?per_page=10", token)
+                // 1. Discover Cloudflare Account ID (multi-account aware: prefer the account hosting this Worker)
+                onProgress(msg("1/5 正在验证 Cloudflare 账号权限…", "1/5 Verifying Cloudflare account permissions…"))
+                val accountsResp = cfRequest("GET", "/accounts?per_page=20", token)
                 val accounts = accountsResp.optJSONArray("result")
                 if (accounts == null || accounts.length() == 0) {
                     return@withTimeout CloudflareDeployResult.Error(
-                        "无法读取 Cloudflare 账号，请确认 API Token 拥有 Workers Scripts、Workers KV 与 Account Settings（只读）权限。",
+                        msg(
+                            "无法读取 Cloudflare 账号，请确认 API Token 拥有 Workers Scripts、Workers KV 与 Account Settings（只读）权限。",
+                            "Unable to read Cloudflare accounts. Ensure the API Token has Workers Scripts, Workers KV, and Account Settings (Read) permissions.",
+                        ),
                     )
                 }
-                val accountId = accounts.getJSONObject(0).getString("id")
-                val encAccount = urlEncode(accountId)
                 val encWorker = urlEncode(workerName)
+                var selectedAccountId = accounts.getJSONObject(0).getString("id")
+                var existingSettings: JSONObject? = null
+                if (accounts.length() > 1) {
+                    for (idx in 0 until accounts.length()) {
+                        val candidateId = accounts.optJSONObject(idx)?.optString("id", "").orEmpty()
+                        if (candidateId.isEmpty()) continue
+                        val candidateEnc = urlEncode(candidateId)
+                        val found = try {
+                            cfRequest("GET", "/accounts/$candidateEnc/workers/scripts/$encWorker/settings", token)
+                                .optJSONObject("result")
+                        } catch (e: CfApiException) {
+                            if (e.httpStatus == 403 || e.httpStatus == 404 || e.cfCode == 10007) null else throw e
+                        }
+                        if (found != null) {
+                            selectedAccountId = candidateId
+                            existingSettings = found
+                            break
+                        }
+                    }
+                }
+                val encAccount = urlEncode(selectedAccountId)
 
                 // 2. Fetch workers.dev subdomain
-                onProgress("2/5 正在获取你的专属 workers.dev 子域名…")
-                val subdomainResp = runCatching {
+                onProgress(msg("2/5 正在获取你的专属 workers.dev 子域名…", "2/5 Fetching your workers.dev subdomain…"))
+                val subdomainResp = try {
                     cfRequest("GET", "/accounts/$encAccount/workers/subdomain", token)
-                }.getOrNull()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
                 val subdomain = subdomainResp?.optJSONObject("result")?.optString("subdomain", "")?.trim()?.lowercase(Locale.US).orEmpty()
                 if (subdomain.isEmpty() || !SUBDOMAIN_REGEX.matches(subdomain)) {
                     return@withTimeout CloudflareDeployResult.Error(
-                        "尚未启用免费的 workers.dev 子域名。请先打开 Cloudflare 控制台进入 Workers & Pages 启用一次默认子域名后再重试。",
+                        msg(
+                            "尚未启用免费的 workers.dev 子域名。请先打开 Cloudflare 控制台进入 Workers & Pages 启用一次默认子域名后再重试。",
+                            "Your free workers.dev subdomain is not enabled yet. Open Cloudflare Dashboard → Workers & Pages once to enable it, then retry.",
+                        ),
                     )
                 }
 
                 // 3. Check if Worker already exists (safe upgrade vs fresh deploy).
                 // Only treat explicit HTTP 404 / CF 10007 (script_not_found) as a fresh deploy;
                 // abort on any other error so an existing Worker's secrets & KV are NEVER wiped.
-                onProgress("3/5 正在检查现有 Worker 与 CHARGE_ROOMS 数据库…")
-                val existingSettings: JSONObject? = try {
-                    cfRequest("GET", "/accounts/$encAccount/workers/scripts/$encWorker/settings", token)
-                        .optJSONObject("result")
-                } catch (e: CfApiException) {
-                    if (e.httpStatus == 404 || e.cfCode == 10007) {
-                        null
-                    } else {
-                        throw e
+                onProgress(msg("3/5 正在检查现有 Worker 与 CHARGE_ROOMS 数据库…", "3/5 Inspecting existing Worker and CHARGE_ROOMS KV…"))
+                if (existingSettings == null) {
+                    existingSettings = try {
+                        cfRequest("GET", "/accounts/$encAccount/workers/scripts/$encWorker/settings", token)
+                            .optJSONObject("result")
+                    } catch (e: CfApiException) {
+                        if (e.httpStatus == 404 || e.cfCode == 10007) {
+                            null
+                        } else {
+                            throw e
+                        }
                     }
                 }
                 val existingBindings = existingSettings?.optJSONArray("bindings")
@@ -217,8 +299,17 @@ object CloudflareDeployer {
                     newSecrets["SERVER_ACCESS_KEY"] = trimmedKey
                     overrideNames += "SERVER_ACCESS_KEY"
                 }
+                if (trimmedWebhookUrl.isNotEmpty()) {
+                    newSecrets["ALERT_WEBHOOK_URL"] = trimmedWebhookUrl
+                    overrideNames += "ALERT_WEBHOOK_URL"
+                }
+                if (trimmedWebhookSecret.isNotEmpty()) {
+                    newSecrets["ALERT_WEBHOOK_SECRET"] = trimmedWebhookSecret
+                    overrideNames += "ALERT_WEBHOOK_SECRET"
+                }
 
                 val bindingsArray = JSONArray()
+                val preservedBindingNames = linkedSetOf<String>()
                 var hasKvBinding = false
 
                 if (upgraded && existingBindings != null) {
@@ -230,6 +321,7 @@ object CloudflareDeployer {
                             hasKvBinding = true
                         }
                         if (bName.isNotEmpty() && bName !in overrideNames) {
+                            preservedBindingNames += bName
                             bindingsArray.put(
                                 JSONObject()
                                     .put("name", bName)
@@ -259,7 +351,13 @@ object CloudflareDeployer {
                 }
 
                 // 4. Upload ES module Worker + bindings
-                onProgress(if (upgraded) "4/5 正在升级 Worker 代码（自动保留原有 KV 与密钥）…" else "4/5 正在上传并部署新版 Worker…")
+                onProgress(
+                    if (upgraded) {
+                        msg("4/5 正在升级 Worker 代码（自动保留原有 KV 与密钥）…", "4/5 Upgrading Worker code (preserving existing KV & secrets)…")
+                    } else {
+                        msg("4/5 正在上传并部署新版 Worker…", "4/5 Uploading and deploying new Worker…")
+                    },
+                )
                 val metadata = JSONObject()
                     .put("main_module", "worker.js")
                     .put("compatibility_date", existingSettings?.optString("compatibility_date")?.takeIf { it.isNotBlank() } ?: "2026-08-23")
@@ -280,6 +378,37 @@ object CloudflareDeployer {
                 }
                 cfUploadWorker(uploadPath, token, metadata.toString(), workerSource)
 
+                // Verify post-deploy bindings survived intact on upgrade
+                var postWebhookConfigured = trimmedWebhookUrl.isNotEmpty()
+                runCatching {
+                    val postSettings = cfRequest("GET", "/accounts/$encAccount/workers/scripts/$encWorker/settings", token)
+                        .optJSONObject("result")
+                    val postBindings = postSettings?.optJSONArray("bindings")
+                    if (postBindings != null) {
+                        val afterNames = mutableSetOf<String>()
+                        for (i in 0 until postBindings.length()) {
+                            val name = postBindings.optJSONObject(i)?.optString("name", "").orEmpty()
+                            if (name.isNotEmpty()) afterNames += name
+                        }
+                        if ("ALERT_WEBHOOK_URL" in afterNames) {
+                            postWebhookConfigured = true
+                        }
+                        if (upgraded && preservedBindingNames.isNotEmpty()) {
+                            val missing = preservedBindingNames.filter { it !in afterNames }
+                            if (missing.isNotEmpty()) {
+                                throw IllegalStateException(
+                                    msg(
+                                        "部署后校验发现缺失绑定: ${missing.joinToString(", ")}，请在 Cloudflare 控制台核对。",
+                                        "Post-deploy check detected missing bindings: ${missing.joinToString(", ")}. Please verify in Cloudflare Dashboard.",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }.onFailure { err ->
+                    if (err is CancellationException || err is IllegalStateException) throw err
+                }
+
                 // Enable workers.dev route
                 runCatching {
                     cfRequest(
@@ -288,14 +417,16 @@ object CloudflareDeployer {
                         token = token,
                         jsonBody = JSONObject().put("enabled", true).toString(),
                     )
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
                 }
 
-                // 5. Verify live /health
+                // 5. Verify live /health (5 attempts × 1.5s for global edge propagation)
                 val workerUrl = "https://$workerName.$subdomain.workers.dev"
-                onProgress("5/5 正在验证 $workerUrl/health …")
+                onProgress(msg("5/5 正在验证 $workerUrl/health …", "5/5 Verifying $workerUrl/health …"))
                 var health: HealthStatus? = null
-                for (attempt in 0 until 3) {
-                    if (attempt > 0) delay(1_200L)
+                for (attempt in 0 until 5) {
+                    if (attempt > 0) delay(1_500L)
                     val check = BackendClient(workerUrl, trimmedKey).checkHealth()
                     if (check is ApiResult.Success && check.value.ok) {
                         health = check.value
@@ -308,23 +439,37 @@ object CloudflareDeployer {
                     upgraded = upgraded,
                     firebaseConfigured = health?.firebaseConfigured ?: (request.firebaseAccount != null),
                     accessKeyRequired = health?.accessKeyRequired ?: trimmedKey.isNotEmpty(),
+                    webhookConfigured = health?.webhookConfigured ?: postWebhookConfigured,
+                    protocolVersion = health?.protocolVersion ?: 4,
                 )
             }
         } catch (_: TimeoutCancellationException) {
-            CloudflareDeployResult.Error("连接 Cloudflare 超时，请检查网络或切换稳定 Wi-Fi 后重试。")
+            CloudflareDeployResult.Error(
+                msg("连接 Cloudflare 超时，请检查网络或切换稳定 Wi-Fi 后重试。", "Timed out connecting to Cloudflare. Check your connection and try again."),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (_: SocketTimeoutException) {
-            CloudflareDeployResult.Error("连接 Cloudflare 超时，请检查网络或切换稳定 Wi-Fi 后重试。")
+            CloudflareDeployResult.Error(
+                msg("连接 Cloudflare 超时，请检查网络或切换稳定 Wi-Fi 后重试。", "Timed out connecting to Cloudflare. Check your connection and try again."),
+            )
         } catch (_: UnknownHostException) {
-            CloudflareDeployResult.Error("无法解析 api.cloudflare.com，请检查当前网络连接。")
+            CloudflareDeployResult.Error(
+                msg("无法解析 api.cloudflare.com，请检查当前网络连接。", "Unable to resolve api.cloudflare.com. Check your network connection."),
+            )
         } catch (e: CfApiException) {
-            CloudflareDeployResult.Error(e.message ?: "Cloudflare API 请求失败，请检查权限。")
+            CloudflareDeployResult.Error(
+                e.message ?: msg("Cloudflare API 请求失败，请检查权限。", "Cloudflare API request failed. Check token permissions."),
+            )
         } catch (e: IllegalStateException) {
-            CloudflareDeployResult.Error(e.message ?: "部署失败，请检查 Cloudflare API Token 权限。")
+            CloudflareDeployResult.Error(
+                e.message ?: msg("部署失败，请检查 Cloudflare API Token 权限。", "Deployment failed. Check Cloudflare API Token permissions."),
+            )
         } catch (_: Exception) {
-            // Never echo raw runtime exceptions (e.g. OkHttp header validation errors) that could contain API tokens.
-            CloudflareDeployResult.Error("部署失败，请检查网络连接和 Cloudflare API Token 格式与权限。")
+            // Never echo raw runtime exceptions (e.g. header validation errors) that could contain API tokens.
+            CloudflareDeployResult.Error(
+                msg("部署失败，请检查网络连接和 Cloudflare API Token 格式与权限。", "Deployment failed. Verify network access and API Token format/permissions."),
+            )
         }
     }
 
@@ -348,7 +493,12 @@ object CloudflareDeployer {
         )
         val newId = createResp.optJSONObject("result")?.optString("id", "").orEmpty()
         if (newId.isEmpty()) {
-            throw IllegalStateException("创建 CHARGE_ROOMS KV 命名空间失败，请确认 API Token 包含 Workers KV Storage 编辑权限。")
+            throw IllegalStateException(
+                msg(
+                    "创建 CHARGE_ROOMS KV 命名空间失败，请确认 API Token 包含 Workers KV Storage 编辑权限。",
+                    "Failed to create CHARGE_ROOMS KV namespace. Ensure the API Token has Workers KV Storage Edit permission.",
+                ),
+            )
         }
         return newId
     }
@@ -372,11 +522,14 @@ object CloudflareDeployer {
             }
         }
         val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) runCatching { conn.disconnect() }
+            if (cause != null) {
+                disconnectExecutor.execute { runCatching { conn.disconnect() } }
+            }
         }
         try {
             if (jsonBody != null) {
-                conn.outputStream.use { it.write(jsonBody.toByteArray(StandardCharsets.UTF_8)) }
+                val payload = jsonBody.toByteArray(StandardCharsets.UTF_8)
+                conn.outputStream.use { it.write(payload) }
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -388,10 +541,17 @@ object CloudflareDeployer {
                 throw CfApiException(
                     httpStatus = code,
                     cfCode = cfCode,
-                    message = if (cfErr.isNotBlank()) "Cloudflare API 错误 (HTTP $code): $cfErr" else "Cloudflare API 请求失败 (HTTP $code)",
+                    message = if (cfErr.isNotBlank()) {
+                        msg("Cloudflare API 错误 (HTTP $code): $cfErr", "Cloudflare API error (HTTP $code): $cfErr")
+                    } else {
+                        msg("Cloudflare API 请求失败 (HTTP $code)", "Cloudflare API request failed (HTTP $code)")
+                    },
                 )
             }
             return parsed
+        } catch (err: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw err
         } finally {
             cancelHandle?.dispose()
             conn.disconnect()
@@ -432,10 +592,11 @@ object CloudflareDeployer {
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            setFixedLengthStreamingMode(payload.size)
         }
         val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) runCatching { conn.disconnect() }
+            if (cause != null) {
+                disconnectExecutor.execute { runCatching { conn.disconnect() } }
+            }
         }
         try {
             conn.outputStream.use { it.write(payload) }
@@ -449,10 +610,17 @@ object CloudflareDeployer {
                 throw CfApiException(
                     httpStatus = code,
                     cfCode = cfCode,
-                    message = if (cfErr.isNotBlank()) "Worker 上传失败 (HTTP $code): $cfErr" else "Worker 上传失败 (HTTP $code)",
+                    message = if (cfErr.isNotBlank()) {
+                        msg("Worker 上传失败 (HTTP $code): $cfErr", "Worker upload failed (HTTP $code): $cfErr")
+                    } else {
+                        msg("Worker 上传失败 (HTTP $code)", "Worker upload failed (HTTP $code)")
+                    },
                 )
             }
             return parsed
+        } catch (err: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw err
         } finally {
             cancelHandle?.dispose()
             conn.disconnect()

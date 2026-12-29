@@ -6,6 +6,8 @@ const bindings = [
   { name: "FIREBASE_PROJECT_ID", type: "plain_text", text: "test-project" },
   { name: "FIREBASE_CLIENT_EMAIL", type: "secret_text" },
   { name: "FIREBASE_PRIVATE_KEY", type: "secret_text" },
+  { name: "ALERT_WEBHOOK_URL", type: "secret_text" },
+  { name: "ALERT_WEBHOOK_SECRET", type: "secret_text" },
 ];
 let writes = 0;
 const request = async (url, options) => {
@@ -21,8 +23,32 @@ const request = async (url, options) => {
   }
   return Response.json({ success: true, result: { bindings, compatibility_date: "2026-08-23" } });
 };
-assert.deepEqual(await deployExisting({ accountId: "test", apiToken: "fake-test-token", source: "export default {};", request }), { deployed: true, existingBindingsPreserved: true });
+const res = await deployExisting({ accountId: "test", apiToken: "fake-test-token", source: "export default {};", request });
+assert.equal(res.deployed, true);
+assert.equal(res.existingBindingsPreserved, true);
+assert.ok(res.preservedBindings.includes("ALERT_WEBHOOK_URL"));
+assert.ok(res.preservedBindings.includes("ALERT_WEBHOOK_SECRET"));
 assert.equal(writes, 1);
+
+// Post-deploy verification must fail if a pre-existing webhook secret disappears after PUT
+let getCount = 0;
+await assert.rejects(
+  deployExisting({
+    accountId: "test",
+    apiToken: "fake",
+    source: "export default {};",
+    request: async (_url, options) => {
+      if (options.method === "PUT") return Response.json({ success: true, result: {} });
+      getCount++;
+      return Response.json({
+        success: true,
+        result: { bindings: getCount === 1 ? bindings : bindings.filter(b => b.name !== "ALERT_WEBHOOK_URL") },
+      });
+    },
+  }),
+  /ALERT_WEBHOOK_URL/,
+);
+
 await assert.rejects(deployExisting({ accountId: "test", apiToken: "fake", source: "", request: async () => Response.json({ success: true, result: { bindings: [] } }) }), /CHARGE_ROOMS/);
 await assert.rejects(deployExisting({ accountId: "test", apiToken: "fake", source: "", request: async () => Response.json({ success: true, result: { bindings: bindings.slice(0, 2) } }) }), /FIREBASE_CLIENT_EMAIL/);
 assert.equal(writes, 1, "missing existing bindings must prevent upload");

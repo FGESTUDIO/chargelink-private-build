@@ -14,8 +14,8 @@ import my.fgestudio.chargelink.data.AppPreferences
 import my.fgestudio.chargelink.data.BatteryReader
 import my.fgestudio.chargelink.data.RemoteDevice
 import my.fgestudio.chargelink.monitor.MonitorRuntime
+import my.fgestudio.chargelink.ui.format.TelemetryFormatters
 import org.json.JSONObject
-import java.util.Locale
 
 /**
  * Zero-drain Home-Screen Live Glance widget.
@@ -40,6 +40,8 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
         val localEtaMinutes: Int?,
         val localTempC: Float?,
         val localPowerW: Float?,
+        val monitorEnabled: Boolean,
+        val overheatThresholdC: Int,
         val paired: Boolean,
         val peerName: String?,
         val peerLevel: Int?,
@@ -73,7 +75,6 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
             val battery = MonitorRuntime.lastKnownBattery ?: BatteryReader.read(context)
             val room = MonitorRuntime.latestRoomStatus.value?.status
             val peers = room?.devices?.filter { it.id != prefs.deviceId }.orEmpty()
-            // Pick the highest-priority peer: charging >= threshold first, then charging, then most recently seen.
             val primaryPeer: RemoteDevice? = peers.maxWithOrNull(
                 compareBy<RemoteDevice>(
                     { it.charging && it.batteryLevel >= it.threshold },
@@ -89,6 +90,8 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 localEtaMinutes = MonitorRuntime.localEtaMinutes.value,
                 localTempC = battery.temperatureC,
                 localPowerW = battery.powerWatts,
+                monitorEnabled = prefs.monitorEnabled,
+                overheatThresholdC = prefs.overheatThresholdC,
                 paired = prefs.isPaired,
                 peerName = primaryPeer?.name,
                 peerLevel = primaryPeer?.batteryLevel,
@@ -113,15 +116,18 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, launchIntent)
 
-            val localReached = s.localCharging && s.localLevel >= s.localThreshold
+            val hotLimit = s.overheatThresholdC.toFloat()
+            val localReached = s.monitorEnabled && s.localCharging && s.localLevel >= s.localThreshold
             val peerReached = s.peerCharging && (s.peerLevel ?: 0) >= s.peerThreshold
             val badgeText = when {
+                !s.monitorEnabled && s.paired -> context.getString(R.string.widget_status_paused)
                 localReached || peerReached -> context.getString(R.string.widget_status_unplug)
                 s.localCharging || s.peerCharging -> context.getString(R.string.widget_status_charging)
                 s.paired -> context.getString(R.string.widget_status_linked, s.peerCount)
                 else -> context.getString(R.string.widget_status_standby)
             }
             val badgeColor = when {
+                !s.monitorEnabled && s.paired -> Color.parseColor("#94A3B8")
                 localReached || peerReached -> Color.parseColor("#F59E0B")
                 s.localCharging || s.peerCharging -> Color.parseColor("#34D399")
                 else -> Color.parseColor("#38BDF8")
@@ -131,20 +137,26 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
 
             views.setTextViewText(R.id.widget_local_name, s.localName.ifBlank { context.getString(R.string.widget_this_device) })
             views.setTextViewText(R.id.widget_local_level, "${s.localLevel}%")
-            val localMeta = buildMetaLine(
-                context = context,
-                charging = s.localCharging,
-                reached = localReached,
-                threshold = s.localThreshold,
-                etaMinutes = s.localEtaMinutes,
-                tempC = s.localTempC,
-                powerW = s.localPowerW,
-            )
+            val localMeta = if (!s.monitorEnabled) {
+                context.getString(R.string.widget_status_paused)
+            } else {
+                buildMetaLine(
+                    context = context,
+                    charging = s.localCharging,
+                    reached = localReached,
+                    threshold = s.localThreshold,
+                    etaMinutes = s.localEtaMinutes,
+                    tempC = s.localTempC,
+                    powerW = s.localPowerW,
+                    overheatThresholdC = hotLimit,
+                )
+            }
             views.setTextViewText(R.id.widget_local_meta, localMeta)
             views.setTextColor(
                 R.id.widget_local_meta,
                 when {
-                    (s.localTempC ?: 0f) >= 42f -> Color.parseColor("#FB7185")
+                    !s.monitorEnabled -> Color.parseColor("#94A3B8")
+                    (s.localTempC ?: 0f) >= hotLimit -> Color.parseColor("#FB7185")
                     localReached -> Color.parseColor("#FBBF24")
                     s.localCharging -> Color.parseColor("#34D399")
                     else -> Color.parseColor("#94A3B8")
@@ -162,12 +174,13 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                     etaMinutes = s.peerEtaMinutes,
                     tempC = s.peerTempC,
                     powerW = s.peerPowerW,
+                    overheatThresholdC = hotLimit,
                 )
                 views.setTextViewText(R.id.widget_peer_meta, peerMeta)
                 views.setTextColor(
                     R.id.widget_peer_meta,
                     when {
-                        (s.peerTempC ?: 0f) >= 42f -> Color.parseColor("#FB7185")
+                        (s.peerTempC ?: 0f) >= hotLimit -> Color.parseColor("#FB7185")
                         peerReached -> Color.parseColor("#FBBF24")
                         s.peerCharging -> Color.parseColor("#34D399")
                         else -> Color.parseColor("#94A3B8")
@@ -193,6 +206,7 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
             etaMinutes: Int?,
             tempC: Float?,
             powerW: Float?,
+            overheatThresholdC: Float,
         ): String {
             val parts = mutableListOf<String>()
             when {
@@ -201,12 +215,12 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 charging -> parts += context.getString(R.string.widget_charging_target, threshold)
                 else -> parts += context.getString(R.string.widget_target_short, threshold)
             }
-            if (tempC != null && tempC >= 42f && tempC <= 90f) {
-                parts += String.format(Locale.US, "%.0f°C", tempC)
+            if (tempC != null && tempC >= overheatThresholdC && tempC <= 90f) {
+                parts += TelemetryFormatters.formatTemperature(tempC, decimals = 0)
             } else if (charging && powerW != null && powerW >= 1.0f) {
-                parts += String.format(Locale.US, "%.0fW", powerW)
+                parts += TelemetryFormatters.formatWatts(powerW, decimals = 0)
             } else if (tempC != null && tempC in 10f..90f) {
-                parts += String.format(Locale.US, "%.0f°C", tempC)
+                parts += TelemetryFormatters.formatTemperature(tempC, decimals = 0)
             }
             return parts.joinToString(" · ")
         }
@@ -220,6 +234,8 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                 .put("le", s.localEtaMinutes ?: JSONObject.NULL)
                 .put("ltemp", s.localTempC?.toDouble() ?: JSONObject.NULL)
                 .put("lpw", s.localPowerW?.toDouble() ?: JSONObject.NULL)
+                .put("mon", s.monitorEnabled)
+                .put("oh", s.overheatThresholdC)
                 .put("paired", s.paired)
                 .put("pn", s.peerName ?: JSONObject.NULL)
                 .put("pl", s.peerLevel ?: JSONObject.NULL)
@@ -248,6 +264,8 @@ class ChargeLinkWidgetProvider : AppWidgetProvider() {
                     localEtaMinutes = if (!obj.isNull("le")) obj.optInt("le") else null,
                     localTempC = if (!obj.isNull("ltemp")) obj.optDouble("ltemp").toFloat() else null,
                     localPowerW = if (!obj.isNull("lpw")) obj.optDouble("lpw").toFloat() else null,
+                    monitorEnabled = obj.optBoolean("mon", true),
+                    overheatThresholdC = obj.optInt("oh", 42),
                     paired = obj.optBoolean("paired", false),
                     peerName = if (!obj.isNull("pn")) obj.optString("pn") else null,
                     peerLevel = if (!obj.isNull("pl")) obj.optInt("pl") else null,
