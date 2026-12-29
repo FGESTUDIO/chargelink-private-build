@@ -12,6 +12,9 @@ data class ReconcileResult(
     val modernBackend: Boolean,
     val shownCount: Int = 0,
     val shownTestAlert: Boolean = false,
+    val selfPushReady: Boolean = false,
+    val hasNearThresholdPeer: Boolean = false,
+    val hasChargingPeer: Boolean = false,
 )
 
 interface AlertStateStore {
@@ -67,14 +70,7 @@ object RoomAlertReconciler {
                 RemoteAlertTracker.hasRecentThresholdPush(sourceId, windowMs)
         }
         val sink = object : AlertNotifierSink {
-            override fun onShowAlert(
-                sourceId: String,
-                sourceName: String,
-                level: Int,
-                threshold: Int,
-                sessionId: String?,
-                test: Boolean,
-            ) {
+            private fun recordChannelOutcome(label: String) {
                 NotificationChannels.create(context)
                 val notificationsEnabled = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
                 val channelImportance = context.getSystemService(android.app.NotificationManager::class.java)
@@ -84,7 +80,18 @@ object RoomAlertReconciler {
                     channelImportance != null && channelImportance < android.app.NotificationManager.IMPORTANCE_HIGH -> "CHANNEL_NO_BANNER"
                     else -> "SHOWN"
                 }
-                MonitorRuntime.recordAlertOutcome(outcome, if (test) "test:$sourceName" else "$sourceName $level%")
+                MonitorRuntime.recordAlertOutcome(outcome, label)
+            }
+
+            override fun onShowAlert(
+                sourceId: String,
+                sourceName: String,
+                level: Int,
+                threshold: Int,
+                sessionId: String?,
+                test: Boolean,
+            ) {
+                recordChannelOutcome(if (test) "test:$sourceName" else "$sourceName $level%")
                 if (test) {
                     ChargeAlertNotifier.show(
                         context = context,
@@ -95,6 +102,7 @@ object RoomAlertReconciler {
                         sessionId = sessionId,
                         includeSilenceActions = false,
                         playAlarmCue = true,
+                        forceUrgent = true,
                     )
                 } else {
                     ChargeAlertNotifier.showChargingAlert(
@@ -119,7 +127,7 @@ object RoomAlertReconciler {
                 } else {
                     "42°C+"
                 }
-                MonitorRuntime.recordAlertOutcome("SHOWN", "overheat:$sourceName $tempLabel")
+                recordChannelOutcome("overheat:$sourceName $tempLabel")
                 ChargeAlertNotifier.showOverheatAlert(
                     context = context,
                     title = context.getString(my.fgestudio.chargelink.R.string.alert_overheat_title, sourceName, tempLabel),
@@ -164,12 +172,11 @@ object RoomAlertReconciler {
         val modernBackend = status.protocolVersion >= 2
         val serverNow = status.serverNow
         val deviceById = status.devices.associateBy { it.id }
+        val self = deviceById[selfDeviceId]
+        val selfPushReady = self?.pushReady == true
 
-        if (firebaseConfigured) {
-            val self = deviceById[selfDeviceId]
-            if (self != null && !self.pushReady) {
-                onMissingPushToken()
-            }
+        if (firebaseConfigured && self != null && !self.pushReady) {
+            onMissingPushToken()
         }
 
         // 1. Direct-poll alerts from Worker (clock-skew-safe relative age via serverNow - createdAt).
@@ -189,38 +196,29 @@ object RoomAlertReconciler {
             val normalizedSentAt = nowMs - relativeAgeMs
 
             if (alert.alertKind == "overheat") {
-                if (relativeAgeMs > DIRECT_OVERHEAT_MAX_AGE_MS) {
-                    sink.onSkipped(alert.sourceDeviceId, alert.sourceDeviceName, "EXPIRED")
-                    return@forEach
-                }
                 val state = store.read(alert.sourceDeviceId)
-                if (alert.eventId in state.recentEventIds || alert.eventId == state.lastEventId) {
-                    return@forEach
-                }
-                if (alert.sessionId != null && alert.sessionId in state.closedSessions) {
-                    sink.onSkipped(alert.sourceDeviceId, alert.sourceDeviceName, "SESSION_CLOSED")
-                    return@forEach
-                }
-                if (alert.observedAt > 0L && state.stoppedRevision > 0L && alert.observedAt <= state.stoppedRevision) {
-                    sink.onSkipped(alert.sourceDeviceId, alert.sourceDeviceName, "STALE_AFTER_STOP")
-                    return@forEach
-                }
-                if (!alert.sessionId.isNullOrBlank()) {
-                    state.sessionId = alert.sessionId
-                }
-                if (alert.observedAt > state.revision) {
-                    state.revision = alert.observedAt
-                }
-                state.recentEventIds = (state.recentEventIds + alert.eventId).toList().takeLast(24).toSet()
-                store.write(alert.sourceDeviceId, state)
-                sink.onShowOverheatAlert(
-                    sourceId = alert.sourceDeviceId,
-                    sourceName = alert.sourceDeviceName,
-                    level = alert.batteryLevel,
-                    temperatureC = alert.temperatureC,
+                val decision = AlertDeliveryPolicy.evaluateOverheat(
+                    state = state,
                     sessionId = alert.sessionId,
+                    revision = alert.observedAt,
+                    eventId = alert.eventId,
+                    now = nowMs,
+                    relativeAgeMs = relativeAgeMs,
+                    maxAgeMs = DIRECT_OVERHEAT_MAX_AGE_MS,
                 )
-                shownCount += 1
+                if (decision == AlertDecision.ALLOW) {
+                    store.write(alert.sourceDeviceId, state)
+                    sink.onShowOverheatAlert(
+                        sourceId = alert.sourceDeviceId,
+                        sourceName = alert.sourceDeviceName,
+                        level = alert.batteryLevel,
+                        temperatureC = alert.temperatureC,
+                        sessionId = alert.sessionId,
+                    )
+                    shownCount += 1
+                } else if (decision != AlertDecision.DUPLICATE_EVENT) {
+                    sink.onSkipped(alert.sourceDeviceId, alert.sourceDeviceName, decision.name)
+                }
                 return@forEach
             }
 
@@ -264,6 +262,8 @@ object RoomAlertReconciler {
 
         // 2. Reconcile charging state, clear notifications immediately upon unplug, and run Step-2 fallback.
         var hasActiveThresholdPeer = false
+        var hasNearThresholdPeer = false
+        var hasChargingPeer = false
         status.devices.filter { it.id != selfDeviceId }.forEach { device ->
             if (!device.charging) {
                 val state = store.read(device.id)
@@ -272,51 +272,57 @@ object RoomAlertReconciler {
                 if (shouldCancel) {
                     sink.onCancelChargingAlert(device.id)
                 }
-            } else if (device.batteryLevel >= device.threshold) {
-                hasActiveThresholdPeer = true
-                val intervalMin = device.reminderIntervalMinutes.coerceIn(1, 60)
-                val intervalMs = intervalMin * 60_000L
-                val recentPushWindowMs = maxOf(90_000L, intervalMs + 30_000L)
-                if (device.id in shownInStep1 || store.hasRecentThresholdPush(device.id, recentPushWindowMs)) {
-                    return@forEach
+            } else {
+                hasChargingPeer = true
+                if (device.batteryLevel >= device.threshold - 10) {
+                    hasNearThresholdPeer = true
                 }
-                // Only compute server-side status age when serverNow is explicitly provided (prevents client clock skew on legacy Workers).
-                val age = if (serverNow > 0L && device.lastSeen > 0L) {
-                    (serverNow - device.lastSeen).coerceAtLeast(0L)
-                } else {
-                    0L
-                }
-                if (age <= REMOTE_STATUS_MAX_AGE_MS) {
-                    val bucket = nowMs / intervalMs
-                    val minGapMs = maxOf(AlertDeliveryPolicy.MIN_REMINDER_GAP_MS, intervalMs - 5_000L)
-                    val state = store.read(device.id)
-                    val decision = AlertDeliveryPolicy.evaluateThreshold(
-                        state = state,
-                        sessionId = device.sessionId,
-                        revision = device.observedAt,
-                        eventId = "fallback:${device.sessionId ?: device.observedAt}:$bucket",
-                        sentAt = nowMs,
-                        now = nowMs,
-                        test = false,
-                        isFallback = true,
-                        minReminderGapMs = minGapMs,
-                    )
-                    if (decision == AlertDecision.ALLOW) {
-                        store.write(device.id, state)
-                        sink.onShowAlert(
-                            sourceId = device.id,
-                            sourceName = device.name,
-                            level = device.batteryLevel,
-                            threshold = device.threshold,
-                            sessionId = device.sessionId,
-                            test = false,
-                        )
-                        shownCount += 1
-                    } else if (decision != AlertDecision.DUPLICATE_EVENT && decision != AlertDecision.REMINDER_GAP) {
-                        sink.onSkipped(device.id, device.name, decision.name)
+                if (device.batteryLevel >= device.threshold) {
+                    hasActiveThresholdPeer = true
+                    val intervalMin = device.reminderIntervalMinutes.coerceIn(1, 60)
+                    val intervalMs = intervalMin * 60_000L
+                    val recentPushWindowMs = maxOf(90_000L, intervalMs + 30_000L)
+                    if (device.id in shownInStep1 || store.hasRecentThresholdPush(device.id, recentPushWindowMs)) {
+                        return@forEach
                     }
-                } else {
-                    sink.onSkipped(device.id, device.name, "STATUS_STALE")
+                    // Only compute server-side status age when serverNow is explicitly provided (prevents client clock skew on legacy Workers).
+                    val age = if (serverNow > 0L && device.lastSeen > 0L) {
+                        (serverNow - device.lastSeen).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
+                    if (age <= REMOTE_STATUS_MAX_AGE_MS) {
+                        val bucket = nowMs / intervalMs
+                        val minGapMs = maxOf(AlertDeliveryPolicy.MIN_REMINDER_GAP_MS, intervalMs - 5_000L)
+                        val state = store.read(device.id)
+                        val decision = AlertDeliveryPolicy.evaluateThreshold(
+                            state = state,
+                            sessionId = device.sessionId,
+                            revision = device.observedAt,
+                            eventId = "fallback:${device.sessionId ?: device.observedAt}:$bucket",
+                            sentAt = nowMs,
+                            now = nowMs,
+                            test = false,
+                            isFallback = true,
+                            minReminderGapMs = minGapMs,
+                        )
+                        if (decision == AlertDecision.ALLOW) {
+                            store.write(device.id, state)
+                            sink.onShowAlert(
+                                sourceId = device.id,
+                                sourceName = device.name,
+                                level = device.batteryLevel,
+                                threshold = device.threshold,
+                                sessionId = device.sessionId,
+                                test = false,
+                            )
+                            shownCount += 1
+                        } else if (decision != AlertDecision.DUPLICATE_EVENT && decision != AlertDecision.REMINDER_GAP) {
+                            sink.onSkipped(device.id, device.name, decision.name)
+                        }
+                    } else {
+                        sink.onSkipped(device.id, device.name, "STATUS_STALE")
+                    }
                 }
             }
         }
@@ -326,6 +332,9 @@ object RoomAlertReconciler {
             modernBackend = modernBackend,
             shownCount = shownCount,
             shownTestAlert = shownTestAlert,
+            selfPushReady = selfPushReady,
+            hasNearThresholdPeer = hasNearThresholdPeer,
+            hasChargingPeer = hasChargingPeer,
         )
     }
 }

@@ -11,13 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import kotlinx.coroutines.sync.withLock
-import my.fgestudio.chargelink.data.ApiResult
 import my.fgestudio.chargelink.data.AppPreferences
-import my.fgestudio.chargelink.data.BackendClient
-import my.fgestudio.chargelink.data.BatteryReader
-import my.fgestudio.chargelink.notifications.RoomAlertReconciler
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,52 +39,21 @@ class ChargeLinkRecoveryWorker(
         scheduleChargingTrigger(ctx)
         MonitorRuntime.recordEvent("WORK", DiagnosticLevel.INFO, "Recovery worker wake (svc=${MonitorRuntime.running})")
 
-        // If FGS is dead, run a bounded direct status/alert + poll pass right now.
+        // If FGS is dead, run the unified cold-wake status/overheat/alert + poll pass right now.
         if (!MonitorRuntime.running) {
-            val raw = BatteryReader.read(ctx)
-            val battery = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
-            if (battery.charging && prefs.chargeSessionId == null) {
-                prefs.chargeSessionId = UUID.randomUUID().toString()
-            } else if (!battery.charging && prefs.chargeSessionId != null) {
-                prefs.endChargingSession()
-            }
-            val client = BackendClient.from(prefs, requestTimeoutMs = 6_000)
-            val nowWall = System.currentTimeMillis()
-            val intervalMs = prefs.reminderIntervalMinutes * 60_000L
-            val reminderDue = nowWall - prefs.lastReminderSentWallMs >= intervalMs - 5_000L
-
-            MonitorRuntime.syncMutex.withLock {
-                if (battery.charging && battery.level >= prefs.threshold && reminderDue) {
-                    val session = prefs.chargeSessionId ?: UUID.randomUUID().toString().also {
-                        prefs.chargeSessionId = it
-                    }
-                    when (val res = client.sendThresholdAlert(prefs, battery, "$session:$nowWall")) {
-                        is ApiResult.Success -> {
-                            prefs.lastReminderSentWallMs = nowWall
-                            MonitorRuntime.recordUploadSuccess(battery.level, battery.charging, fromBackground = true)
-                        }
-                        is ApiResult.Error -> MonitorRuntime.recordUploadError(res.code ?: res.message, fromBackground = true)
-                    }
-                } else if (battery.charging || prefs.pendingStoppedSessions.isNotEmpty()) {
-                    when (val res = client.updateDevice(prefs, battery = battery)) {
-                        is ApiResult.Success -> MonitorRuntime.recordUploadSuccess(battery.level, battery.charging, fromBackground = true)
-                        is ApiResult.Error -> MonitorRuntime.recordUploadError(res.code ?: res.message, fromBackground = true)
-                    }
+            val outcome = BackgroundWakeRunner.runColdWake(
+                appContext = ctx,
+                preferences = prefs,
+                requestTimeoutMs = 6_000,
+                wifiSettleDelayMs = 1_500L,
+            )
+            if (!outcome.unauthorized && prefs.monitorEnabled && prefs.isPaired && prefs.isBackendConfigured) {
+                WatchdogAlarmReceiver.schedule(ctx, outcome.recommendedWatchdogMs())
+                val pm = ctx.getSystemService(PowerManager::class.java)
+                val ignoringOpt = runCatching { pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true }.getOrDefault(false)
+                if (ignoringOpt || prefs.aggressiveWakeEnabled) {
+                    runCatching { MonitorController.start(ctx) }
                 }
-            }
-
-            when (val status = client.roomStatus(prefs)) {
-                is ApiResult.Success -> {
-                    prefs.roomCode?.let { MonitorRuntime.publishRoomStatus(it, status.value, fromBackground = true) }
-                    RoomAlertReconciler.reconcile(ctx, prefs, status.value)
-                }
-                is ApiResult.Error -> MonitorRuntime.recordPollError(status.code ?: status.message, fromBackground = true)
-            }
-
-            val pm = ctx.getSystemService(PowerManager::class.java)
-            val ignoringOpt = runCatching { pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true }.getOrDefault(false)
-            if (ignoringOpt) {
-                runCatching { MonitorController.start(ctx) }
             }
         }
         return Result.success()

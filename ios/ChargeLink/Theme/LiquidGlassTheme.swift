@@ -719,11 +719,13 @@ struct PeerDeviceRowView: View {
                 if let onRemove {
                     Button(action: onRemove) {
                         Image(systemName: "person.badge.minus")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(p.danger.opacity(0.88))
-                            .frame(width: 28, height: 28)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(String(format: NSLocalizedString("remove_peer_title", comment: ""), device.name))
                 }
             }
 
@@ -760,13 +762,12 @@ struct PeerDeviceRowView: View {
             let isHot = (tempValue ?? 0) >= 42.0
 
             if showPower || showEta || tempValue != nil {
-                HStack(spacing: 6) {
+                FlowTagLayout(spacing: 6) {
                     if showPower, let w = device.powerWatts {
                         Text(String(format: "%.1fW", w))
                             .font(.system(size: 11, weight: .bold))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
                             .foregroundStyle(p.accent)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -777,7 +778,6 @@ struct PeerDeviceRowView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
                             .foregroundStyle(p.accent)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -789,13 +789,11 @@ struct PeerDeviceRowView: View {
                             .font(.system(size: 11, weight: isHot ? .bold : .medium))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
                             .foregroundStyle(isHot ? p.danger : p.inkSecondary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(isHot ? p.dangerSurface : p.chipFill, in: Capsule())
                     }
-                    Spacer(minLength: 0)
                 }
             }
 
@@ -858,6 +856,54 @@ struct PeerDeviceRowView: View {
     }
 }
 
+/// Lightweight SwiftUI Layout that wraps telemetry pills cleanly across lines on compact screens (e.g. iPhone SE).
+struct FlowTagLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let finiteWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let maxWidth = finiteWidth ?? .infinity
+        var rowWidth: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        var maxLineWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if rowWidth > 0 && rowWidth + spacing + size.width > maxWidth + 0.5 {
+                totalHeight += rowHeight + spacing
+                maxLineWidth = max(maxLineWidth, rowWidth)
+                rowWidth = size.width
+                rowHeight = size.height
+            } else {
+                rowWidth = rowWidth > 0 ? rowWidth + spacing + size.width : size.width
+                rowHeight = max(rowHeight, size.height)
+            }
+        }
+        totalHeight += rowHeight
+        maxLineWidth = max(maxLineWidth, rowWidth)
+        return CGSize(width: finiteWidth ?? maxLineWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX + 0.5 {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 /// Floating Liquid Glass tab dock. Uses native iOS 26 `GlassEffectContainer` + interactive
 /// `.glassEffect` when available, and matched-geometry gliding glass lens on iOS 17–18.
 struct LiquidGlassDock: View {
@@ -907,6 +953,7 @@ struct LiquidGlassDock: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
                 }
                 .padding(7)
@@ -955,6 +1002,7 @@ struct LiquidGlassDock: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .padding(7)

@@ -267,6 +267,139 @@ async function call(env, path, { method = "POST", token, body, ip = "198.51.100.
     });
     assert.equal(al.status, 200);
     assert.equal(al.body.webhookDelivered, false);
+    assert.equal(al.body.webhookStatus, "failed");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+// 4. POST /v1/webhooks/test, GET /v1/rooms webhookConfigured, KV write reduction & eventual-consistency guard
+{
+  resetRuntimeStateForTests();
+  let deleteCalls = 0;
+  let getCalls = 0;
+  const kv = new MemoryKv();
+  const origDelete = kv.delete.bind(kv);
+  const origGet = kv.get.bind(kv);
+  kv.delete = async (k) => { deleteCalls++; return origDelete(k); };
+  kv.get = async (k) => { getCalls++; return origGet(k); };
+
+  const origFetch = globalThis.fetch;
+  const captured = [];
+  globalThis.fetch = async (url, init) => {
+    captured.push({ url: String(url), init });
+    return new Response("ok", { status: 200 });
+  };
+  try {
+    const env = {
+      CHARGE_ROOMS: kv,
+      ALERT_WEBHOOK_URL: "https://ha.example.com/api/webhook/test_plug",
+      ALERT_WEBHOOK_SECRET: "secret-v32",
+    };
+    const a = (await call(env, "/v1/rooms", { body: { deviceId: "p-a", deviceName: "Phone A" } })).body;
+    const b = (await call(env, "/v1/rooms/join", { body: { roomCode: a.roomCode, deviceId: "p-b", deviceName: "Pad B" } })).body;
+
+    // Authenticated POST /v1/webhooks/test returns structured latency + delivery header without ringing peers
+    const wt = await call(env, "/v1/webhooks/test", {
+      token: a.authToken,
+      body: { roomCode: a.roomCode, deviceId: "p-a", batteryLevel: 82, threshold: 90 },
+    });
+    assert.equal(wt.status, 200);
+    assert.equal(wt.body.configured, true);
+    assert.equal(wt.body.delivered, true);
+    assert.equal(wt.body.webhookStatus, "delivered");
+    assert.equal(wt.body.status, 200);
+    assert.ok(typeof wt.body.latencyMs === "number");
+    assert.equal(captured.length, 1);
+    assert.ok(captured[0].init.headers["X-ChargeLink-Delivery"].startsWith("webhook-test-p-a-"));
+
+    // Unconfigured /v1/webhooks/test returns configured=false cleanly
+    const wtUnconf = await call({ CHARGE_ROOMS: kv }, "/v1/webhooks/test", {
+      token: a.authToken,
+      body: { roomCode: a.roomCode, deviceId: "p-a" },
+    });
+    assert.equal(wtUnconf.status, 200);
+    assert.equal(wtUnconf.body.configured, false);
+    assert.equal(wtUnconf.body.webhookStatus, "unconfigured");
+
+    // GET /v1/rooms/:code includes webhookConfigured=true
+    const roomRes = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: b.authToken })).body;
+    assert.equal(roomRes.webhookConfigured, true);
+
+    // Steady-state idle updates must NOT issue wasted KV.delete calls
+    const t0 = Date.now();
+    const u1 = await call(env, "/v1/devices/update", {
+      token: a.authToken,
+      body: { roomCode: a.roomCode, deviceId: "p-a", deviceName: "Phone A", batteryLevel: 60, threshold: 95, charging: false, observedAt: t0 },
+    });
+    assert.equal(u1.status, 200);
+    deleteCalls = 0;
+    const u2 = await call(env, "/v1/devices/update", {
+      token: a.authToken,
+      body: { roomCode: a.roomCode, deviceId: "p-a", deviceName: "Phone A", batteryLevel: 55, threshold: 95, charging: false, observedAt: t0 + 1000 },
+    });
+    assert.equal(u2.status, 200);
+    assert.equal(deleteCalls, 0, "Steady-state idle heartbeat must execute 0 KV.delete calls");
+
+    // Below-threshold charging increments must NOT issue wasted KV.delete calls once hasThresholdAlert is false
+    const u3 = await call(env, "/v1/devices/update", {
+      token: a.authToken,
+      body: { roomCode: a.roomCode, deviceId: "p-a", deviceName: "Phone A", batteryLevel: 65, threshold: 95, charging: true, sessionId: "s-opt", observedAt: t0 + 2000 },
+    });
+    assert.equal(u3.status, 200);
+    deleteCalls = 0;
+    const u4 = await call(env, "/v1/devices/update", {
+      token: a.authToken,
+      body: { roomCode: a.roomCode, deviceId: "p-a", deviceName: "Phone A", batteryLevel: 66, threshold: 95, charging: true, sessionId: "s-opt", observedAt: t0 + 3000 },
+    });
+    assert.equal(u4.status, 200);
+    assert.equal(deleteCalls, 0, "Below-threshold charging step with no active alert must execute 0 KV.delete calls");
+
+    // Eventual-consistency guard: alert key strictly newer (observedAt: t0+9000, 96%) than stale cached state (t0+3000, 66%) MUST still emit
+    await kv.put(`alert:${a.roomCode}:p-a`, JSON.stringify({
+      eventId: "s-opt:ec-96",
+      sourceDeviceId: "p-a",
+      sourceDeviceName: "Phone A",
+      batteryLevel: 96,
+      threshold: 95,
+      sessionId: "s-opt",
+      observedAt: t0 + 9000,
+      testAlert: false,
+      alertKind: "threshold",
+      temperatureC: 36.5,
+      createdAt: Date.now(),
+    }));
+    const ecPoll = (await call(env, `/v1/rooms/${a.roomCode}`, { method: "GET", token: b.authToken })).body;
+    assert.equal(ecPoll.activeAlerts.length, 1, "Newer alert key must not be suppressed by stale edge-cached state");
+    assert.equal(ecPoll.activeAlerts[0].batteryLevel, 96);
+
+    // ctx.waitUntil receives background charge_stopped webhook without blocking updateDevice
+    const waitUntilPromises = [];
+    const reqStop = new Request("https://worker.test/v1/devices/update", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${a.authToken}`,
+        "CF-Connecting-IP": "203.0.113.42",
+      },
+      body: JSON.stringify({
+        roomCode: a.roomCode,
+        deviceId: "p-a",
+        deviceName: "Phone A",
+        batteryLevel: 96,
+        threshold: 95,
+        charging: false,
+        sessionId: null,
+        stoppedSessionIds: ["s-opt"],
+        observedAt: t0 + 10_000,
+      }),
+    });
+    const stopResp = await worker.fetch(reqStop, env, { waitUntil: (p) => waitUntilPromises.push(p) });
+    assert.equal(stopResp.status, 200);
+    assert.equal(waitUntilPromises.length, 1, "Unplug webhook should schedule via ctx.waitUntil when available");
+    await Promise.all(waitUntilPromises);
+    assert.equal(captured.length, 2);
+    assert.equal(captured[1].init.headers["X-ChargeLink-Event"], "charge_stopped");
   } finally {
     globalThis.fetch = origFetch;
   }

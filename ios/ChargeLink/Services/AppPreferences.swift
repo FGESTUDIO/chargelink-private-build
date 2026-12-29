@@ -235,10 +235,15 @@ final class AppPreferences: @unchecked Sendable {
         set { lock.withLock { defaults.set(newValue, forKey: Keys.fcmToken) } }
     }
 
+    var lastShortcutRunAtMs: Int64 {
+        get { lock.withLock { (defaults.object(forKey: Keys.lastShortcutRunAtMs) as? NSNumber)?.int64Value ?? 0 } }
+        set { lock.withLock { defaults.set(newValue, forKey: Keys.lastShortcutRunAtMs) } }
+    }
+
     func nextStatusRevision() -> Int64 {
         lock.withLock {
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            let prev = Int64(defaults.object(forKey: Keys.statusRevision) as? Int64 ?? 0)
+            let prev = (defaults.object(forKey: Keys.statusRevision) as? NSNumber)?.int64Value ?? 0
             let next = max(nowMs, prev + 1)
             defaults.set(next, forKey: Keys.statusRevision)
             return next
@@ -377,5 +382,6 @@ final class AppPreferences: @unchecked Sendable {
         static let quietHoursEnabled = "cl_quiet_hours_enabled"
         static let quietStartHour = "cl_quiet_start_hour"
         static let quietEndHour = "cl_quiet_end_hour"
+        static let lastShortcutRunAtMs = "cl_last_shortcut_run_at_ms"
     }
 }

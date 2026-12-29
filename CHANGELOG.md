@@ -2,6 +2,23 @@
 
 All notable changes to **ChargeLink** are documented in this file.
 
+## [3.2.0] - 2026-12-28
+
+**Bulletproof Reliability, Modular Architecture & Full Dual-Platform Parity** — upgrading every layer across Cloudflare Worker v4.1, Android (Kotlin/Compose), and iOS (SwiftUI) with live charging curves, in-app smart-plug webhook setup & 1-tap testing, adaptive Doze/watchdog resilience, quiet-hours notification channel isolation, and modular UI architecture.
+
+### Highlights
+- **Cloudflare Worker v4.1 Optimizations & Smart-Plug Webhook Diagnostics (`backend/src/worker.js`)**:
+  - Added authenticated `POST /v1/webhooks/test` endpoint (rate-limited, returns HTTP status + latency) and surfaced `webhookConfigured` on `GET /v1/rooms/:code` plus `webhookStatus` on `/v1/alerts`.
+  - Eliminated redundant KV writes when device state is unchanged, added eventual-consistency alert guards against stale KV reads, moved unplug webhooks onto `ctx.waitUntil(...)` for faster unplug responses, and hardened `deploy-existing.mjs` with automatic binding integrity checks.
+- **Android Core Reliability, Audio Discipline & In-App Webhook Deploy**:
+  - **Adaptive Doze & Watchdog Engine**: Extracted shared `BackgroundWakeRunner` (de-duplicating `WatchdogAlarmReceiver` and `ChargeLinkRecoveryWorker`), added `ACTION_DEVICE_IDLE_MODE_CHANGED` Doze-exit immediate reconciliation, concurrent `ACTION_WAKE_POLL`, runtime-adaptive watchdog intervals (`90s` near threshold, `3m` peer charging, `60s` error retry), exponential alert retry backoff (`15s → 30s → 60s`), and 2-attempt overheat cloud retry.
+  - **Notification & Audio Polish**: Added dedicated silent `charge_alerts_quiet_v1` channel for Night Quiet Hours, active voice-call chime guard (`MODE_IN_CALL` / `MODE_IN_COMMUNICATION` / `MODE_RINGTONE`), single-chime smart override (eliminating double audio with `AudioFocus` ducking), 4.5s `PARTIAL_WAKE_LOCK` alarm cue safety, and Settings diagnostics for Alarm volume `0` / Total-Silence DND + Readiness score pill (`X/4 Ready`).
+  - **Keystore, Networking & Privacy Hardening**: Cached `SecureSecretStore` AES-GCM reads in memory with safe locked-keystore error signaling, switched `BackendClient` to a shared pooled `OkHttpClient` (preventing socket/thread churn), excluded local diagnostic/widget prefs from Android Auto Backup, removed dead manifest flags, and migrated Gradle to Kotlin 2.x `compilerOptions`.
+  - **Modular Liquid Glass UI, Live Charging Curve & Material You**: Decomposed `LiquidGlass.kt` into focused components (`LiquidGlassSurface`, `LiquidGlassControls`, `LiquidGlassDock`, `EnergyRingHero` with precomputed 60-tick trig tables), added a native Compose Canvas **Live Charging Curve** sparkline (`ChargeCurveBuffer` + `ChargingCurveCard`), added optional Smart-Plug Webhook fields in One-Click Deploy & 1-tap **Test Smart-Plug Webhook** in Settings, enabled 0-peer alert testing when webhook is active, and added a Material You `<monochrome>` adaptive launcher icon.
+- **iOS SwiftUI Modular Refactor & 100% Feature Parity (`ios/ChargeLink/`)**:
+  - Decomposed monolithic `ContentView.swift` into `HomeTabView`, `DevicesTabView`, `SettingsTabView`, `ServerSetupSheet`, `ShortcutsGuideSheet`, and `OpenSourceLicenseSheet`.
+  - Added native `ChargeHistoryStore` (30-session local protection insights & Safe Streak), `ChargeCurveBuffer` + SwiftUI Canvas `LiveChargingCurveView`, `DiagnosticTimeline` (40-event secret-redacted log + 1-tap Copy Diagnostics), **4-Step End-to-End Alert Self-Test**, **Smart-Plug Webhook** badge & 1-tap test, live `mm:ss` pairing countdown with expiry recovery, 1-tap **Open Apple Shortcuts** launch + last-run indicator, inline **Open iOS Settings** CTA when notifications are blocked, QR server-switch confirmation alert, full-room QR invite guard, `FlowTagLayout` wrapping telemetry pills, 44pt touch targets, and expanded XCTest coverage.
+
 ## [3.1.0] - 2026-12-28
 
 **Live Power Telemetry, Smart-Plug Auto-Cutoff Webhooks & Full Dual-Platform Craft** — adding real-time charging wattage telemetry, signed Home Assistant / smart-plug auto-cutoff webhooks, a native Android Quick Settings Tile, and complete iOS SwiftUI feature & UX parity.

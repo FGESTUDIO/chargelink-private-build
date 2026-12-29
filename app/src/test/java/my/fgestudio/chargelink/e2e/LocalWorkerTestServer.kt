@@ -27,6 +27,7 @@ class LocalWorkerTestServer : AutoCloseable {
     @Volatile var legacyProtocolVersion: Int? = null
     @Volatile var failNextWithStatus: Int? = null
     @Volatile var failNextErrorCode: String? = null
+    @Volatile var webhookConfigured: Boolean = true
 
     private data class DeviceRecord(
         val id: String,
@@ -169,7 +170,7 @@ class LocalWorkerTestServer : AutoCloseable {
                         .put("protocolVersion", legacyProtocolVersion ?: 4)
                         .put("firebaseConfigured", false)
                         .put("accessKeyRequired", false)
-                        .put("webhookConfigured", true)
+                        .put("webhookConfigured", webhookConfigured)
                 }
                 method == "POST" && path == "/v1/rooms" -> {
                     val code = "TEST${(1000..9999).random()}"
@@ -312,7 +313,35 @@ class LocalWorkerTestServer : AutoCloseable {
                         .put("ok", true)
                         .put("sent", 0)
                         .put("queuedForPoll", peerCount)
-                        .put("reason", "no_registered_targets")
+                        .put("webhookDelivered", webhookConfigured)
+                        .put("webhookStatus", if (webhookConfigured) "delivered" else "unconfigured")
+                        .put("reason", if (peerCount == 0 && webhookConfigured) JSONObject.NULL else "no_registered_targets")
+                }
+                method == "POST" && path == "/v1/webhooks/test" -> {
+                    val code = body.getString("roomCode")
+                    val devId = body.getString("deviceId")
+                    val room = rooms[code] ?: return 401 to JSONObject().put("code", "UNAUTHORIZED")
+                    room.devices[devId]?.takeIf { it.token == token }
+                        ?: return 401 to JSONObject().put("code", "UNAUTHORIZED")
+                    if (!webhookConfigured) {
+                        200 to JSONObject()
+                            .put("ok", true)
+                            .put("configured", false)
+                            .put("delivered", false)
+                            .put("webhookStatus", "unconfigured")
+                            .put("status", JSONObject.NULL)
+                            .put("error", JSONObject.NULL)
+                            .put("latencyMs", 0)
+                    } else {
+                        200 to JSONObject()
+                            .put("ok", true)
+                            .put("configured", true)
+                            .put("delivered", true)
+                            .put("webhookStatus", "delivered")
+                            .put("status", 204)
+                            .put("error", JSONObject.NULL)
+                            .put("latencyMs", 42)
+                    }
                 }
                 method == "GET" && path.startsWith("/v1/rooms/") -> {
                     val code = path.removePrefix("/v1/rooms/")
@@ -348,6 +377,7 @@ class LocalWorkerTestServer : AutoCloseable {
                         .put("maxDevices", 5)
                         .put("protocolVersion", legacy ?: 4)
                         .put("pairLocked", room.pairLocked)
+                        .put("webhookConfigured", webhookConfigured)
 
                     if (legacy == null) {
                         resp.put("serverNow", serverNowMs)

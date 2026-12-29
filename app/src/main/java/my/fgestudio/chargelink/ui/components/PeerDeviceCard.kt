@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.RemoteDevice
+import my.fgestudio.chargelink.ui.format.TelemetryFormatters
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 
 fun deviceIconVector(iconKey: String): ImageVector = when (iconKey) {
@@ -60,6 +61,7 @@ fun PeerDeviceItem(
     device: RemoteDevice,
     nowMs: Long,
     modifier: Modifier = Modifier,
+    overheatThresholdC: Int = 42,
     onRemove: (() -> Unit)? = null,
 ) {
     val glass = LocalGlassPalette.current
@@ -176,16 +178,15 @@ fun PeerDeviceItem(
             )
 
             if (onRemove != null) {
-                Spacer(Modifier.width(2.dp))
                 IconButton(
                     onClick = onRemove,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PersonRemove,
                         contentDescription = stringResource(R.string.device_remove_cd),
                         tint = glass.danger.copy(alpha = 0.85f),
-                        modifier = Modifier.size(17.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -203,7 +204,7 @@ fun PeerDeviceItem(
             !my.fgestudio.chargelink.BuildConfig.FIREBASE_CONFIGURED -> stringResource(R.string.device_direct_offline)
             else -> stringResource(R.string.device_push_pending)
         }
-        val isHot = device.temperatureC != null && device.temperatureC >= 42.0f
+        val isHot = device.temperatureC != null && device.temperatureC >= overheatThresholdC.toFloat()
         val showPower = device.charging && device.powerWatts != null && device.powerWatts >= 1.0f
         val showEta = device.charging && !reached && device.etaMinutes != null && device.etaMinutes > 0
         val showTemp = device.temperatureC != null && device.temperatureC in 10f..90f
@@ -248,7 +249,7 @@ fun PeerDeviceItem(
             ) {
                 if (showPower) {
                     Text(
-                        text = String.format(java.util.Locale.US, "%.1fW", device.powerWatts!!),
+                        text = TelemetryFormatters.formatWatts(device.powerWatts!!),
                         color = glass.accent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -273,7 +274,7 @@ fun PeerDeviceItem(
                     )
                 }
                 if (showTemp) {
-                    val tempStr = String.format(java.util.Locale.US, "%.1f°C", device.temperatureC!!)
+                    val tempStr = TelemetryFormatters.formatTemperature(device.temperatureC!!)
                     Text(
                         text = if (isHot) stringResource(R.string.peer_temp_hot, tempStr) else tempStr,
                         color = if (isHot) glass.danger else glass.inkSecondary,

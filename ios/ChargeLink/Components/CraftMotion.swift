@@ -30,6 +30,11 @@ enum CraftMotion {
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.impactOccurred()
     }
+
+    static func selection() {
+        let generator = UISelectionFeedbackGenerator()
+        generator.selectionChanged()
+    }
 }
 
 /// Tactile press-scale button style matching Android `liquidPressable` (0.97 scale + light haptic).

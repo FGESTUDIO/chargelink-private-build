@@ -14,7 +14,16 @@ import my.fgestudio.chargelink.data.PushTokenRegistrar
 import my.fgestudio.chargelink.monitor.MonitorRuntime
 
 class ChargeMessagingService : FirebaseMessagingService() {
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
+        registerTokenSync(token)
+    }
+
+    override fun onRegistered(token: String) {
+        registerTokenSync(token)
+    }
+
+    private fun registerTokenSync(token: String) {
         runBlocking(Dispatchers.IO) {
             withTimeoutOrNull(8_000L) {
                 PushTokenRegistrar.registerSuspend(this@ChargeMessagingService, token)

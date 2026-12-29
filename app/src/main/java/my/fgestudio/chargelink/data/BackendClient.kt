@@ -2,20 +2,26 @@ package my.fgestudio.chargelink.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.EOFException
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.ProtocolException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 
 class BackendClient internal constructor(
@@ -226,6 +232,10 @@ class BackendClient internal constructor(
             queuedForPoll = json.optInt("queuedForPoll", 0),
             duplicate = json.optBoolean("duplicate", false),
             reason = json.optString("reason").takeIf { it.isNotBlank() },
+            webhookDelivered = json.optBoolean("webhookDelivered", false),
+            webhookStatus = json.optString("webhookStatus").ifBlank {
+                if (json.optBoolean("webhookDelivered", false)) "delivered" else "unconfigured"
+            },
         )
     }
 
@@ -262,6 +272,39 @@ class BackendClient internal constructor(
             queuedForPoll = json.optInt("queuedForPoll", 0),
             duplicate = json.optBoolean("duplicate", false),
             reason = json.optString("reason").takeIf { it.isNotBlank() },
+            webhookDelivered = json.optBoolean("webhookDelivered", false),
+            webhookStatus = json.optString("webhookStatus").ifBlank {
+                if (json.optBoolean("webhookDelivered", false)) "delivered" else "unconfigured"
+            },
+        )
+    }
+
+    suspend fun testWebhook(
+        preferences: DeviceSessionStore,
+        battery: BatterySnapshot? = null,
+    ): ApiResult<WebhookTestResult> = executeRequest(
+        method = "POST",
+        path = "/v1/webhooks/test",
+        body = JSONObject()
+            .put("roomCode", preferences.roomCode)
+            .put("deviceId", preferences.deviceId)
+            .put("deviceName", preferences.deviceName)
+            .put("threshold", preferences.threshold)
+            .apply {
+                battery?.let { put("batteryLevel", it.level) }
+            },
+        token = preferences.authToken,
+        requireJsonObject = true,
+    ) { json ->
+        WebhookTestResult(
+            configured = json.optBoolean("configured", false),
+            delivered = json.optBoolean("delivered", false),
+            webhookStatus = json.optString("webhookStatus").ifBlank {
+                if (json.optBoolean("delivered", false)) "delivered" else "unconfigured"
+            },
+            httpStatus = if (json.has("status") && !json.isNull("status")) json.optInt("status") else null,
+            error = json.optString("error").takeIf { it.isNotBlank() && it != "null" },
+            latencyMs = json.optLong("latencyMs", 0L).coerceAtLeast(0L),
         )
     }
 
@@ -283,7 +326,7 @@ class BackendClient internal constructor(
 
     suspend fun roomStatus(preferences: DeviceSessionStore): ApiResult<RoomStatus> {
         val room = preferences.roomCode ?: return ApiResult.Error("Device is not paired", code = "NOT_PAIRED")
-        val token = preferences.authToken ?: return ApiResult.Error("Device is not paired", code = "NOT_PAIRED")
+        val token = preferences.authToken ?: return ApiResult.Error("Credential temporarily unavailable", code = "KEYSTORE_UNAVAILABLE")
         val encodedRoom = URLEncoder.encode(room, "UTF-8").replace("+", "%20")
         return executeRequest(
             method = "GET",
@@ -374,6 +417,7 @@ class BackendClient internal constructor(
                 pairLocked = json.optBoolean("pairLocked", false),
                 // Default to 0L so legacy Workers omitting serverNow do not compare local clock against server lastSeen.
                 serverNow = json.optLong("serverNow", 0L),
+                webhookConfigured = json.optBoolean("webhookConfigured", false),
             )
         }
     }
@@ -407,49 +451,101 @@ class BackendClient internal constructor(
         transform: (JSONObject) -> T,
     ): ApiResult<T> = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext ApiResult.Error("Server URL is not configured", code = "NOT_CONFIGURED")
-        var connection: HttpURLConnection? = null
-        try {
-            suspendCancellableCoroutine<ApiResult<T>> { cont ->
-                val result: ApiResult<T> = runCatching {
-                    val targetUrl = URL("$normalizedBaseUrl$path")
-                    if (!allowLoopbackForTest && !resolvesToPublicIp(targetUrl.host, requestTimeoutMs.toLong())) {
-                        return@runCatching ApiResult.Error("Blocked private/loopback server host", code = "UNSAFE_SERVER_URL")
-                    }
-                    val safeToken = token?.let(::sanitizeHeaderToken)?.takeIf { it.isNotEmpty() }
-                    val safeAccessKey = sanitizeHeaderToken(accessKey)
-                    val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
-                        requestMethod = method
-                        instanceFollowRedirects = false
-                        useCaches = false
-                        connectTimeout = requestTimeoutMs
-                        readTimeout = requestTimeoutMs
-                        setRequestProperty("Cache-Control", "no-cache")
-                        safeToken?.let { setRequestProperty("Authorization", "Bearer $it") }
-                        if (includeAccessKey && safeAccessKey.isNotEmpty()) {
-                            setRequestProperty("X-Access-Key", safeAccessKey)
-                        }
-                        if (body != null) {
-                            doOutput = true
-                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                        }
-                    }
-                    connection = conn
-                    cont.invokeOnCancellation { runCatching { conn.disconnect() } }
-                    if (body != null) {
-                        conn.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(body.toString()) }
-                    }
-                    readResponse(conn, requireJsonObject, transform)
-                }.getOrElse { err ->
-                    if (err is CancellationException) throw err
-                    ApiResult.Error(err.userMessage(), code = "NETWORK_ERROR")
-                }
-                if (cont.isActive) cont.resume(result)
+        val payloadBytes = body?.toString()?.toByteArray(Charsets.UTF_8)
+        // Perform 1 fast retry with "Connection: close" when Doze leaves a stale keep-alive socket.
+        for (attempt in 0..1) {
+            val outcome = executeSingleAttempt(
+                method = method,
+                path = path,
+                payloadBytes = payloadBytes,
+                token = token,
+                includeAccessKey = includeAccessKey,
+                requireJsonObject = requireJsonObject,
+                forceClose = attempt > 0,
+                transform = transform,
+            )
+            if (outcome.retryable && attempt == 0) {
+                delay(250L)
+                continue
             }
-        } catch (e: CancellationException) {
-            throw e
-        } finally {
-            runCatching { connection?.disconnect() }
+            return@withContext outcome.result
         }
+        ApiResult.Error("Network request failed", code = "NETWORK_ERROR")
+    }
+
+    private data class AttemptOutcome<T>(
+        val result: ApiResult<T>,
+        val retryable: Boolean = false,
+    )
+
+    private suspend fun <T> executeSingleAttempt(
+        method: String,
+        path: String,
+        payloadBytes: ByteArray?,
+        token: String?,
+        includeAccessKey: Boolean,
+        requireJsonObject: Boolean,
+        forceClose: Boolean,
+        transform: (JSONObject) -> T,
+    ): AttemptOutcome<T> = suspendCancellableCoroutine { cont ->
+        var connection: HttpURLConnection? = null
+        var dnsFuture: java.util.concurrent.Future<Array<InetAddress>>? = null
+        cont.invokeOnCancellation {
+            dnsFuture?.cancel(true)
+            val connToClose = connection
+            if (connToClose != null) {
+                // Always disconnect off the cancelling thread (which is often Main/UI) so Android never
+                // throws NetworkOnMainThreadException and leaves the socket hung.
+                disconnectExecutor.execute { runCatching { connToClose.disconnect() } }
+            }
+        }
+        val outcome: AttemptOutcome<T> = try {
+            val targetUrl = URL("$normalizedBaseUrl$path")
+            if (!allowLoopbackForTest && !resolvesToPublicIp(targetUrl.host, requestTimeoutMs.toLong()) { dnsFuture = it }) {
+                AttemptOutcome(ApiResult.Error("Blocked private/loopback server host", code = "UNSAFE_SERVER_URL"))
+            } else {
+                val safeToken = token?.let(::sanitizeHeaderToken)?.takeIf { it.isNotEmpty() }
+                val safeAccessKey = sanitizeHeaderToken(accessKey)
+                val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = method
+                    instanceFollowRedirects = false
+                    useCaches = false
+                    connectTimeout = requestTimeoutMs
+                    readTimeout = requestTimeoutMs
+                    setRequestProperty("Cache-Control", "no-cache")
+                    if (forceClose) {
+                        setRequestProperty("Connection", "close")
+                    }
+                    safeToken?.let { setRequestProperty("Authorization", "Bearer $it") }
+                    if (includeAccessKey && safeAccessKey.isNotEmpty()) {
+                        setRequestProperty("X-Access-Key", safeAccessKey)
+                    }
+                    if (payloadBytes != null) {
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    }
+                }
+                connection = conn
+                if (!cont.isActive) {
+                    disconnectExecutor.execute { runCatching { conn.disconnect() } }
+                    AttemptOutcome(ApiResult.Error("Cancelled", code = "CANCELLED"))
+                } else {
+                    if (payloadBytes != null) {
+                        conn.outputStream.use { it.write(payloadBytes) }
+                    }
+                    AttemptOutcome(readResponse(conn, requireJsonObject, transform))
+                }
+            }
+        } catch (err: Throwable) {
+            if (err is CancellationException) throw err
+            connection?.let { c -> disconnectExecutor.execute { runCatching { c.disconnect() } } }
+            val staleKeepAlive = err is EOFException || err is SocketException || err is ProtocolException
+            AttemptOutcome(
+                result = ApiResult.Error(err.userMessage(), code = "NETWORK_ERROR"),
+                retryable = staleKeepAlive && cont.isActive,
+            )
+        }
+        if (cont.isActive) cont.resume(outcome)
     }
 
     private fun <T> readResponse(
@@ -480,7 +576,10 @@ class BackendClient internal constructor(
 
     private fun Throwable.userMessage(): String = when (this) {
         is SocketTimeoutException, is TimeoutException -> "Connection timed out"
-        is java.net.UnknownHostException -> "Cannot reach server"
+        is java.net.UnknownHostException -> "Cannot reach server (DNS)"
+        is SSLException -> "TLS handshake failed"
+        is ConnectException -> "Connection refused"
+        is EOFException, is SocketException, is ProtocolException -> "Connection reset"
         is IllegalArgumentException -> "Invalid request configuration"
         else -> "Network request failed"
     }
@@ -488,11 +587,16 @@ class BackendClient internal constructor(
     private fun sanitizeHeaderToken(raw: String): String =
         raw.trim().filter { ch -> ch.code in 0x20..0x7E }
 
-    private fun resolvesToPublicIp(host: String, timeoutMs: Long): Boolean {
+    private fun resolvesToPublicIp(
+        host: String,
+        timeoutMs: Long,
+        onFuture: (java.util.concurrent.Future<Array<InetAddress>>) -> Unit = {},
+    ): Boolean {
         val future = dnsExecutor.submit<Array<InetAddress>> { InetAddress.getAllByName(host) }
+        onFuture(future)
         val addresses = try {
             future.get(timeoutMs.coerceIn(2_000L, 6_000L), TimeUnit.MILLISECONDS)
-        } catch (e: TimeoutException) {
+        } catch (_: TimeoutException) {
             future.cancel(true)
             throw SocketTimeoutException("DNS lookup timed out")
         } catch (e: java.util.concurrent.ExecutionException) {
@@ -524,7 +628,7 @@ class BackendClient internal constructor(
         if (addr is Inet4Address && bytes.size == 4) {
             val b0 = bytes[0].toInt() and 0xFF
             val b1 = bytes[1].toInt() and 0xFF
-            if (b0 == 0 || b0 == 10 || b0 == 127) return true
+            if (b0 == 0 || b0 == 10 || b0 == 127 || b0 >= 224) return true
             if (b0 == 169 && b1 == 254) return true
             if (b0 == 172 && b1 in 16..31) return true
             if (b0 == 192 && b1 == 168) return true
@@ -549,8 +653,11 @@ class BackendClient internal constructor(
     }
 
     companion object {
-        private val dnsExecutor = Executors.newCachedThreadPool { runnable ->
+        private val dnsExecutor = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "ChargeLink-DNS").apply { isDaemon = true }
+        }
+        private val disconnectExecutor = Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "ChargeLink-Close").apply { isDaemon = true }
         }
 
         fun from(preferences: AppPreferences, requestTimeoutMs: Int = 8_000): BackendClient = BackendClient(

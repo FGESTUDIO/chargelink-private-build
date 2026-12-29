@@ -63,6 +63,7 @@ data class RoomStatus(
     val pairingExpiresAt: Long = 0L,
     val pairLocked: Boolean = false,
     val serverNow: Long = 0L,
+    val webhookConfigured: Boolean = false,
 )
 
 enum class ChargeSource {
@@ -87,6 +88,17 @@ data class AlertResult(
     val queuedForPoll: Int = 0,
     val duplicate: Boolean,
     val reason: String?,
+    val webhookDelivered: Boolean = false,
+    val webhookStatus: String = "unconfigured",
+)
+
+data class WebhookTestResult(
+    val configured: Boolean,
+    val delivered: Boolean,
+    val webhookStatus: String,
+    val httpStatus: Int? = null,
+    val error: String? = null,
+    val latencyMs: Long = 0L,
 )
 
 data class StatusRefreshResult(

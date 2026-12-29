@@ -1,6 +1,5 @@
 package my.fgestudio.chargelink.ui.screens
 
-import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +57,7 @@ import my.fgestudio.chargelink.ui.components.LiquidGlassDialog
 import my.fgestudio.chargelink.ui.components.glassOutlinedTextFieldColors
 import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.localizeApiError
+import my.fgestudio.chargelink.ui.readClipboardText
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 
 @Composable
@@ -163,13 +163,7 @@ fun ServerSetupDialog(
             trailingIcon = {
                 IconButton(
                     onClick = {
-                        val cm = context.getSystemService(ClipboardManager::class.java)
-                        val clip = cm?.primaryClip
-                        val pasted = if (clip != null && clip.itemCount > 0) {
-                            clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
-                        } else {
-                            ""
-                        }
+                        val pasted = readClipboardText(context)
                         if (pasted.isNotEmpty()) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             urlInput = pasted
@@ -237,6 +231,14 @@ fun ServerSetupDialog(
                         color = if (h.firebaseConfigured) glass.accent else glass.warning,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
+                    )
+                }
+                if (h.webhookConfigured) {
+                    Text(
+                        text = stringResource(R.string.server_test_webhook_active),
+                        color = glass.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
                 if (!h.firebaseConfigured) {

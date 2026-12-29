@@ -19,6 +19,7 @@ const RATE_LIMIT_MAX_PAIRING_FAIL = 20;
 const RATE_LIMIT_MAX_AUTH_FAIL = 30;
 const RATE_LIMIT_MAX_WRITES = 60;
 const RATE_LIMIT_MAX_READS = 120;
+const RATE_LIMIT_MAX_WEBHOOK_TEST = 10;
 const MAX_RATE_BUCKETS = 1000;
 const FETCH_TIMEOUT_MS = 10_000;
 const WEBHOOK_TIMEOUT_MS = 4_000;
@@ -27,7 +28,7 @@ let cachedGoogleToken = null;
 const rateBuckets = new Map();
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
       if (request.method === "OPTIONS") {
         return new Response(null, {
@@ -61,25 +62,28 @@ export default {
         return await getRoom(request, env, url.pathname.slice("/v1/rooms/".length));
       }
       if (request.method === "POST" && url.pathname === "/v1/devices/update") {
-        return await updateDevice(request, env);
+        return await updateDevice(request, env, ctx);
       }
       if (request.method === "POST" && url.pathname === "/v1/devices/push-token") {
         return await registerPushToken(request, env);
       }
       if (request.method === "POST" && url.pathname === "/v1/devices/leave") {
-        return await leaveRoom(request, env);
+        return await leaveRoom(request, env, ctx);
       }
       if (request.method === "POST" && url.pathname === "/v1/devices/remove") {
-        return await removeDevice(request, env);
+        return await removeDevice(request, env, ctx);
       }
       if (request.method === "POST" && url.pathname === "/v1/alerts") {
         return await sendAlert(request, env);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/webhooks/test") {
+        return await testWebhook(request, env);
       }
       if (request.method === "POST" && url.pathname === "/v1/status-requests") {
         return await requestStatusRefresh(request, env);
       }
       if (request.method === "POST" && url.pathname === "/v1/shortcuts/battery") {
-        return await handleShortcutBattery(request, env);
+        return await handleShortcutBattery(request, env, ctx);
       }
 
       return json({ error: "Endpoint not found", code: "NOT_FOUND" }, 404);
@@ -87,12 +91,16 @@ export default {
       if (!error?.status) {
         console.error({ event: "unhandled_worker_error", message: error?.message });
       }
+      const extraHeaders = error?.retryAfterSec
+        ? { "Retry-After": String(error.retryAfterSec) }
+        : undefined;
       return json(
         {
           error: error?.status ? error.message : "Unexpected server error",
           code: error?.code || "INTERNAL_ERROR",
         },
         error?.status || 500,
+        extraHeaders,
       );
     }
   },
@@ -310,6 +318,14 @@ async function getRoom(request, env, rawCode) {
 
   const entries = await Promise.all(
     Object.values(room.devices).map(async (device) => {
+      if (device.id === caller.id) {
+        // Skip all 3 alert KV reads for the caller itself (never emitted to self — saves 30–50% KV reads).
+        const [state, push] = await Promise.all([
+          loadDeviceState(env, code, device),
+          loadPushRegistration(env, code, device),
+        ]);
+        return { device, state, push, thresholdAlert: null, overheatAlert: null, testAlert: null };
+      }
       const [state, push, thresholdAlert, overheatAlert, testAlert] = await Promise.all([
         loadDeviceState(env, code, device),
         loadPushRegistration(env, code, device),
@@ -331,51 +347,78 @@ async function getRoom(request, env, rawCode) {
   for (const { device, state, thresholdAlert, overheatAlert, testAlert } of entries) {
     if (device.id === caller.id) continue;
 
-    // 1. Threshold charging alert (prefer dedicated alertKey, fall back to legacy state.activeAlert during hot upgrade)
+    // 1. Threshold charging alert (prefer dedicated alertKey, fall back to legacy state.activeAlert during hot upgrade).
+    // Guard against Cloudflare KV edge-cache eventual consistency: if the alert's observedAt is strictly newer than
+    // a stale cached state (e.g. state still showing 94% or idle), verify the session wasn't stopped instead of dropping it.
     const liveThresholdAlert = thresholdAlert || (!state.activeAlert?.testAlert ? state.activeAlert : null);
     if (liveThresholdAlert && typeof liveThresholdAlert.eventId === "string") {
       const ageMs = now - (liveThresholdAlert.createdAt || 0);
-      const sessionMatches = !liveThresholdAlert.sessionId || !state.sessionId || liveThresholdAlert.sessionId === state.sessionId;
-      if (
-        ageMs <= ALERT_TTL_SECONDS * 1000 &&
-        state.charging &&
-        (state.batteryLevel ?? 0) >= (state.threshold ?? 95) &&
-        sessionMatches
-      ) {
-        activeAlerts.push({
-          eventId: liveThresholdAlert.eventId,
-          sourceDeviceId: device.id,
-          sourceDeviceName: liveThresholdAlert.sourceDeviceName || state.name,
-          batteryLevel: Math.max(liveThresholdAlert.batteryLevel ?? 0, state.batteryLevel ?? 0),
-          threshold: state.threshold ?? liveThresholdAlert.threshold ?? 95,
-          sessionId: liveThresholdAlert.sessionId || state.sessionId || "",
-          observedAt: Math.max(liveThresholdAlert.observedAt || 0, state.observedAt || 0),
-          testAlert: false,
-          alertKind: "threshold",
-          temperatureC: typeof state.temperatureC === "number" ? state.temperatureC : null,
-          createdAt: liveThresholdAlert.createdAt || 0,
-        });
+      if (ageMs <= ALERT_TTL_SECONDS * 1000) {
+        const sessionMatches = !liveThresholdAlert.sessionId || !state.sessionId || liveThresholdAlert.sessionId === state.sessionId;
+        const alertStrictlyNewer = (liveThresholdAlert.observedAt || 0) > (state.observedAt || 0);
+        let eligible = state.charging &&
+          (state.batteryLevel ?? 0) >= (state.threshold ?? 95) &&
+          sessionMatches;
+        if (!eligible && alertStrictlyNewer) {
+          const stopped = liveThresholdAlert.sessionId
+            ? Boolean(await env.CHARGE_ROOMS.get(stopKey(code, device.id, liveThresholdAlert.sessionId)))
+            : false;
+          eligible = !stopped;
+        }
+        if (eligible) {
+          activeAlerts.push({
+            eventId: liveThresholdAlert.eventId,
+            sourceDeviceId: device.id,
+            sourceDeviceName: liveThresholdAlert.sourceDeviceName || state.name,
+            batteryLevel: alertStrictlyNewer
+              ? (liveThresholdAlert.batteryLevel ?? state.batteryLevel ?? 0)
+              : Math.max(liveThresholdAlert.batteryLevel ?? 0, state.batteryLevel ?? 0),
+            threshold: alertStrictlyNewer
+              ? (liveThresholdAlert.threshold ?? state.threshold ?? 95)
+              : (state.threshold ?? liveThresholdAlert.threshold ?? 95),
+            sessionId: liveThresholdAlert.sessionId || state.sessionId || "",
+            observedAt: Math.max(liveThresholdAlert.observedAt || 0, state.observedAt || 0),
+            testAlert: false,
+            alertKind: "threshold",
+            temperatureC: typeof liveThresholdAlert.temperatureC === "number"
+              ? liveThresholdAlert.temperatureC
+              : (typeof state.temperatureC === "number" ? state.temperatureC : null),
+            createdAt: liveThresholdAlert.createdAt || 0,
+          });
+        }
       }
     }
 
     // 2. Thermal overheat alert (dedicated overheatAlertKey, active while charging for 5 minutes)
     if (overheatAlert && typeof overheatAlert.eventId === "string") {
       const ageMs = now - (overheatAlert.createdAt || 0);
-      const sessionMatches = !overheatAlert.sessionId || !state.sessionId || overheatAlert.sessionId === state.sessionId;
-      if (ageMs <= OVERHEAT_ALERT_TTL_SECONDS * 1000 && state.charging && sessionMatches) {
-        activeAlerts.push({
-          eventId: overheatAlert.eventId,
-          sourceDeviceId: device.id,
-          sourceDeviceName: overheatAlert.sourceDeviceName || state.name,
-          batteryLevel: state.batteryLevel ?? overheatAlert.batteryLevel ?? 0,
-          threshold: state.threshold ?? overheatAlert.threshold ?? 95,
-          sessionId: overheatAlert.sessionId || state.sessionId || "",
-          observedAt: Math.max(overheatAlert.observedAt || 0, state.observedAt || 0),
-          testAlert: false,
-          alertKind: "overheat",
-          temperatureC: typeof overheatAlert.temperatureC === "number" ? overheatAlert.temperatureC : (state.temperatureC ?? null),
-          createdAt: overheatAlert.createdAt || 0,
-        });
+      if (ageMs <= OVERHEAT_ALERT_TTL_SECONDS * 1000) {
+        const sessionMatches = !overheatAlert.sessionId || !state.sessionId || overheatAlert.sessionId === state.sessionId;
+        const alertStrictlyNewer = (overheatAlert.observedAt || 0) > (state.observedAt || 0);
+        let eligible = state.charging && sessionMatches;
+        if (!eligible && alertStrictlyNewer) {
+          const stopped = overheatAlert.sessionId
+            ? Boolean(await env.CHARGE_ROOMS.get(stopKey(code, device.id, overheatAlert.sessionId)))
+            : false;
+          eligible = !stopped;
+        }
+        if (eligible) {
+          activeAlerts.push({
+            eventId: overheatAlert.eventId,
+            sourceDeviceId: device.id,
+            sourceDeviceName: overheatAlert.sourceDeviceName || state.name,
+            batteryLevel: alertStrictlyNewer
+              ? (overheatAlert.batteryLevel ?? state.batteryLevel ?? 0)
+              : (state.batteryLevel ?? overheatAlert.batteryLevel ?? 0),
+            threshold: state.threshold ?? overheatAlert.threshold ?? 95,
+            sessionId: overheatAlert.sessionId || state.sessionId || "",
+            observedAt: Math.max(overheatAlert.observedAt || 0, state.observedAt || 0),
+            testAlert: false,
+            alertKind: "overheat",
+            temperatureC: typeof overheatAlert.temperatureC === "number" ? overheatAlert.temperatureC : (state.temperatureC ?? null),
+            createdAt: overheatAlert.createdAt || 0,
+          });
+        }
       }
     }
 
@@ -409,11 +452,12 @@ async function getRoom(request, env, rawCode) {
     protocolVersion: PROTOCOL_VERSION,
     pairingExpiresAt: room.pairingExpiresAt || 0,
     pairLocked: Boolean(room.pairLocked),
+    webhookConfigured: Boolean(resolveWebhookUrl(env)),
     serverNow: now,
   });
 }
 
-async function updateDevice(request, env) {
+async function updateDevice(request, env, ctx) {
   const bearerToken = requireBearerToken(request);
   const body = await readJson(request);
   const code = normalizeRoomCode(body.roomCode);
@@ -488,19 +532,28 @@ async function updateDevice(request, env) {
       nextState.etaMinutes = null;
       nextState.powerWatts = null;
       nextState.activeAlert = null;
-      shouldDeleteThresholdAlert = true;
-      shouldDeleteOverheatAlert = true;
-    } else if (nextState.batteryLevel < nextState.threshold) {
-      nextState.activeAlert = null;
-      shouldDeleteThresholdAlert = true;
-    } else if (
-      nextState.sessionId &&
-      previous.sessionId &&
-      nextState.sessionId !== previous.sessionId
-    ) {
-      nextState.activeAlert = null;
-      shouldDeleteThresholdAlert = true;
-      shouldDeleteOverheatAlert = true;
+      // Avoid 2x wasted KV delete writes when the device was already idle with no active alert keys.
+      shouldDeleteThresholdAlert = previous.hasThresholdAlert !== false || previous.charging || stopped.size > 0 || currentStop;
+      shouldDeleteOverheatAlert = previous.hasOverheatAlert !== false || previous.charging || stopped.size > 0 || currentStop;
+      nextState.hasThresholdAlert = false;
+      nextState.hasOverheatAlert = false;
+    } else {
+      if (nextState.batteryLevel < nextState.threshold) {
+        nextState.activeAlert = null;
+        shouldDeleteThresholdAlert = previous.hasThresholdAlert !== false;
+        nextState.hasThresholdAlert = false;
+      }
+      if (
+        nextState.sessionId &&
+        previous.sessionId &&
+        nextState.sessionId !== previous.sessionId
+      ) {
+        nextState.activeAlert = null;
+        shouldDeleteThresholdAlert = true;
+        shouldDeleteOverheatAlert = true;
+        nextState.hasThresholdAlert = false;
+        nextState.hasOverheatAlert = false;
+      }
     }
     if (typeof body.protocolVersion === "number" && body.protocolVersion >= 2) {
       nextState.protocolVersion = Math.min(PROTOCOL_VERSION, Math.floor(body.protocolVersion));
@@ -532,22 +585,21 @@ async function updateDevice(request, env) {
       ),
     ];
     if (shouldFireStopWebhook) {
-      tasks.push(
-        dispatchAlertWebhook(env, {
-          event: "charge_stopped",
-          roomCode: room.code,
-          deviceId: device.id,
-          deviceName,
-          platform,
-          batteryLevel: nextState?.batteryLevel ?? previous.batteryLevel ?? 0,
-          threshold: nextState?.threshold ?? previous.threshold ?? 95,
-          charging: false,
-          temperatureC: nextState?.temperatureC ?? previous.temperatureC ?? null,
-          powerWatts: null,
-          sessionId: stopList[0] || null,
-          eventId: `stop-${device.id}-${observedAt}`,
-        }),
-      );
+      const bgWebhook = scheduleBackgroundWebhook(ctx, env, {
+        event: "charge_stopped",
+        roomCode: room.code,
+        deviceId: device.id,
+        deviceName,
+        platform,
+        batteryLevel: nextState?.batteryLevel ?? previous.batteryLevel ?? 0,
+        threshold: nextState?.threshold ?? previous.threshold ?? 95,
+        charging: false,
+        temperatureC: nextState?.temperatureC ?? previous.temperatureC ?? null,
+        powerWatts: null,
+        sessionId: stopList[0] || null,
+        eventId: `stop-${device.id}-${observedAt}`,
+      });
+      if (bgWebhook) tasks.push(bgWebhook);
     }
     const [stopResults] = await Promise.all(tasks);
     const allFailed = stopResults.every((r) => r.status === "rejected");
@@ -563,7 +615,7 @@ async function updateDevice(request, env) {
 /**
  * One-step Apple Shortcuts Personal Automation endpoint for iOS lock-screen triggers.
  */
-async function handleShortcutBattery(request, env) {
+async function handleShortcutBattery(request, env, ctx) {
   const bearerToken = requireBearerToken(request);
   const body = await readJson(request);
   const code = normalizeRoomCode(body.roomCode);
@@ -597,36 +649,7 @@ async function handleShortcutBattery(request, env) {
   if (!charging) {
     const stoppedId = submittedSession || previous.sessionId;
     const shouldNotify = previous.charging || Boolean(stoppedId);
-    if (stoppedId) {
-      await env.CHARGE_ROOMS.put(stopKey(code, device.id, stoppedId), "1", { expirationTtl: EVENT_TTL_SECONDS });
-    }
-    let stopSent = 0;
-    if (shouldNotify) {
-      [stopSent] = await Promise.all([
-        notifyPeers(env, room, device.id, {
-          type: "charge_stopped",
-          roomCode: code,
-          sourceDeviceId: device.id,
-          sessionId: stoppedId || "",
-          observedAt: String(observedAt),
-        }),
-        dispatchAlertWebhook(env, {
-          event: "charge_stopped",
-          roomCode: code,
-          deviceId: device.id,
-          deviceName: name,
-          platform: previous.platform || "ios",
-          batteryLevel: level,
-          threshold,
-          charging: false,
-          temperatureC: previous.temperatureC ?? null,
-          powerWatts: null,
-          sessionId: stoppedId || null,
-          eventId: `stop-shortcut-${device.id}-${observedAt}`,
-        }),
-      ]);
-    }
-    await Promise.all([
+    const persistTasks = [
       saveDeviceState(env, code, {
         ...previous,
         name,
@@ -638,12 +661,54 @@ async function handleShortcutBattery(request, env) {
         etaMinutes: null,
         powerWatts: null,
         activeAlert: null,
+        hasThresholdAlert: false,
+        hasOverheatAlert: false,
         observedAt,
         lastSeen: now,
       }),
-      env.CHARGE_ROOMS.delete(alertKey(code, device.id)),
-      env.CHARGE_ROOMS.delete(overheatAlertKey(code, device.id)),
-    ]);
+    ];
+    if (stoppedId) {
+      persistTasks.push(
+        env.CHARGE_ROOMS.put(stopKey(code, device.id, stoppedId), "1", { expirationTtl: EVENT_TTL_SECONDS }),
+      );
+    }
+    if (previous.hasThresholdAlert !== false || previous.charging || stoppedId) {
+      persistTasks.push(env.CHARGE_ROOMS.delete(alertKey(code, device.id)));
+    }
+    if (previous.hasOverheatAlert !== false || previous.charging || stoppedId) {
+      persistTasks.push(env.CHARGE_ROOMS.delete(overheatAlertKey(code, device.id)));
+    }
+    // Persist unplugged state & delete alert keys BEFORE FCM stop pushes so FCM failures never leave peers ringing.
+    await Promise.all(persistTasks);
+
+    let stopSent = 0;
+    if (shouldNotify) {
+      const notifyTasks = [
+        notifyPeers(env, room, device.id, {
+          type: "charge_stopped",
+          roomCode: code,
+          sourceDeviceId: device.id,
+          sessionId: stoppedId || "",
+          observedAt: String(observedAt),
+        }),
+      ];
+      const bgWebhook = scheduleBackgroundWebhook(ctx, env, {
+        event: "charge_stopped",
+        roomCode: code,
+        deviceId: device.id,
+        deviceName: name,
+        platform: previous.platform || "ios",
+        batteryLevel: level,
+        threshold,
+        charging: false,
+        temperatureC: previous.temperatureC ?? null,
+        powerWatts: null,
+        sessionId: stoppedId || null,
+        eventId: `stop-shortcut-${device.id}-${observedAt}`,
+      });
+      if (bgWebhook) notifyTasks.push(bgWebhook);
+      [stopSent] = await Promise.all(notifyTasks);
+    }
     return json({ ok: true, action: "stopped", sent: stopSent });
   }
 
@@ -711,7 +776,7 @@ async function registerPushToken(request, env) {
   return json({ ok: true });
 }
 
-async function leaveRoom(request, env) {
+async function leaveRoom(request, env, ctx) {
   const bearerToken = requireBearerToken(request);
   const body = await readJson(request);
   const code = normalizeRoomCode(body.roomCode);
@@ -740,24 +805,44 @@ async function leaveRoom(request, env) {
     env.CHARGE_ROOMS.delete(testAlertKey(code, device.id)),
   ]);
 
-  // Best-effort cancel any active alert on remaining peers if this device left while charging.
-  if (remainingCount > 0 && previous.charging) {
-    try {
-      await notifyPeers(env, room, device.id, {
-        type: "charge_stopped",
-        roomCode: code,
-        sourceDeviceId: device.id,
-        sessionId: previous.sessionId || "",
-        observedAt: String(Math.max(Date.now(), (previous.observedAt || 0) + 1)),
-      });
-    } catch (err) {
-      console.warn({ event: "leave_stop_notify_failed", message: err?.message });
+  // Best-effort cancel any active alert on remaining peers & smart-plug webhooks if this device left while charging.
+  if (previous.charging) {
+    const stopObservedAt = Math.max(Date.now(), (previous.observedAt || 0) + 1);
+    const stopTasks = [];
+    if (remainingCount > 0) {
+      stopTasks.push(
+        notifyPeers(env, room, device.id, {
+          type: "charge_stopped",
+          roomCode: code,
+          sourceDeviceId: device.id,
+          sessionId: previous.sessionId || "",
+          observedAt: String(stopObservedAt),
+        }).catch((err) => {
+          console.warn({ event: "leave_stop_notify_failed", message: err?.message });
+        }),
+      );
     }
+    const bgWebhook = scheduleBackgroundWebhook(ctx, env, {
+      event: "charge_stopped",
+      roomCode: code,
+      deviceId: device.id,
+      deviceName: previous.name || device.name,
+      platform: previous.platform || "android",
+      batteryLevel: previous.batteryLevel ?? 0,
+      threshold: previous.threshold ?? 95,
+      charging: false,
+      temperatureC: previous.temperatureC ?? null,
+      powerWatts: null,
+      sessionId: previous.sessionId || null,
+      eventId: `stop-leave-${device.id}-${stopObservedAt}`,
+    });
+    if (bgWebhook) stopTasks.push(bgWebhook);
+    if (stopTasks.length > 0) await Promise.all(stopTasks);
   }
   return json({ ok: true });
 }
 
-async function removeDevice(request, env) {
+async function removeDevice(request, env, ctx) {
   const bearerToken = requireBearerToken(request);
   const body = await readJson(request);
   const code = normalizeRoomCode(body.roomCode);
@@ -790,20 +875,72 @@ async function removeDevice(request, env) {
   ]);
 
   if (targetState.charging) {
-    try {
-      await notifyPeers(env, room, targetId, {
+    const stopObservedAt = Math.max(Date.now(), (targetState.observedAt || 0) + 1);
+    const stopTasks = [
+      notifyPeers(env, room, targetId, {
         type: "charge_stopped",
         roomCode: code,
         sourceDeviceId: targetId,
         sessionId: targetState.sessionId || "",
-        observedAt: String(Math.max(Date.now(), (targetState.observedAt || 0) + 1)),
-      });
-    } catch (err) {
-      console.warn({ event: "remove_stop_notify_failed", message: err?.message });
-    }
+        observedAt: String(stopObservedAt),
+      }).catch((err) => {
+        console.warn({ event: "remove_stop_notify_failed", message: err?.message });
+      }),
+    ];
+    const bgWebhook = scheduleBackgroundWebhook(ctx, env, {
+      event: "charge_stopped",
+      roomCode: code,
+      deviceId: targetId,
+      deviceName: targetState.name || target.name,
+      platform: targetState.platform || "android",
+      batteryLevel: targetState.batteryLevel ?? 0,
+      threshold: targetState.threshold ?? 95,
+      charging: false,
+      temperatureC: targetState.temperatureC ?? null,
+      powerWatts: null,
+      sessionId: targetState.sessionId || null,
+      eventId: `stop-remove-${targetId}-${stopObservedAt}`,
+    });
+    if (bgWebhook) stopTasks.push(bgWebhook);
+    await Promise.all(stopTasks);
   }
   console.log({ event: "device_removed", actorId: actor.id, targetId });
   return json({ ok: true, removedDeviceId: targetId });
+}
+
+async function testWebhook(request, env) {
+  const bearerToken = requireBearerToken(request);
+  const body = await readJson(request);
+  const code = normalizeRoomCode(body.roomCode);
+  const expectedDeviceId = requiredId(body.deviceId, "Device ID");
+  const { room, device } = await loadAuthenticatedRoom(request, env, code, bearerToken, expectedDeviceId);
+  await enforceRateLimitKey(`webhook_test:${room.code}:${device.id}`, RATE_LIMIT_MAX_WEBHOOK_TEST);
+
+  const state = await loadDeviceState(env, code, device);
+  const result = await dispatchAlertWebhook(env, {
+    event: "charge_test",
+    roomCode: code,
+    deviceId: device.id,
+    deviceName: body.deviceName ? requiredName(body.deviceName) : state.name,
+    platform: state.platform || device.platform || "android",
+    batteryLevel: body.batteryLevel !== undefined ? clampInt(body.batteryLevel, 0, 100) : (state.batteryLevel ?? 0),
+    threshold: body.threshold !== undefined ? clampInt(body.threshold, 50, 100) : (state.threshold ?? 95),
+    charging: Boolean(state.charging),
+    temperatureC: typeof state.temperatureC === "number" ? state.temperatureC : null,
+    powerWatts: typeof state.powerWatts === "number" ? state.powerWatts : null,
+    sessionId: state.sessionId || null,
+    eventId: `webhook-test-${device.id}-${Date.now()}`,
+  });
+
+  return json({
+    ok: true,
+    configured: result.configured,
+    delivered: result.delivered,
+    webhookStatus: result.configured ? (result.delivered ? "delivered" : "failed") : "unconfigured",
+    status: result.status ?? null,
+    error: result.error ?? null,
+    latencyMs: result.latencyMs ?? 0,
+  });
 }
 
 async function sendAlert(request, env) {
@@ -944,6 +1081,7 @@ async function dispatchThresholdAlert({
       sent: 0,
       queuedForPoll: candidates.length,
       webhookDelivered: webhookResult.delivered,
+      webhookStatus: webhookResult.configured ? (webhookResult.delivered ? "delivered" : "failed") : "unconfigured",
       reason: "no_registered_targets",
     };
   }
@@ -965,7 +1103,8 @@ async function dispatchThresholdAlert({
   // Launch optional webhook concurrently with FCM delivery so slow/unreachable webhooks never delay push alerts.
   const webhookPromise = dispatchAlertWebhook(env, webhookPayload);
 
-  const collapseKey = await safeCollapseKey(alertKind === "overheat" ? "overheat" : "charging", source.id);
+  const collapseKind = alertKind === "test" ? "test" : (alertKind === "overheat" ? "overheat" : "charging");
+  const collapseKey = await safeCollapseKey(collapseKind, source.id);
   const accessToken = await getGoogleAccessToken(env);
   const payloadData = {
     type: alertKind === "overheat" ? "charge_overheat" : "charge_threshold",
@@ -1030,7 +1169,12 @@ async function dispatchThresholdAlert({
   });
 
   console.log({ event: "charge_alert_sent", targetCount: targets.length, sent, alertKind });
-  return { sent, queuedForPoll: Math.max(0, candidates.length - sent), webhookDelivered: webhookResult.delivered };
+  return {
+    sent,
+    queuedForPoll: Math.max(0, candidates.length - sent),
+    webhookDelivered: webhookResult.delivered,
+    webhookStatus: webhookResult.configured ? (webhookResult.delivered ? "delivered" : "failed") : "unconfigured",
+  };
 }
 
 async function mergeChargingAlertState(env, code, source, patch) {
@@ -1080,6 +1224,7 @@ async function mergeChargingAlertState(env, code, source, patch) {
         charging: true,
         sessionId: patch.sessionId || latest.sessionId || null,
         temperatureC: typeof patch.temperatureC === "number" ? patch.temperatureC : latest.temperatureC ?? null,
+        hasOverheatAlert: Boolean(patch.activeAlert) || latest.hasOverheatAlert === true,
         observedAt: Math.max(latestObserved, patch.observedAt),
         lastSeen: Date.now(),
         recentEventIds: nextEvents,
@@ -1099,6 +1244,7 @@ async function mergeChargingAlertState(env, code, source, patch) {
       batteryLevel: sameActiveSession ? Math.max(latest.batteryLevel ?? 0, patch.batteryLevel) : patch.batteryLevel,
       threshold: patch.threshold,
       charging: true,
+      hasThresholdAlert: Boolean(patch.activeAlert) || latest.hasThresholdAlert === true,
       observedAt: Math.max(latestObserved, patch.observedAt),
       sessionId: patch.sessionId,
       lastSeen: Date.now(),
@@ -1332,6 +1478,7 @@ async function getGoogleAccessToken(env) {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw httpError(502, "Firebase service account authentication failed", "FIREBASE_AUTH_FAILED");
   }
   const token = await response.json();
@@ -1346,19 +1493,23 @@ async function getGoogleAccessToken(env) {
 }
 
 async function importPrivateKey(pem) {
-  const normalized = pem.replace(/\\n/g, "\n");
-  const base64 = normalized
-    .replace("-----BEGIN PRIVATE KEY-----", "")
-    .replace("-----END PRIVATE KEY-----", "")
-    .replace(/\s/g, "");
-  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-  return crypto.subtle.importKey(
-    "pkcs8",
-    bytes,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  try {
+    const normalized = String(pem || "").replace(/\\n/g, "\n");
+    const base64 = normalized
+      .replace("-----BEGIN PRIVATE KEY-----", "")
+      .replace("-----END PRIVATE KEY-----", "")
+      .replace(/\s/g, "");
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    return await crypto.subtle.importKey(
+      "pkcs8",
+      bytes,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+  } catch {
+    throw httpError(502, "Firebase private key is invalid", "FIREBASE_AUTH_FAILED");
+  }
 }
 
 async function enforceAccessKey(request, env) {
@@ -1421,7 +1572,8 @@ async function assertNotRateLimited(request, bucketName, maxRequests) {
     rateBuckets.delete(key);
     return;
   }
-  throw httpError(429, "Too many requests, please wait a minute", "RATE_LIMITED");
+  const retryAfterSec = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - entry.windowStart)) / 1000));
+  throw httpError(429, "Too many requests, please wait a minute", "RATE_LIMITED", retryAfterSec);
 }
 
 async function enforceRateLimit(request, bucketName, maxRequests) {
@@ -1446,7 +1598,8 @@ async function enforceRateLimitKey(key, maxRequests) {
       resetRateBucket(key, now);
       return;
     }
-    throw httpError(429, "Too many requests, please wait a minute", "RATE_LIMITED");
+    const retryAfterSec = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - entry.windowStart)) / 1000));
+    throw httpError(429, "Too many requests, please wait a minute", "RATE_LIMITED", retryAfterSec);
   }
   entry.count += 1;
 }
@@ -1718,10 +1871,21 @@ async function signWebhookPayload(secret, timestampSec, bodyString) {
   return `sha256=${hex}`;
 }
 
+function scheduleBackgroundWebhook(ctx, env, payload) {
+  if (!resolveWebhookUrl(env)) return null;
+  const promise = dispatchAlertWebhook(env, payload);
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(promise);
+    return null;
+  }
+  return promise;
+}
+
 async function dispatchAlertWebhook(env, payload) {
   const webhookUrl = resolveWebhookUrl(env);
-  if (!webhookUrl) return { configured: false, delivered: false };
-  const timestampSec = String(Math.floor(Date.now() / 1000));
+  if (!webhookUrl) return { configured: false, delivered: false, status: null, error: null, latencyMs: 0 };
+  const startedAt = Date.now();
+  const timestampSec = String(Math.floor(startedAt / 1000));
   const bodyString = JSON.stringify({
     ...payload,
     timestamp: Number(timestampSec),
@@ -1732,6 +1896,7 @@ async function dispatchAlertWebhook(env, payload) {
     "User-Agent": "ChargeLink-Worker/4",
     "X-ChargeLink-Event": String(payload.event || "charge_threshold"),
     "X-ChargeLink-Timestamp": timestampSec,
+    "X-ChargeLink-Delivery": String(payload.eventId || ""),
   };
   const secret = String(env?.ALERT_WEBHOOK_SECRET || "").trim();
   const controller = new AbortController();
@@ -1750,15 +1915,18 @@ async function dispatchAlertWebhook(env, payload) {
     const ok = response.ok;
     const status = response.status;
     await response.body?.cancel().catch(() => {});
+    const latencyMs = Math.max(0, Date.now() - startedAt);
     if (ok) {
-      console.log({ event: "webhook_sent", kind: payload.event, status });
-      return { configured: true, delivered: true, status };
+      console.log({ event: "webhook_sent", kind: payload.event, status, latencyMs });
+      return { configured: true, delivered: true, status, error: null, latencyMs };
     }
-    console.warn({ event: "webhook_failed", kind: payload.event, status });
-    return { configured: true, delivered: false, status };
+    console.warn({ event: "webhook_failed", kind: payload.event, status, latencyMs });
+    return { configured: true, delivered: false, status, error: `HTTP_${status}`, latencyMs };
   } catch (err) {
-    console.warn({ event: "webhook_error", kind: payload.event, message: err?.name || "fetch_failed" });
-    return { configured: true, delivered: false };
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const code = err?.name === "AbortError" ? "TIMEOUT" : "NETWORK_ERROR";
+    console.warn({ event: "webhook_error", kind: payload.event, message: err?.name || "fetch_failed", latencyMs });
+    return { configured: true, delivered: false, status: null, error: code, latencyMs };
   } finally {
     clearTimeout(timer);
   }
@@ -1858,7 +2026,7 @@ async function readJson(request) {
 }
 
 function requiredName(value) {
-  const name = String(value || "").trim();
+  const name = String(value || "").replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim();
   if (!name || name.length > 32) {
     throw httpError(400, "Invalid device name", "INVALID_INPUT");
   }
@@ -1931,8 +2099,8 @@ function pushTokenKey(code, deviceId) {
   return `push:${code}:${deviceId}`;
 }
 
-function httpError(status, message, code = "ERROR") {
-  return Object.assign(new Error(message), { status, code });
+function httpError(status, message, code = "ERROR", retryAfterSec = undefined) {
+  return Object.assign(new Error(message), { status, code, retryAfterSec });
 }
 
 function securityHeaders() {
@@ -1943,16 +2111,17 @@ function securityHeaders() {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
-    "Permissions-Policy": "()",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
   };
 }
 
-function json(value, status = 200) {
+function json(value, status = 200, extraHeaders = undefined) {
   return new Response(JSON.stringify(value), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       ...securityHeaders(),
+      ...(extraHeaders || {}),
     },
   });
 }

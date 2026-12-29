@@ -285,4 +285,40 @@ class AlertDeliveryPolicyTest {
             AlertDeliveryPolicy.evaluateThreshold(AlertDeliveryState(), "c2", 1L, "e4", 100_000L, 300_000L),
         )
     }
+
+    @Test fun evaluateOverheatDeduplicatesClosesSessionAndHealsFutureClock() {
+        val state = AlertDeliveryState(stoppedRevision = 9_999_999_999L, revision = 9_999_999_999L)
+        val now = 1_700_000_000_000L
+        // Future-clock stoppedRevision > now + 60s self-heals so overheat safety alert still fires
+        assertEquals(
+            AlertDecision.ALLOW,
+            AlertDeliveryPolicy.evaluateOverheat(state, "hot-1", 100L, "ov-1", now = now, relativeAgeMs = 1_000L),
+        )
+        // Duplicate eventId blocked
+        assertEquals(
+            AlertDecision.DUPLICATE_EVENT,
+            AlertDeliveryPolicy.evaluateOverheat(state, "hot-1", 101L, "ov-1", now = now + 5_000L, relativeAgeMs = 2_000L),
+        )
+        // Closed session blocked; new session allowed
+        AlertDeliveryPolicy.stopped(state, "hot-1", 110L, now + 10_000L)
+        assertEquals(
+            AlertDecision.CLOSED_SESSION,
+            AlertDeliveryPolicy.evaluateOverheat(state, "hot-1", 120L, "ov-2", now = now + 15_000L),
+        )
+        assertEquals(
+            AlertDecision.ALLOW,
+            AlertDeliveryPolicy.evaluateOverheat(state, "hot-2", 200L, "ov-3", now = now + 20_000L),
+        )
+    }
+
+    @Test fun recentEventIdsIsBoundedToMax24Entries() {
+        val state = AlertDeliveryState()
+        val t0 = 1_700_000_000_000L
+        for (i in 1..30) {
+            assertTrue(alert(state, session = "c1", revision = i.toLong(), event = "test-$i", now = t0 + i * 1_000L, test = true))
+        }
+        assertEquals(AlertDeliveryPolicy.MAX_RECENT_EVENTS, state.recentEventIds.size)
+        assertTrue("test-30" in state.recentEventIds)
+        assertFalse("test-1" in state.recentEventIds)
+    }
 }

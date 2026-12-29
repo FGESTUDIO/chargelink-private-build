@@ -1,6 +1,5 @@
 package my.fgestudio.chargelink.ui.screens
 
-import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -72,8 +71,9 @@ import my.fgestudio.chargelink.ui.components.StaggeredCraftItem
 import my.fgestudio.chargelink.ui.components.glassOutlinedTextFieldColors
 import my.fgestudio.chargelink.ui.components.liquidPressable
 import my.fgestudio.chargelink.ui.components.magicBorderBeam
+import my.fgestudio.chargelink.ui.format.TelemetryFormatters
+import my.fgestudio.chargelink.ui.readClipboardText
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
-import java.util.Locale
 
 @Composable
 fun DevicesScreen(
@@ -90,6 +90,8 @@ fun DevicesScreen(
     busy: Boolean,
     refreshing: Boolean,
     nowMs: Long,
+    overheatThresholdC: Int = 42,
+    webhookConfigured: Boolean = false,
     animateEntrance: Boolean = true,
     onJoinCodeChange: (String) -> Unit,
     onOpenServerSetup: () -> Unit,
@@ -235,7 +237,7 @@ fun DevicesScreen(
                     OutlinedTextField(
                         value = joinCode,
                         onValueChange = { raw ->
-                            onJoinCodeChange(sanitizeCode(raw))
+                            onJoinCodeChange(TelemetryFormatters.sanitizePairingCode(raw))
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(stringResource(R.string.pair_input_label)) },
@@ -247,14 +249,7 @@ fun DevicesScreen(
                         trailingIcon = {
                             IconButton(
                                 onClick = {
-                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                    val clip = clipboard?.primaryClip
-                                    val pasted = if (clip != null && clip.itemCount > 0) {
-                                        clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
-                                    } else {
-                                        ""
-                                    }
-                                    val cleaned = sanitizeCode(pasted)
+                                    val cleaned = TelemetryFormatters.sanitizePairingCode(readClipboardText(context))
                                     if (cleaned.isNotEmpty()) onJoinCodeChange(cleaned)
                                 },
                             ) {
@@ -315,11 +310,7 @@ fun DevicesScreen(
                         val codeBoxShape = RoundedCornerShape(20.dp)
                         val boxTint = if (isCodeExpired) glass.warningSurface else glass.accentContainer
                         val boxBorder = if (isCodeExpired) glass.warning.copy(alpha = 0.5f) else glass.accent.copy(alpha = 0.36f)
-                        val formattedCode = if (displayCode.length == 8) {
-                            "${displayCode.substring(0, 4)} ${displayCode.substring(4)}"
-                        } else {
-                            displayCode
-                        }
+                        val formattedCode = TelemetryFormatters.formatPairingCodeGrouped(displayCode)
 
                         Column(
                             modifier = Modifier
@@ -359,7 +350,7 @@ fun DevicesScreen(
                                                 isCodeExpired -> stringResource(R.string.pair_code_expired_hint)
                                                 codeExpiryMs > 0L -> stringResource(
                                                     R.string.pair_code_countdown_hint,
-                                                    formatCountdownMmSs((codeExpiryMs - nowMs).coerceAtLeast(0L)),
+                                                    TelemetryFormatters.formatCountdownMmSs((codeExpiryMs - nowMs).coerceAtLeast(0L)),
                                                 )
                                                 else -> stringResource(R.string.initial_code_hint)
                                             },
@@ -462,7 +453,6 @@ fun DevicesScreen(
                         }
                     }
 
-                    // Avoid duplicating "New Code" when the inline code vault already has a Refresh pill
                     if (displayCode == null && canAddDevice) {
                         Row(
                             modifier = Modifier
@@ -517,6 +507,7 @@ fun DevicesScreen(
                                 PeerDeviceItem(
                                     device = device,
                                     nowMs = nowMs,
+                                    overheatThresholdC = overheatThresholdC,
                                     onRemove = if (!busy) {
                                         { onRequestRemoveDevice(device) }
                                     } else null,
@@ -551,7 +542,7 @@ fun DevicesScreen(
                             title = stringResource(R.string.connected_btn_test),
                             icon = Icons.Rounded.NotificationsActive,
                             accent = glass.accent,
-                            enabled = !busy && remoteDevices.isNotEmpty(),
+                            enabled = !busy && (remoteDevices.isNotEmpty() || webhookConfigured),
                             onClick = onSendTestAlert,
                             modifier = Modifier
                                 .weight(1f)
@@ -574,15 +565,3 @@ fun DevicesScreen(
         }
     }
 }
-
-private fun formatCountdownMmSs(remainingMs: Long): String {
-    val totalSec = (remainingMs / 1_000L).coerceAtLeast(0L)
-    val mins = totalSec / 60L
-    val secs = totalSec % 60L
-    return String.format(Locale.US, "%02d:%02d", mins, secs)
-}
-
-private fun sanitizeCode(raw: String): String = raw
-    .uppercase(Locale.ROOT)
-    .filter { it in "23456789ABCDEFGHJKLMNPQRSTUVWXYZ" }
-    .take(8)

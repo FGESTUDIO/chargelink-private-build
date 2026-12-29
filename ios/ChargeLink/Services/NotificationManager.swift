@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import UIKit
 import UserNotifications
@@ -74,6 +75,16 @@ final class NotificationManager: NSObject, ObservableObject {
         }
     }
 
+    func refreshPermissionStatusAsync() async -> Bool {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        authorizationGranted = allowed
+        if allowed {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+        return allowed
+    }
+
     func registerCurrentPushTokenIfPossible() {
         guard prefs.isPaired, prefs.isBackendConfigured else { return }
         #if canImport(FirebaseMessaging)
@@ -96,6 +107,7 @@ final class NotificationManager: NSObject, ObservableObject {
         content.interruptionLevel = .timeSensitive
         let req = UNNotificationRequest(identifier: "chargelink-local-test", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
+        DiagnosticTimeline.shared.record(category: "NOTIF", level: .ok, summary: "Local test notification scheduled")
     }
 
     /// Reconciles Worker v4 `RoomStatus` (`activeAlerts` + live peer states) into local Time-Sensitive
@@ -140,6 +152,11 @@ final class NotificationManager: NSObject, ObservableObject {
                         temperatureC: alert.temperatureC,
                         sessionId: alert.sessionId
                     )
+                    DiagnosticTimeline.shared.record(
+                        category: "NOTIF",
+                        level: .warn,
+                        summary: "Overheat alert from \(alert.sourceDeviceName) (\(alert.batteryLevel)%)"
+                    )
                 }
                 continue
             }
@@ -166,6 +183,11 @@ final class NotificationManager: NSObject, ObservableObject {
                 if isTest {
                     shownTestAlert = true
                     postTestLocalNotification(sourceId: alert.sourceDeviceId, sourceName: alert.sourceDeviceName)
+                    DiagnosticTimeline.shared.record(
+                        category: "NOTIF",
+                        level: .ok,
+                        summary: "Test alert received from \(alert.sourceDeviceName)"
+                    )
                 } else {
                     shownInStep1.insert(alert.sourceDeviceId)
                     postThresholdLocalNotification(
@@ -174,6 +196,11 @@ final class NotificationManager: NSObject, ObservableObject {
                         level: alert.batteryLevel,
                         threshold: alert.threshold,
                         sessionId: alert.sessionId
+                    )
+                    DiagnosticTimeline.shared.record(
+                        category: "NOTIF",
+                        level: .ok,
+                        summary: "Threshold alert from \(alert.sourceDeviceName) (\(alert.batteryLevel)%)"
                     )
                 }
             }

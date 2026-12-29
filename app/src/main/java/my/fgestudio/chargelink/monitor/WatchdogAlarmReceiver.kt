@@ -8,20 +8,13 @@ import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
-import my.fgestudio.chargelink.BuildConfig
 import my.fgestudio.chargelink.MainActivity
-import my.fgestudio.chargelink.data.ApiResult
 import my.fgestudio.chargelink.data.AppPreferences
-import my.fgestudio.chargelink.data.BackendClient
-import my.fgestudio.chargelink.data.BatteryReader
-import my.fgestudio.chargelink.notifications.RemoteAlertTracker
-import my.fgestudio.chargelink.notifications.RoomAlertReconciler
-import java.util.UUID
 
 /**
  * Doze-safe AlarmManager target that wakes polling and threshold checks without ever calling
@@ -29,8 +22,8 @@ import java.util.UUID
  * ForegroundServiceStartNotAllowedException and ForegroundServiceDidNotStartInTimeException).
  *
  * - If [BatteryMonitorService] is running, dispatches ACTION_WAKE_POLL via normal startService().
- * - If the OEM killed the service process, runs a bounded goAsync() poll & due-reminder check
- *   directly under a short WakeLock + WifiLock and reschedules the next alarm so alerts stay alive.
+ * - If the OEM killed the service process, delegates to [BackgroundWakeRunner.runColdWake] under a
+ *   short WakeLock + WifiLock and reschedules an adaptive next alarm so alerts stay alive.
  */
 class WatchdogAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -66,81 +59,26 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
                     acquire(14_000L)
                 }
             }.getOrNull()
-            var fastFallback = false
-            var batteryCharging = false
-            var unauthorized = false
+            var outcome = BackgroundWakeRunner.WakeOutcome(
+                selfPushReady = preferences.lastKnownSelfPushReady,
+                pollFailed = true,
+            )
             try {
                 MonitorRuntime.recordEvent("WATCHDOG", DiagnosticLevel.INFO, "Cold wake (service stopped)")
-                val raw = BatteryReader.read(appContext)
-                val battery = if (MonitorRuntime.isInDisconnectGuard()) raw.copy(charging = false) else raw
-                batteryCharging = battery.charging
-                if (battery.charging && preferences.chargeSessionId == null) {
-                    preferences.chargeSessionId = UUID.randomUUID().toString()
-                } else if (!battery.charging && preferences.chargeSessionId != null) {
-                    preferences.endChargingSession()
-                }
-
                 // Stay safely within Android's ~10s BroadcastReceiver goAsync() budget.
-                kotlinx.coroutines.withTimeoutOrNull(8_000L) {
-                    val client = BackendClient.from(preferences, requestTimeoutMs = 3_500)
-                    val nowWall = System.currentTimeMillis()
-                    val intervalMs = preferences.reminderIntervalMinutes * 60_000L
-                    val reminderDue = nowWall - preferences.lastReminderSentWallMs >= intervalMs - 5_000L
-
-                    MonitorRuntime.syncMutex.withLock {
-                        if (battery.charging && battery.level >= preferences.threshold && reminderDue) {
-                            val session = preferences.chargeSessionId ?: UUID.randomUUID().also {
-                                preferences.chargeSessionId = it.toString()
-                            }.toString()
-                            when (val res = client.sendThresholdAlert(preferences, battery, "$session:$nowWall")) {
-                                is ApiResult.Success -> {
-                                    if (res.value.reason == "charging_cycle_stopped") {
-                                        val freshSession = UUID.randomUUID().toString()
-                                        preferences.chargeSessionId = freshSession
-                                        client.sendThresholdAlert(preferences, battery, "$freshSession:${System.currentTimeMillis()}")
-                                    }
-                                    preferences.lastReminderSentWallMs = nowWall
-                                    MonitorRuntime.recordUploadSuccess(battery.level, battery.charging, fromBackground = true)
-                                }
-                                is ApiResult.Error -> MonitorRuntime.recordUploadError(res.code ?: res.message, fromBackground = true)
-                            }
-                        } else if (preferences.pendingStoppedSessions.isNotEmpty() || battery.charging) {
-                            when (val res = client.updateDevice(preferences, battery = battery)) {
-                                is ApiResult.Success -> MonitorRuntime.recordUploadSuccess(battery.level, battery.charging, fromBackground = true)
-                                is ApiResult.Error -> MonitorRuntime.recordUploadError(res.code ?: res.message, fromBackground = true)
-                            }
-                        }
-                    }
-
-                    when (val status = client.roomStatus(preferences)) {
-                        is ApiResult.Success -> {
-                            preferences.roomCode?.let { MonitorRuntime.publishRoomStatus(it, status.value, fromBackground = true) }
-                            val reconciled = RoomAlertReconciler.reconcile(appContext, preferences, status.value)
-                            fastFallback = reconciled.hasActiveThresholdPeer
-                        }
-                        is ApiResult.Error -> {
-                            MonitorRuntime.recordPollError(status.code ?: status.message, fromBackground = true)
-                            if (status.httpStatus == 401 && status.code == "UNAUTHORIZED") {
-                                preferences.leaveRoom()
-                                MonitorRuntime.clearRoomStatus()
-                                RemoteAlertTracker.clear(appContext)
-                                cancel(appContext)
-                                ChargeLinkRecoveryWorker.cancelAll(appContext)
-                                unauthorized = true
-                            }
-                        }
-                    }
+                kotlinx.coroutines.withTimeoutOrNull(8_500L) {
+                    outcome = BackgroundWakeRunner.runColdWake(
+                        appContext = appContext,
+                        preferences = preferences,
+                        requestTimeoutMs = 3_500,
+                        wifiSettleDelayMs = 1_000L,
+                    )
                 }
             } catch (err: Exception) {
                 MonitorRuntime.recordEvent("WATCHDOG", DiagnosticLevel.ERROR, err.message ?: "Wake error")
             } finally {
-                if (!unauthorized && preferences.monitorEnabled && preferences.isPaired && preferences.isBackendConfigured) {
-                    val nextIntervalMs = when {
-                        !BuildConfig.FIREBASE_CONFIGURED -> BatteryMonitorService.DIRECT_WATCHDOG_MS
-                        batteryCharging || fastFallback -> BatteryMonitorService.CHARGING_WATCHDOG_MS
-                        else -> BatteryMonitorService.IDLE_WATCHDOG_MS
-                    }
-                    schedule(appContext, nextIntervalMs)
+                if (!outcome.unauthorized && preferences.monitorEnabled && preferences.isPaired && preferences.isBackendConfigured) {
+                    schedule(appContext, outcome.recommendedWatchdogMs())
 
                     // Revive BatteryMonitorService when battery-opt exemption OR AlarmClock FGS exemption applies.
                     val ignoringOpt = runCatching {
@@ -160,7 +98,11 @@ class WatchdogAlarmReceiver : BroadcastReceiver() {
         private const val REQUEST_CODE = 203
         private const val SHOW_APP_REQUEST_CODE = 204
         private const val ACTION_WATCHDOG = "my.fgestudio.chargelink.ACTION_WATCHDOG_ALARM"
-        private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val receiverScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+                MonitorRuntime.recordEvent("WATCHDOG", DiagnosticLevel.ERROR, err.message ?: "Uncaught wake error")
+            },
+        )
 
         fun canUseExactAlarm(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true

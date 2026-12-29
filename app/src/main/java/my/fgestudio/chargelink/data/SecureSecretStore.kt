@@ -31,7 +31,15 @@ object SecureSecretStore {
     @Volatile
     private var hasProbed: Boolean = false
 
+    private var cachedKey: SecretKey? = null
+    private val decryptedCache = HashMap<String, String>()
+
     fun isEncryptedValue(stored: String?): Boolean = stored?.startsWith(PREFIX) == true
+
+    @Synchronized
+    fun clearMemoryCache() {
+        decryptedCache.clear()
+    }
 
     fun ensureProbed(): Boolean {
         if (hasProbed) return isEncryptionActive
@@ -49,8 +57,12 @@ object SecureSecretStore {
             val cipherBytes = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
             isEncryptionActive = true
             hasProbed = true
-            PREFIX + encode(iv) + ":" + encode(cipherBytes)
+            val encoded = PREFIX + encode(iv) + ":" + encode(cipherBytes)
+            if (decryptedCache.size > 16) decryptedCache.clear()
+            decryptedCache[encoded] = plaintext
+            encoded
         }.getOrElse {
+            cachedKey = null
             isEncryptionActive = false
             plaintext
         }
@@ -60,19 +72,31 @@ object SecureSecretStore {
     fun decrypt(stored: String?): String? {
         if (stored.isNullOrEmpty()) return stored
         if (!stored.startsWith(PREFIX)) return stored
-        return runCatching {
-            val parts = stored.removePrefix(PREFIX).split(':')
-            if (parts.size != 2) return null
-            val iv = decode(parts[0])
-            val cipherBytes = decode(parts[1])
-            val key = getOrCreateKey()
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-            val plainBytes = cipher.doFinal(cipherBytes)
-            isEncryptionActive = true
-            hasProbed = true
-            String(plainBytes, Charsets.UTF_8)
-        }.getOrNull()
+        decryptedCache[stored]?.let { return it }
+        val parts = stored.removePrefix(PREFIX).split(':')
+        if (parts.size != 2) return null
+        val iv = runCatching { decode(parts[0]) }.getOrNull() ?: return null
+        val cipherBytes = runCatching { decode(parts[1]) }.getOrNull() ?: return null
+
+        // Retry once after clearing cachedKey to survive transient keystore2/TEE Binder hiccups in Doze.
+        for (attempt in 0..1) {
+            val plain = runCatching {
+                val key = getOrCreateKey()
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                val plainBytes = cipher.doFinal(cipherBytes)
+                isEncryptionActive = true
+                hasProbed = true
+                String(plainBytes, Charsets.UTF_8)
+            }.getOrNull()
+            if (plain != null) {
+                if (decryptedCache.size > 16) decryptedCache.clear()
+                decryptedCache[stored] = plain
+                return plain
+            }
+            cachedKey = null
+        }
+        return null
     }
 
     @Synchronized
@@ -83,6 +107,7 @@ object SecureSecretStore {
             hasProbed = true
             true
         }.getOrElse {
+            cachedKey = null
             isEncryptionActive = false
             hasProbed = true
             false
@@ -90,6 +115,7 @@ object SecureSecretStore {
     }
 
     private fun getOrCreateKey(): SecretKey {
+        cachedKey?.let { return it }
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing: SecretKey? = try {
             keyStore.getKey(KEY_ALIAS, null) as? SecretKey
@@ -99,7 +125,10 @@ object SecureSecretStore {
             runCatching { keyStore.deleteEntry(KEY_ALIAS) }
             null
         }
-        if (existing != null) return existing
+        if (existing != null) {
+            cachedKey = existing
+            return existing
+        }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
         val spec = KeyGenParameterSpec.Builder(
@@ -112,7 +141,7 @@ object SecureSecretStore {
             .setRandomizedEncryptionRequired(true)
             .build()
         generator.init(spec)
-        return generator.generateKey()
+        return generator.generateKey().also { cachedKey = it }
     }
 
     private fun encode(bytes: ByteArray): String =

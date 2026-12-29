@@ -75,6 +75,7 @@ struct RoomStatus: Codable, Sendable {
     let pairingExpiresAt: Int64?
     let pairLocked: Bool?
     let serverNow: Int64?
+    let webhookConfigured: Bool?
 }
 
 struct AlertResult: Codable, Sendable {
@@ -83,6 +84,32 @@ struct AlertResult: Codable, Sendable {
     let queuedForPoll: Int?
     let duplicate: Bool?
     let reason: String?
+    let webhookDelivered: Bool?
+    let webhookStatus: String?
+}
+
+struct WebhookTestResult: Codable, Sendable {
+    let ok: Bool?
+    let configured: Bool
+    let delivered: Bool
+    let webhookStatus: String?
+    let status: Int?
+    let error: String?
+    let latencyMs: Int?
+}
+
+enum SelfTestStepStatus: Equatable, Sendable {
+    case running
+    case pass
+    case warn
+    case fail
+}
+
+struct SelfTestStep: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let detail: String
+    let status: SelfTestStepStatus
 }
 
 struct StatusRefreshResult: Codable, Sendable {
@@ -146,6 +173,7 @@ enum BackendError: LocalizedError, Sendable {
         case "UNAUTHORIZED": "err_unauthorized"
         case "FIREBASE_NOT_CONFIGURED": "err_worker_firebase_missing"
         case "FCM_DELIVERY_FAILED": "err_fcm_delivery_failed"
+        case "WEBHOOK_NOT_CONFIGURED": "err_webhook_not_configured"
         default: nil
         }
         guard let key else { return nil }

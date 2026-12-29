@@ -7,9 +7,21 @@ final class BatteryMonitorManager: ObservableObject {
     @Published private(set) var battery: BatterySnapshot = BatterySnapshot(level: 0, charging: false, isFull: false)
     @Published private(set) var isMonitoringActive: Bool = false
     @Published private(set) var localEtaMinutes: Int? = nil
+    @Published private(set) var chargeCurvePoints: [ChargeCurvePoint] = []
+    @Published private(set) var chargeHistory: [ChargeHistoryEntry] = []
+    @Published private(set) var chargeHistoryStats: ChargeHistoryStats = ChargeHistoryStats(
+        totalSessions: 0,
+        safeStopStreak: 0,
+        avgDurationMinutes: 0
+    )
+    @Published private(set) var lastUploadAtMs: Int64 = 0
+    @Published private(set) var lastUploadError: String? = nil
 
     private let prefs: AppPreferences
+    private let historyStore: ChargeHistoryStore
+    private let timeline: DiagnosticTimeline
     private let velocityTracker = ChargeVelocityTracker()
+    private let curveBuffer = ChargeCurveBuffer()
     private var lastReportedLevel: Int?
     private var lastReportedCharging: Bool?
     private var lastReportAtMs: Int64 = 0
@@ -19,10 +31,27 @@ final class BatteryMonitorManager: ObservableObject {
     private var syncTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
-    init(prefs: AppPreferences = .shared) {
+    init(
+        prefs: AppPreferences = .shared,
+        historyStore: ChargeHistoryStore = .shared,
+        timeline: DiagnosticTimeline = .shared
+    ) {
         self.prefs = prefs
+        self.historyStore = historyStore
+        self.timeline = timeline
         UIDevice.current.isBatteryMonitoringEnabled = true
         self.battery = readCurrentBattery()
+        refreshHistoryState()
+    }
+
+    func refreshHistoryState() {
+        chargeHistory = historyStore.recentEntries()
+        chargeHistoryStats = historyStore.stats()
+    }
+
+    func clearChargeHistory() {
+        historyStore.clear()
+        refreshHistoryState()
     }
 
     func start() {
@@ -62,6 +91,8 @@ final class BatteryMonitorManager: ObservableObject {
         syncTask?.cancel()
         syncTask = nil
         velocityTracker.reset()
+        curveBuffer.reset()
+        chargeCurvePoints = []
         localEtaMinutes = nil
         isMonitoringActive = false
     }
@@ -121,12 +152,26 @@ final class BatteryMonitorManager: ObservableObject {
         battery = guarded
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         if !sensorUnknown {
+            let effectiveCharging = guarded.charging && prefs.monitorEnabled
             localEtaMinutes = velocityTracker.record(
                 level: guarded.level,
-                charging: guarded.charging && prefs.monitorEnabled,
+                charging: effectiveCharging,
                 targetThreshold: prefs.threshold,
                 nowMs: nowMs
             )
+            chargeCurvePoints = curveBuffer.record(
+                level: guarded.level,
+                charging: effectiveCharging,
+                nowMs: nowMs
+            )
+            if historyStore.onBatterySample(
+                level: guarded.level,
+                charging: effectiveCharging,
+                targetThreshold: prefs.threshold,
+                nowMs: nowMs
+            ) != nil {
+                refreshHistoryState()
+            }
         }
 
         guard prefs.monitorEnabled, prefs.isPaired, prefs.isBackendConfigured else {
@@ -182,12 +227,29 @@ final class BatteryMonitorManager: ObservableObject {
                     stoppedSessions: stopped,
                     etaMinutes: self.localEtaMinutes
                 )
-                self.lastReportAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                guard !Task.isCancelled else { return }
+                self.lastReportAtMs = nowMs
+                self.lastUploadAtMs = nowMs
+                self.lastUploadError = nil
                 self.lastReportedLevel = snapshot.level
                 self.lastReportedCharging = snapshot.charging
                 self.prefs.acknowledgeStops(stopped)
+                self.timeline.record(
+                    category: "UPLOAD",
+                    level: .ok,
+                    summary: "\(snapshot.level)% chg=\(snapshot.charging)"
+                )
+            } catch is CancellationError {
+                return
             } catch {
-                // Retry automatically on next battery event or foreground resume.
+                guard !Task.isCancelled else { return }
+                self.lastUploadError = error.localizedDescription
+                self.timeline.record(
+                    category: "UPLOAD",
+                    level: .warn,
+                    summary: error.localizedDescription
+                )
             }
         }
     }
@@ -210,6 +272,7 @@ final class BatteryMonitorManager: ObservableObject {
                 // 4-second stability debounce against wall-switch / GaN charger capacitor flickers
                 try? await Task.sleep(for: .seconds(4))
             }
+            var consecutiveFailures = 0
             while !Task.isCancelled {
                 guard let self else { return }
                 let current = self.readCurrentBattery()
@@ -222,13 +285,34 @@ final class BatteryMonitorManager: ObservableObject {
                     return
                 }
                 let eventId = "\(session):\(Int64(Date().timeIntervalSince1970 * 1000))"
-                _ = try? await BackendClient.from(self.prefs).sendThresholdAlert(
-                    prefs: self.prefs,
-                    battery: current,
-                    eventId: eventId
-                )
-                let minutes = max(1, self.prefs.reminderIntervalMinutes)
-                try? await Task.sleep(for: .seconds(minutes * 60))
+                let normalDelaySec = max(1, self.prefs.reminderIntervalMinutes) * 60
+                do {
+                    let res = try await BackendClient.from(self.prefs).sendThresholdAlert(
+                        prefs: self.prefs,
+                        battery: current,
+                        eventId: eventId
+                    )
+                    guard !Task.isCancelled else { return }
+                    consecutiveFailures = 0
+                    self.timeline.record(
+                        category: "ALERT",
+                        level: .ok,
+                        summary: "Sent \(current.level)% fcm=\(res.sent ?? 0) direct=\(res.queuedForPoll ?? 0) wh=\(res.webhookDelivered == true)"
+                    )
+                    try? await Task.sleep(for: .seconds(normalDelaySec))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    consecutiveFailures += 1
+                    self.timeline.record(
+                        category: "ALERT",
+                        level: .warn,
+                        summary: "Retry #\(consecutiveFailures): \(error.localizedDescription)"
+                    )
+                    let backoffSec = min(normalDelaySec, 15 * (1 << min(consecutiveFailures - 1, 2)))
+                    try? await Task.sleep(for: .seconds(backoffSec))
+                }
             }
         }
     }

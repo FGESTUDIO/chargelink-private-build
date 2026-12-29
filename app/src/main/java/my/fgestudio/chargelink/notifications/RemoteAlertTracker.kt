@@ -78,6 +78,7 @@ object RemoteAlertTracker {
                 sessionId = sessionId,
                 includeSilenceActions = false,
                 playAlarmCue = true,
+                forceUrgent = true,
             )
         } else {
             ChargeAlertNotifier.showChargingAlert(
@@ -103,18 +104,19 @@ object RemoteAlertTracker {
         eventId: String,
     ): Boolean {
         val state = read(context, sourceId)
-        if (eventId.isNotBlank() && (eventId == state.lastEventId || eventId in state.recentEventIds)) {
+        val decision = AlertDeliveryPolicy.evaluateOverheat(
+            state = state,
+            sessionId = sessionId,
+            revision = revision,
+            eventId = eventId,
+            now = System.currentTimeMillis(),
+        )
+        if (decision != AlertDecision.ALLOW) {
+            if (decision != AlertDecision.DUPLICATE_EVENT) {
+                MonitorRuntime.recordAlertOutcome(decision.name, "overheat:$sourceName")
+            }
             return false
         }
-        if (sessionId != null && sessionId in state.closedSessions) return false
-        if (revision > 0L && state.stoppedRevision > 0L && revision <= state.stoppedRevision) return false
-        if (!sessionId.isNullOrBlank()) {
-            state.sessionId = sessionId
-        }
-        if (revision > state.revision) {
-            state.revision = revision
-        }
-        state.recentEventIds = (state.recentEventIds + eventId).toList().takeLast(24).toSet()
         write(context, sourceId, state)
 
         val tempLabel = if (temperatureC != null) {
@@ -122,7 +124,16 @@ object RemoteAlertTracker {
         } else {
             "42°C+"
         }
-        MonitorRuntime.recordAlertOutcome("SHOWN", "overheat:$sourceName $tempLabel")
+        NotificationChannels.create(context)
+        val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        val channelImportance = context.getSystemService(NotificationManager::class.java)
+            ?.getNotificationChannel(NotificationChannels.ALERTS)?.importance
+        val outcome = when {
+            !notificationsEnabled || channelImportance == NotificationManager.IMPORTANCE_NONE -> "NOTIF_BLOCKED"
+            channelImportance != null && channelImportance < NotificationManager.IMPORTANCE_HIGH -> "CHANNEL_NO_BANNER"
+            else -> "SHOWN"
+        }
+        MonitorRuntime.recordAlertOutcome(outcome, "overheat:$sourceName $tempLabel")
         ChargeAlertNotifier.showOverheatAlert(
             context = context,
             title = context.getString(R.string.alert_overheat_title, sourceName, tempLabel),
@@ -131,6 +142,15 @@ object RemoteAlertTracker {
             sessionId = sessionId,
         )
         return true
+    }
+
+    @Synchronized
+    fun nextAlertSlot(context: Context, sourceId: String): Int {
+        val state = read(context, sourceId)
+        val next = if (state.lastAlertSlot == 0) 1 else 0
+        state.lastAlertSlot = next
+        write(context, sourceId, state)
+        return next
     }
 
     @Synchronized
@@ -214,6 +234,7 @@ object RemoteAlertTracker {
             stoppedAtMs = json.optLong("stoppedAtMs"),
             mutedUntil = json.optLong("mutedUntil"),
             mutedSessions = (0 until muted.length()).mapNotNull { muted.optString(it).takeIf { s -> s.isNotBlank() } }.toSet(),
+            lastAlertSlot = json.optInt("slot", 0).coerceIn(0, 1),
         )
     }
 
@@ -228,6 +249,7 @@ object RemoteAlertTracker {
         .put("stoppedAtMs", state.stoppedAtMs)
         .put("mutedUntil", state.mutedUntil)
         .put("muted", JSONArray(state.mutedSessions.toList()))
+        .put("slot", state.lastAlertSlot)
         .toString()
 
     private const val PREFS_NAME = "charge_alert_delivery"

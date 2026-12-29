@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import my.fgestudio.chargelink.R
 import my.fgestudio.chargelink.data.BatterySnapshot
+import my.fgestudio.chargelink.data.ChargeCurvePoint
 import my.fgestudio.chargelink.data.ChargeHistoryEntry
 import my.fgestudio.chargelink.data.ChargeHistoryStats
 import my.fgestudio.chargelink.data.RemoteDevice
@@ -62,11 +63,13 @@ import my.fgestudio.chargelink.ui.components.LiquidGlassPill
 import my.fgestudio.chargelink.ui.components.LiquidSegmentedBar
 import my.fgestudio.chargelink.ui.components.LiquidThresholdSlider
 import my.fgestudio.chargelink.ui.components.LiquidToggle
+import my.fgestudio.chargelink.ui.components.LiveChargingCurveSparkline
 import my.fgestudio.chargelink.ui.components.NumberTickerText
 import my.fgestudio.chargelink.ui.components.PeerDeviceItem
 import my.fgestudio.chargelink.ui.components.StaggeredCraftItem
 import my.fgestudio.chargelink.ui.components.deviceIconVector
 import my.fgestudio.chargelink.ui.components.liquidPressable
+import my.fgestudio.chargelink.ui.format.TelemetryFormatters
 import my.fgestudio.chargelink.ui.theme.LocalGlassPalette
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -89,6 +92,7 @@ fun HomeScreen(
     nowMs: Long,
     localEtaMinutes: Int? = null,
     overheatThresholdC: Int = 42,
+    chargeCurvePoints: List<ChargeCurvePoint> = emptyList(),
     chargeHistory: List<ChargeHistoryEntry> = emptyList(),
     chargeHistoryStats: ChargeHistoryStats = ChargeHistoryStats(),
     animateEntrance: Boolean = true,
@@ -130,7 +134,7 @@ fun HomeScreen(
                     ) {
                         if (showPowerPill) {
                             val watts = battery.powerWatts!!
-                            val wattsStr = String.format(Locale.US, "%.1fW", watts)
+                            val wattsStr = TelemetryFormatters.formatWatts(watts)
                             val label = if (watts >= 18.0f) {
                                 stringResource(R.string.home_power_fast_pill, wattsStr)
                             } else {
@@ -155,7 +159,7 @@ fun HomeScreen(
                             LiquidGlassPill(
                                 label = stringResource(
                                     R.string.home_overheat_pill,
-                                    String.format(Locale.US, "%.1f°C", battery.temperatureC),
+                                    TelemetryFormatters.formatTemperature(battery.temperatureC),
                                 ),
                                 icon = Icons.Rounded.LocalFireDepartment,
                                 accent = glass.danger,
@@ -426,7 +430,11 @@ fun HomeScreen(
                 if (paired && remoteDevices.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         remoteDevices.forEach { device ->
-                            PeerDeviceItem(device = device, nowMs = nowMs)
+                            PeerDeviceItem(
+                                device = device,
+                                nowMs = nowMs,
+                                overheatThresholdC = overheatThresholdC,
+                            )
                         }
                     }
                 } else {
@@ -499,6 +507,13 @@ fun HomeScreen(
                     },
                 )
 
+                if (battery.charging && chargeCurvePoints.size >= 2) {
+                    LiveChargingCurveSparkline(
+                        points = chargeCurvePoints,
+                        threshold = threshold,
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -522,7 +537,7 @@ fun HomeScreen(
                     val peakTemp = chargeHistoryStats.highestPeakTempC
                     InsightMetricTile(
                         label = stringResource(R.string.history_stat_peak_temp),
-                        value = if (peakTemp != null) String.format(Locale.US, "%.1f°C", peakTemp) else "—",
+                        value = if (peakTemp != null) TelemetryFormatters.formatTemperature(peakTemp) else "—",
                         accent = if (peakTemp != null && peakTemp >= overheatThresholdC) glass.danger else glass.ink,
                         modifier = Modifier.weight(1f),
                     )
@@ -583,11 +598,11 @@ fun HomeScreen(
                                             append(dateFmt.format(Date(entry.endedAtMs)))
                                             entry.peakPowerWatts?.takeIf { it >= 1.0f }?.let { w ->
                                                 append(" · ")
-                                                append(String.format(Locale.US, "%.1fW", w))
+                                                append(TelemetryFormatters.formatWatts(w))
                                             }
                                             entry.peakTempC?.let { t ->
                                                 append(" · ")
-                                                append(String.format(Locale.US, "%.1f°C", t))
+                                                append(TelemetryFormatters.formatTemperature(t))
                                             }
                                         }
                                         Text(
